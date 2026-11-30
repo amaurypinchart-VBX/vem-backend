@@ -32,6 +32,7 @@ export const MATERIALS: ThermalMaterial[] = [
   m('CONTREPLAQUE-700', 'Contreplaqué 700 kg/m³ (bouleau)', 'Sperrholz 700 kg/m³ (Birke)', 'Plywood 700 kg/m³ (birch)', 'board', 0.17, { rho: 700, cp: 1600, mu: 220 }),
   m('OSB-650', 'Panneau OSB 650 kg/m³', 'OSB-Platte 650 kg/m³', 'OSB 650 kg/m³', 'board', 0.13, { rho: 650, cp: 1700, mu: 50 }),
   m('PLATRE-900', 'Plaque de plâtre 900 kg/m³', 'Gipskartonplatte 900 kg/m³', 'Gypsum plasterboard 900 kg/m³', 'board', 0.25, { rho: 900, cp: 1000, mu: 10 }),
+  m('FIBRE-CIMENT-1400', 'Plaque fibre-ciment (bardage, λ 0,35)', 'Faserzementplatte (Bekleidung, λ 0,35)', 'Fibre cement board (cladding, λ 0.35)', 'board', 0.35, { rho: 1400, cp: 1000, mu: 50 }, TYPICAL),
   // minéraux, verre
   m('BETON-2400', 'Béton 2 400 kg/m³', 'Beton 2 400 kg/m³', 'Concrete 2 400 kg/m³', 'concrete', 2.0, { rho: 2400, cp: 1000, mu: 130 }),
   m('BETON-ARME-1', 'Béton armé (1 % d’acier)', 'Stahlbeton (1 % Stahl)', 'Reinforced concrete (1 % steel)', 'concrete', 2.3, { rho: 2300, cp: 1000, mu: 130 }),

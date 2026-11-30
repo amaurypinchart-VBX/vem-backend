@@ -497,6 +497,20 @@ export function DetailEditor({ lib, draft, setDraft, footer }: EditorProps) {
                 />
               );
             })}
+            {(draft.display ?? []).map((g, k) => {
+              if (g.line) {
+                const pts = g.line.map(([x, y]) => toScreen(x, y).join(',')).join(' ');
+                return <polyline key={`dsp${k}`} points={pts} fill="none" stroke={g.style === 'vapour' ? '#60a5fa' : '#2dd4bf'} strokeWidth={2} strokeDasharray={g.style === 'vapour' ? '7 4' : '2 3'} data-testid="detail-display-line"><title>{g.name}</title></polyline>;
+              }
+              if (!g.rect) return null;
+              const [x0, y1] = toScreen(g.rect.x, g.rect.y);
+              const [x1, y0] = toScreen(g.rect.x + g.rect.w, g.rect.y + g.rect.h);
+              return (
+                <rect key={`dsp${k}`} x={x0} y={y0} width={Math.max(0.5, x1 - x0)} height={Math.max(0.5, y1 - y0)} fill={g.material ? regionColor(lib, { id: '', material: g.material }) : '#d6c3a5'} fillOpacity={0.55} stroke="#e5e7eb" strokeWidth={0.8} strokeDasharray="4 3" data-testid="detail-display-rect">
+                  <title>{`${g.name} — dessiné, hors calcul`}</title>
+                </rect>
+              );
+            })}
             {draftRect && (() => {
               const [a, b, c, d] = draftRect;
               const [x0, y1] = toScreen(Math.min(a, c), Math.min(b, d));

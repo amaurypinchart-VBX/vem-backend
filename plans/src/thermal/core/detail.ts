@@ -42,6 +42,21 @@ export interface DetailRegion {
   from?: 'drawn' | 'declared' | 'cavity' | 'edit' | 'preset';
 }
 
+/**
+ * Élément dessiné mais pas calculé : membrane mince (pare-vapeur, pare-pluie : résistance négligée, EN ISO 6946),
+ * bardage et couches au-delà d'une lame d'air fortement ventilée (ignorés, Rse = Rsi, EN ISO 6946 § 6.9.4).
+ */
+export interface DetailDisplay {
+  name: string;
+  /** clé de matériau (couleur) */
+  material?: string;
+  /** zone (mm) */
+  rect?: { x: number; y: number; w: number; h: number };
+  /** trait (mm) : membrane mince */
+  line?: Array<[number, number]>;
+  style: 'outside' | 'vapour' | 'membrane';
+}
+
 export interface DetailFlank {
   name: string;
   /** U de la paroi (W/m²K) */
@@ -81,6 +96,8 @@ export interface DetailSpec {
   emissivity?: number;
   /** zone à montrer à l'ouverture (x0, y0, x1, y1 en mm) : l'élément central, pas toute la coupe */
   focus?: [number, number, number, number];
+  /** dessiné, pas calculé (membranes, bardage ventilé) */
+  display?: DetailDisplay[];
   note?: string;
   source?: Source;
 }

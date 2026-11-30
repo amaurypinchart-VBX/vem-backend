@@ -7,7 +7,7 @@ import type { Envelope } from './envelope';
 import type { Cap, JunctionClass } from './presets';
 import { CAP_VARIANTS, PIR_LAMBDA, capPriceKey, capStrength, capText, setClassCap } from './caps';
 import type { DetailCache, StudyResult, ThermalStudySettings } from './study';
-import { BRIDGE_LABEL, DOOR_CLASSES, runThermalStudy } from './study';
+import { BRIDGE_LABEL, DOOR_CLASSES, runThermalStudy, studyBuild, studyLibrary } from './study';
 import type { ThermalLibrary } from '../library/merge';
 import { computeConstruction } from './layers';
 import { num } from './records';
@@ -99,9 +99,11 @@ export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: St
       });
     }
     // autres parois types de la bibliothèque, meilleures que l'actuelle
-    for (const c of lib.constructions.values()) {
+    const wlib = studyLibrary(s, lib);
+    for (const c of wlib.constructions.values()) {
       if (c.element !== 'wall' || c.key === s.wall) continue;
-      const u = computeConstruction(c, lib).Uc;
+      // paroi à montants : U équivalent 2D (comme l'étude), y compris acier
+      const u = c.framing ? (studyBuild({ ...s, wall: c.key }, lib).wall.d.Ueq ?? computeConstruction(c, wlib).Uc) : computeConstruction(c, wlib).Uc;
       if (u === undefined || base.U.wall === undefined || u >= base.U.wall - 1e-3) continue;
       out.push({ id: `wall:${c.key}`, group: 'wall', element: 'walls', label: `Murs en « ${c.name} » (U ${num(u, 3)})`, qty: area('wall'), unit: 'm²', priceKey: `wall-${c.key}`, priceLabel: `${c.name} (par m²)`, change: { wall: c.key } });
     }

@@ -7,7 +7,7 @@
 //   gardées pour comparer au pré-calcul.
 // Conventions : mm ; coupe en plan = x le long de la façade, y vers l'extérieur ; coupe verticale = x vers l'intérieur
 // (face extérieure de l'ossature à x = 0), y vers le haut. Coupures adiabatiques à ≥ 1 m (EN ISO 10211). Pur.
-import type { DetailFlank, DetailRegion, DetailSpec } from './detail';
+import type { DetailDisplay, DetailFlank, DetailRegion, DetailSpec } from './detail';
 import { VOID } from './detail';
 import type { Source } from './types';
 import { RS } from './surface';
@@ -32,6 +32,53 @@ export interface BuildLayer {
   skins?: boolean;
 }
 
+/**
+ * Couche d'une paroi dessinée couche par couche (paroi type de la bibliothèque), de l'intérieur vers l'extérieur.
+ * `membrane` = film mince (pare-vapeur, pare-pluie) : dessiné en trait, pas calculé (résistance négligée).
+ * `lambda` absent sur une couche qui n'est pas une membrane = λ lu dans la bibliothèque (clé `material`).
+ */
+export interface WallDrawLayer {
+  t: number;
+  lambda?: number;
+  material: string;
+  name: string;
+  membrane?: boolean;
+  vapour?: boolean;
+  skins?: boolean;
+}
+
+/** Montants de la paroi : section (largeur dans le plan de la paroi × profondeur), entraxe, couche, forme. */
+export interface WallDrawFraming {
+  material: string;
+  name: string;
+  width: number;
+  depth: number;
+  spacing: number;
+  /** indice dans `WallDraw.layers` */
+  layer: number;
+  wall?: number;
+  shape: 'solid' | 'tube' | 'c';
+}
+
+/**
+ * Paroi type dessinée dans les détails à la place du panneau : posée dans le plan de l'ossature Viewbox, au nu
+ * extérieur des poteaux (une paroi plus épaisse que les poteaux passe derrière eux) ; lame d'air fortement ventilée
+ * et bardage par-dessus, poteaux et rives compris.
+ */
+export interface WallDraw {
+  key: string;
+  name: string;
+  /** couches calculées (et membranes), de l'intérieur vers l'extérieur, jusqu'à la lame d'air ventilée */
+  layers: WallDrawLayer[];
+  /** lame d'air fortement ventilée (mm) : remplacée dans le calcul par une couche de résistance Rsi − Rse */
+  vented?: number;
+  /** couches au-delà de la lame ventilée (bardage) : dessinées, hors calcul */
+  outer: WallDrawLayer[];
+  framing?: WallDrawFraming;
+  /** U équivalent avec l'ossature (calcul 2D de la période), flancs des coupes en plan */
+  Ueq?: number;
+}
+
 export interface ViewboxBuild {
   key: string;
   name: string;
@@ -44,7 +91,7 @@ export interface ViewboxBuild {
   /** joint sous le panneau de façade, au-dessus de la rive basse */
   baseJoint: BuildLayer;
   /** panneau de façade (âme + peaux), posé à `recess` mm derrière la face extérieure de l'ossature */
-  wall: { t: number; core: number; recess: number; material: string; name: string; lining?: { t: number; lambda: number } };
+  wall: { t: number; core: number; recess: number; material: string; name: string; lining?: { t: number; lambda: number }; draw?: WallDraw };
   roof: {
     /** isolant entre les gîtes (PIR) ou panneau entre traverses (Berne) */
     ins: BuildLayer;
@@ -174,6 +221,127 @@ function tube(r: Rect, wall: number, name: string): DetailRegion[] {
   return [rect(r, 'ACIER', name), rect([x0 + wall, y0 + wall, x1 - wall, y1 - wall], VOID, `${name} — intérieur`)];
 }
 
+// ─── paroi type dessinée couche par couche (montants, isolant, membranes, lame ventilée, bardage) ───
+
+/** Lame d'air fortement ventilée : remplacée dans le calcul par une couche de résistance Rsi − Rse (EN ISO 6946 § 6.9.4). */
+export const VENT_R = RS.si.horizontal - RS.se;
+
+export interface WallBand {
+  /** distance à la face extérieure de la paroi (mm ; > 0 vers l'intérieur, < 0 dehors) */
+  d0: number;
+  d1: number;
+  l?: WallDrawLayer;
+  kind: 'layer' | 'membrane' | 'vented' | 'outer';
+  /** indice dans `layers` (≥ 0), −1 lame ventilée, −2 − i couche extérieure i */
+  index: number;
+}
+
+/** Bandes d'une paroi dessinée : de la face extérieure vers l'intérieur, puis la lame ventilée et le bardage dehors. */
+export function wallBands(d: WallDraw): { bands: WallBand[]; T: number; ext: number } {
+  const bands: WallBand[] = [];
+  let pos = 0;
+  for (let i = d.layers.length - 1; i >= 0; i--) {
+    const l = d.layers[i];
+    if (l.membrane) bands.push({ d0: pos, d1: pos, l, kind: 'membrane', index: i });
+    else {
+      bands.push({ d0: pos, d1: pos + l.t, l, kind: 'layer', index: i });
+      pos += l.t;
+    }
+  }
+  let o = 0;
+  if (d.vented && d.vented > 0) {
+    bands.push({ d0: -d.vented, d1: 0, kind: 'vented', index: -1 });
+    o = d.vented;
+  }
+  d.outer.forEach((l, i) => {
+    if (l.membrane) bands.push({ d0: -o, d1: -o, l, kind: 'membrane', index: -2 - i });
+    else {
+      bands.push({ d0: -o - l.t, d1: -o, l, kind: 'outer', index: -2 - i });
+      o += l.t;
+    }
+  });
+  return { bands, T: pos, ext: o };
+}
+
+/** Épaisseur calculée de la paroi (face extérieure → face intérieure, mm) et débord dehors (lame + bardage). */
+const wallT = (b: ViewboxBuild) => (b.wall.draw ? wallBands(b.wall.draw).T : b.wall.recess + b.wall.t);
+const wallExt = (b: ViewboxBuild) => (b.wall.draw ? wallBands(b.wall.draw).ext : 0);
+
+/** U de la paroi dessinée au droit de l'isolant (sans les montants). */
+export function drawFieldU(d: WallDraw): number {
+  let R = 0;
+  for (const l of d.layers) if (!l.membrane) R += l.skins ? layerR({ ...l, lambda: l.lambda ?? NaN }) : l.t / 1000 / (l.lambda ?? NaN);
+  return 1 / (RS.si.horizontal + R + (d.vented ? RS.si.horizontal : RS.se));
+}
+
+/** Montants le long d'une paroi depuis le bord d'un poteau : un contre le poteau, puis à l'entraxe ; coupure à mi-entraxe. */
+function studRun(d: WallDraw | undefined, min = CUT): { len: number; centers: number[] } {
+  const f = d?.framing;
+  if (!f) return { len: min, centers: [] };
+  const n = Math.max(1, Math.ceil((min - f.width / 2 - f.spacing / 2) / f.spacing));
+  return { len: f.width / 2 + (n + 0.5) * f.spacing, centers: Array.from({ length: n + 1 }, (_, k) => f.width / 2 + k * f.spacing) };
+}
+
+/** Bande des montants : alignés sur la face extérieure de leur couche, vers l'intérieur. */
+function studBand(d: WallDraw): [number, number] | null {
+  const f = d.framing;
+  if (!f) return null;
+  const b = wallBands(d).bands.find((x) => x.kind === 'layer' && x.index === f.layer);
+  return b ? [b.d0, b.d0 + f.depth] : null;
+}
+
+/** Un montant (boîte r) : plein, tube creux, ou C (âme en travers de la paroi, ailes contre les faces). `along` = sens de la paroi. */
+function studRegions(f: WallDrawFraming, r: Rect, along: 'x' | 'y', name: string): DetailRegion[] {
+  const x0 = Math.min(r[0], r[2]);
+  const x1 = Math.max(r[0], r[2]);
+  const y0 = Math.min(r[1], r[3]);
+  const y1 = Math.max(r[1], r[3]);
+  const t = f.wall ?? 0;
+  if (f.shape === 'solid' || t <= 0) return [rect([x0, y0, x1, y1], f.material, name)];
+  if (f.shape === 'tube') return [rect([x0, y0, x1, y1], f.material, name), rect([x0 + t, y0 + t, x1 - t, y1 - t], VOID, `${name} — intérieur`)];
+  if (along === 'x')
+    return [rect([x0, y0, x0 + t, y1], f.material, `${name} — âme`), rect([x0, y0, x1, y0 + t], f.material, `${name} — aile`), rect([x0, y1 - t, x1, y1], f.material, `${name} — aile`)];
+  return [rect([x0, y0, x1, y0 + t], f.material, `${name} — âme`), rect([x0, y0, x0 + t, y1], f.material, `${name} — aile`), rect([x1 - t, y0, x1, y1], f.material, `${name} — aile`)];
+}
+
+type BandRects = (d0: number, d1: number, outside: boolean) => Array<[Rect, 'x' | 'y']>;
+type BandLine = (d: number, outside: boolean) => Array<[number, number]>;
+const asRect = (r: Rect) => ({ x: Math.min(r[0], r[2]), y: Math.min(r[1], r[3]), w: Math.abs(r[2] - r[0]), h: Math.abs(r[3] - r[1]) });
+
+/** Couches d'une paroi dessinée sur une forme donnée (droite, angle sortant, angle rentrant, coupe verticale). */
+function drawnWall(d: WallDraw, rectsOf: BandRects, lineOf: BandLine, tag = ''): { regions: DetailRegion[]; display: DetailDisplay[] } {
+  const regions: DetailRegion[] = [];
+  const display: DetailDisplay[] = [];
+  const sfx = tag ? ` (${tag})` : '';
+  for (const b of wallBands(d).bands) {
+    const l = b.l;
+    if (b.kind === 'membrane' && l) {
+      display.push({ name: `${l.name}${sfx}`, material: l.material, line: lineOf(b.d0, b.index < -1), style: l.vapour ? 'vapour' : 'membrane' });
+      continue;
+    }
+    for (const [r, axis] of rectsOf(b.d0, b.d1, b.kind !== 'layer')) {
+      if (b.kind === 'vented') regions.push(rect(r, 'AIR', `Lame d’air fortement ventilée — Rse = Rsi${sfx}`, (b.d1 - b.d0) / 1000 / VENT_R));
+      else if (b.kind === 'outer' && l) display.push({ name: `${l.name}${sfx}`, material: l.material, rect: asRect(r), style: 'outside' });
+      else if (l?.skins && l.lambda !== undefined) regions.push(...layer(r, axis, { t: l.t, lambda: l.lambda, material: l.material, name: l.name, skins: true }, `${l.name}${sfx}`));
+      else if (l) regions.push(rect(r, l.material, `${l.name}${sfx}`, l.lambda));
+    }
+  }
+  return { regions, display };
+}
+
+/** Note des détails dessinés avec une paroi type. */
+function drawNote(d: WallDraw): string {
+  const f = d.framing;
+  return [
+    `Paroi « ${d.name} » posée dans le plan de l’ossature, au nu extérieur des poteaux`,
+    f ? `montants ${f.name} tous les ${f.spacing} mm (un contre chaque poteau, coupure à mi-entraxe)` : '',
+    d.vented ? `lame d’air fortement ventilée et ${d.outer.map((l) => l.name.toLowerCase()).join(', ') || 'bardage'} dessinés, hors calcul (Rse = Rsi, EN ISO 6946 § 6.9.4)` : '',
+    d.layers.some((l) => l.membrane) ? 'membranes minces dessinées, résistance négligée' : '',
+  ]
+    .filter(Boolean)
+    .join(' ; ');
+}
+
 /** Rive en U / C, âme côté `webAt` (x0 = face extérieure de l'âme), ailes vers +x (dir 1) ou −x (dir −1). */
 function rimRegions(b: ViewboxBuild, x0: number, y0: number, dir: 1 | -1, name: string): DetailRegion[] {
   const { h, b: w, tw, tf } = b.rim;
@@ -187,9 +355,13 @@ function rimRegions(b: ViewboxBuild, x0: number, y0: number, dir: 1 | -1, name: 
   ];
 }
 
-/** U du mur courant tel que dessiné (panneau sandwich, flux horizontal). */
+/** U du mur courant tel que dessiné en plan (panneau sandwich, ou paroi type avec ses montants : U équivalent 2D). */
 export const wallU = (b: ViewboxBuild = BUILD_VIEWBOX) =>
-  1 / (RS.si.horizontal + layerR(wallLayer(b)) + (b.wall.lining ? b.wall.lining.t / 1000 / b.wall.lining.lambda : 0) + RS.se);
+  b.wall.draw
+    ? (b.wall.draw.Ueq ?? drawFieldU(b.wall.draw))
+    : 1 / (RS.si.horizontal + layerR(wallLayer(b)) + (b.wall.lining ? b.wall.lining.t / 1000 / b.wall.lining.lambda : 0) + RS.se);
+/** U du mur dans une coupe verticale (au droit de l'isolant, entre les montants). */
+export const wallFieldU = (b: ViewboxBuild = BUILD_VIEWBOX) => (b.wall.draw ? drawFieldU(b.wall.draw) : wallU(b));
 const liningRegion = (b: ViewboxBuild, r: Rect, name = 'Doublage intérieur') => rect(r, 'PIR-022', name, b.wall.lining?.lambda);
 const lt = (b: ViewboxBuild) => b.wall.lining?.t ?? 0;
 /** U de la toiture entre les gîtes (sans les gîtes), flux montant. */
@@ -207,32 +379,55 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const g = b.postJoint.t / 2;
   const P = b.post.b;
   const xL = -(g + P);
-  const W = 2 * (g + P + CUT);
+  const dw = b.wall.draw;
+  const run = studRun(dw);
+  const W = 2 * (g + P + run.len);
   const yo = -b.wall.recess;
-  const yi = -b.wall.recess - b.wall.t;
-  const regions: DetailRegion[] = [
-    ...layer([xL - CUT, yi, xL, yo], 'y', wallLayer(b), `${b.wall.name} (box A)`),
-    ...layer([-xL, yi, -xL + CUT, yo], 'y', wallLayer(b), `${b.wall.name} (box B)`),
-    ...tube([xL, -P, -g, 0], b.post.t, 'Poteau box A'),
-    ...tube([g, -P, -xL, 0], b.post.t, 'Poteau box B'),
-    rect([-g, -P, g, 0], b.postJoint.material, b.postJoint.name, b.postJoint.lambda),
-  ];
+  const yi = -wallT(b);
+  const ext = wallExt(b);
+  const regions: DetailRegion[] = [];
+  const display: DetailDisplay[] = [];
+  if (dw) {
+    const w = drawnWall(
+      dw,
+      (d0, d1) => [[[xL - run.len, -d1, -xL + run.len, -d0], 'y']],
+      (d) => [
+        [xL - run.len, -d],
+        [-xL + run.len, -d],
+      ],
+    );
+    regions.push(...w.regions);
+    display.push(...w.display);
+    const sb = studBand(dw);
+    if (dw.framing && sb)
+      for (const c of run.centers) {
+        const f = dw.framing;
+        regions.push(...studRegions(f, [xL - c - f.width / 2, -sb[1], xL - c + f.width / 2, -sb[0]], 'x', `Montant ${f.name} (box A)`));
+        regions.push(...studRegions(f, [-xL + c - f.width / 2, -sb[1], -xL + c + f.width / 2, -sb[0]], 'x', `Montant ${f.name} (box B)`));
+      }
+  } else
+    regions.push(...layer([xL - CUT, yi, xL, yo], 'y', wallLayer(b), `${b.wall.name} (box A)`), ...layer([-xL, yi, -xL + CUT, yo], 'y', wallLayer(b), `${b.wall.name} (box B)`));
+  regions.push(...tube([xL, -P, -g, 0], b.post.t, 'Poteau box A'), ...tube([g, -P, -xL, 0], b.post.t, 'Poteau box B'), rect([-g, -P, g, 0], b.postJoint.material, b.postJoint.name, b.postJoint.lambda));
   if (lt(b)) regions.push(liningRegion(b, [xL - CUT, yi - lt(b), -xL + CUT, yi]), liningRegion(b, [xL, yi, -xL, -P], 'Doublage (retrait des poteaux)'));
-  const yl = yi - lt(b);
+  // face intérieure (paroi plus mince que les poteaux : celle des poteaux)
+  const yl = Math.min(yi - lt(b), -P);
   if (isOut(cap)) regions.push(capRegion([xL - cap.overlap, 0, -xL + cap.overlap, cap.t], cap, 'Capot isolant extérieur'));
-  if (isIn(cap))
-    regions.push(capRegion([xL, yi, -xL, -P], cap, 'Capot isolant (retrait)'), capRegion([xL - cap.overlap, yl - cap.t, -xL + cap.overlap, yl], cap, 'Capot isolant intérieur'));
+  if (isIn(cap)) {
+    if (yi < -P) regions.push(capRegion([xL, yi, -xL, -P], cap, 'Capot isolant (retrait)'));
+    regions.push(capRegion([xL - cap.overlap, yl - cap.t, -xL + cap.overlap, yl], cap, 'Capot isolant intérieur'));
+  }
   return {
     key: `VBX-JONCTION-${b.key}${capKey(cap)}`,
-    name: `Jonction de 2 box en façade (2 poteaux)${cap ? ` + ${capLabel(cap)}` : ''}`,
+    name: `Jonction de 2 box en façade (2 poteaux)${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${capLabel(cap)}` : ''}`,
     kind: 'linear',
     section: 'plan',
     junction: 'box-junction',
     regions,
-    seeds: { in: [0, yl - (isIn(cap) ? cap.t : 0) - 250], out: [0, (isOut(cap) ? cap.t : 0) + 60] },
-    focus: [xL - 250, yl - 150, -xL + 250, (cap?.t ?? 0) + 80],
+    ...(display.length ? { display } : {}),
+    seeds: { in: [0, yl - (isIn(cap) ? cap.t : 0) - 250], out: [0, Math.max(ext, isOut(cap) ? cap.t : 0) + 60] },
+    focus: [xL - 250, yl - 150, -xL + 250, Math.max(ext, cap?.t ?? 0) + 80],
     flanks: [{ name: 'Mur', U: wallU(b), lengthExt: W, lengthInt: W }],
-    note: `Poteaux tube ${P} × ${P} × ${b.post.t} des deux box, ${b.postJoint.name.toLowerCase()} entre eux ; panneaux posés à ${b.wall.recess} mm de la face extérieure.`,
+    note: `Poteaux tube ${P} × ${P} × ${b.post.t} des deux box, ${b.postJoint.name.toLowerCase()} entre eux ; ${dw ? drawNote(dw) : `panneaux posés à ${b.wall.recess} mm de la face extérieure`}.`,
     ...base(b),
   };
 }
@@ -240,29 +435,55 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
 /** Angle sortant : un poteau d'angle, panneaux sur les deux façades (coupe en plan). */
 export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec {
   const P = b.post.b;
-  const L = P + CUT;
-  const inner = b.wall.recess + b.wall.t;
-  const regions: DetailRegion[] = [
-    ...layer([P, -inner, L, -b.wall.recess], 'y', wallLayer(b), `${b.wall.name} (façade A)`),
-    ...layer([b.wall.recess, -L, inner, -P], 'x', wallLayer(b), `${b.wall.name} (façade B)`),
-    ...tube([0, -P, P, 0], b.post.t, 'Poteau d’angle'),
-  ];
+  const dw = b.wall.draw;
+  const run = studRun(dw);
+  const L = P + run.len;
+  const inner = wallT(b);
+  const ext = wallExt(b);
+  const regions: DetailRegion[] = [];
+  const display: DetailDisplay[] = [];
+  if (dw) {
+    const w = drawnWall(
+      dw,
+      (d0, d1) => [
+        [[d0, -d1, L, -d0], 'y'],
+        [[d0, -L, d1, -d1], 'x'],
+      ],
+      (d) => [
+        [L, -d],
+        [d, -d],
+        [d, -L],
+      ],
+    );
+    regions.push(...w.regions);
+    display.push(...w.display);
+    const sb = studBand(dw);
+    if (dw.framing && sb)
+      for (const c of run.centers) {
+        const f = dw.framing;
+        regions.push(...studRegions(f, [P + c - f.width / 2, -sb[1], P + c + f.width / 2, -sb[0]], 'x', `Montant ${f.name} (façade A)`));
+        regions.push(...studRegions(f, [sb[0], -P - c - f.width / 2, sb[1], -P - c + f.width / 2], 'y', `Montant ${f.name} (façade B)`));
+      }
+  } else regions.push(...layer([P, -inner, L, -b.wall.recess], 'y', wallLayer(b), `${b.wall.name} (façade A)`), ...layer([b.wall.recess, -L, inner, -P], 'x', wallLayer(b), `${b.wall.name} (façade B)`));
+  regions.push(...tube([0, -P, P, 0], b.post.t, 'Poteau d’angle'));
   if (lt(b)) regions.push(liningRegion(b, [inner, -inner - lt(b), L, -inner]), liningRegion(b, [inner, -L, inner + lt(b), -inner]), liningRegion(b, [P, -inner, inner, -P], 'Doublage (angle)'));
-  const il = inner + lt(b);
+  const il = Math.max(inner + lt(b), P);
   if (isOut(cap))
     regions.push(capRegion([-cap.t, 0, P + cap.overlap, cap.t], cap, 'Capot isolant extérieur'), capRegion([-cap.t, -P - cap.overlap, 0, 0], cap, 'Capot isolant extérieur'));
   if (isIn(cap))
     regions.push(capRegion([P, -il - cap.t, P + cap.overlap, -il], cap, 'Capot isolant intérieur'), capRegion([il, -P - cap.overlap, il + cap.t, -P], cap, 'Capot isolant intérieur'), capRegion([P, -P - cap.t, il + cap.t, -P], cap, 'Capot isolant intérieur'));
-  const ct = isOut(cap) ? cap.t : 0;
+  const ct = Math.max(isOut(cap) ? cap.t : 0, ext);
   return {
     key: `VBX-ANGLE-${b.key}${capKey(cap)}`,
-    name: `Angle sortant (1 poteau)${cap ? ` + ${capLabel(cap)}` : ''}`,
+    name: `Angle sortant (1 poteau)${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${capLabel(cap)}` : ''}`,
     kind: 'linear',
     section: 'plan',
     junction: 'corner-out',
     regions,
+    ...(display.length ? { display } : {}),
     seeds: { in: [L / 2 + 100, -L / 2 - 100], out: [-60 - ct, 60 + ct] },
-    focus: [-100 - ct, -450, 450, 100 + ct],
+    focus: [-100 - ct, -Math.max(450, inner + 250), Math.max(450, inner + 250), 100 + ct],
+    ...(dw ? { note: drawNote(dw) } : {}),
     flanks: [
       { name: 'Mur façade A', U: wallU(b), lengthExt: L, lengthInt: L - inner },
       { name: 'Mur façade B', U: wallU(b), lengthExt: L, lengthInt: L - inner },
@@ -277,13 +498,38 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
  */
 export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec {
   const P = b.post.b;
-  const inner = b.wall.recess + b.wall.t;
-  const L = CUT;
-  const regions: DetailRegion[] = [
-    ...layer([0, -inner, L, -b.wall.recess], 'y', wallLayer(b), `${b.wall.name} (façade A)`),
-    ...layer([-inner, 0, -b.wall.recess, L], 'x', wallLayer(b), `${b.wall.name} (façade B)`),
-    ...tube([-P, -P, 0, 0], b.post.t, 'Poteau d’angle rentrant'),
-  ];
+  const dw = b.wall.draw;
+  const inner = wallT(b);
+  const ext = wallExt(b);
+  const run = studRun(dw);
+  const L = run.len;
+  const rc = dw ? 0 : b.wall.recess;
+  const regions: DetailRegion[] = [];
+  const display: DetailDisplay[] = [];
+  if (dw) {
+    const w = drawnWall(
+      dw,
+      (d0, d1) => [
+        [[-d1, -d1, L, -d0], 'y'],
+        [[-d1, -d0, -d0, L], 'x'],
+      ],
+      (d) => [
+        [L, -d],
+        [-d, -d],
+        [-d, L],
+      ],
+    );
+    regions.push(...w.regions);
+    display.push(...w.display);
+    const sb = studBand(dw);
+    if (dw.framing && sb)
+      for (const c of run.centers) {
+        const f = dw.framing;
+        regions.push(...studRegions(f, [c - f.width / 2, -sb[1], c + f.width / 2, -sb[0]], 'x', `Montant ${f.name} (façade A)`));
+        regions.push(...studRegions(f, [-sb[1], c - f.width / 2, -sb[0], c + f.width / 2], 'y', `Montant ${f.name} (façade B)`));
+      }
+  } else regions.push(...layer([0, -inner, L, -b.wall.recess], 'y', wallLayer(b), `${b.wall.name} (façade A)`), ...layer([-inner, 0, -b.wall.recess, L], 'x', wallLayer(b), `${b.wall.name} (façade B)`));
+  regions.push(...tube([-P, -P, 0, 0], b.post.t, 'Poteau d’angle rentrant'));
   if (lt(b))
     regions.push(
       liningRegion(b, [-inner - lt(b), -inner - lt(b), L, -inner]),
@@ -292,18 +538,25 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
       liningRegion(b, [-inner, -P, -P, 0], 'Doublage (à côté du poteau)'),
     );
   if (isIn(cap))
-    regions.push(capRegion([-P - cap.t, -inner - lt(b) - cap.t, cap.overlap, -P], cap, 'Capot isolant intérieur'), capRegion([-inner - lt(b) - cap.t, -P - cap.t, -P, cap.overlap], cap, 'Capot isolant intérieur'));
+    regions.push(
+      capRegion([-P - cap.t, -Math.max(inner + lt(b), P) - cap.t, cap.overlap, -P], cap, 'Capot isolant intérieur'),
+      capRegion([-Math.max(inner + lt(b), P) - cap.t, -P - cap.t, -P, cap.overlap], cap, 'Capot isolant intérieur'),
+    );
   if (isOut(cap))
-    regions.push(capRegion([-b.wall.recess, -b.wall.recess, cap.overlap, cap.t - b.wall.recess], cap, 'Capot isolant extérieur'), capRegion([-b.wall.recess, -b.wall.recess, cap.t - b.wall.recess, cap.overlap], cap, 'Capot isolant extérieur'));
+    regions.push(capRegion([-rc, -rc, cap.overlap, cap.t - rc], cap, 'Capot isolant extérieur'), capRegion([-rc, -rc, cap.t - rc, cap.overlap], cap, 'Capot isolant extérieur'));
+  const far = Math.max(400, ext + (isOut(cap) ? cap.t : 0) + 200);
+  const deep = Math.max(500, inner + 250);
   return {
     key: `VBX-ANGLE-RENTRANT-${b.key}${capKey(cap)}`,
-    name: `Angle rentrant (1 poteau)${cap ? ` + ${capLabel(cap)}` : ''}`,
+    name: `Angle rentrant (1 poteau)${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${capLabel(cap)}` : ''}`,
     kind: 'linear',
     section: 'plan',
     junction: 'corner-in',
     regions,
-    seeds: { in: [-500, -500], out: [400, 400] },
-    focus: [-450, -450, 250, 250],
+    ...(display.length ? { display } : {}),
+    seeds: { in: [-deep, -deep], out: [far, far] },
+    focus: [-deep + 50, -deep + 50, far - 150, far - 150],
+    ...(dw ? { note: drawNote(dw) } : {}),
     flanks: [
       { name: 'Mur façade A', U: wallU(b), lengthExt: L, lengthInt: L + inner },
       { name: 'Mur façade B', U: wallU(b), lengthExt: L, lengthInt: L + inner },
@@ -333,10 +586,24 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
   const top = h;
   const panelTop = top + b.roof.panel.t;
   const roofTop = panelTop + (b.roof.membrane?.t ?? 0);
-  const inner = b.wall.recess + b.wall.t;
+  const dw = b.wall.draw;
+  const inner = wallT(b);
+  const ext = wallExt(b);
   const insBottom = b.roof.flush ? top - b.roof.ins.t : top - tf - b.roof.ins.t;
+  const wall = dw
+    ? drawnWall(
+        dw,
+        (d0, d1, outside) => [[[d0, cutY, d1, outside ? roofTop : 0], 'x']],
+        (d, outside) => [
+          [d, cutY],
+          [d, outside ? roofTop : 0],
+        ],
+      )
+    : { regions: layer([b.wall.recess, cutY, inner, 0], 'x', wallLayer(b), b.wall.name), display: [] as DetailDisplay[] };
+  const sb = dw && studBand(dw);
   const regions: DetailRegion[] = [
-    ...layer([b.wall.recess, cutY, inner, 0], 'x', wallLayer(b), b.wall.name),
+    ...wall.regions,
+    ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], -dw.framing.width, sb[1], 0], 'y', `Lisse haute ${dw.framing.name}`) : []),
     ...insAgainstRim(b, b.roof.ins.skins && !b.roof.flush ? b.wall.recess - tw : 0, 1, cutX, top, b.roof.ins, b.roof.flush, b.roof.ins.name),
     ...layer([0, top, cutX, panelTop], 'y', b.roof.panel),
     ...(b.roof.membrane ? [rect([0, panelTop, cutX, roofTop], b.roof.membrane.material, b.roof.membrane.name, b.roof.membrane.lambda)] : []),
@@ -352,21 +619,22 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
     }
   }
   if (isOut(cap)) regions.push(capRegion([-cap.t, -cap.overlap, 0, roofTop], cap, 'Capot isolant extérieur sur la rive'));
-  const ct = isOut(cap) ? cap.t : 0;
+  const ct = Math.max(isOut(cap) ? cap.t : 0, ext);
   return {
     key: `VBX-RIVE-HAUTE-${b.key}${capKey(cap)}`,
-    name: `Rive haute ${b.rim.name}${cap ? ` + ${rimCapName(cap)}` : ' — canal ouvert sur le plénum'}`,
+    name: `Rive haute ${b.rim.name}${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${rimCapName(cap)}` : ' — canal ouvert sur le plénum'}`,
     kind: 'linear',
     section: 'vertical',
     junction: 'roof-edge',
     regions,
-    seeds: { in: [600, -400], out: [-60 - ct, roofTop + 60] },
-    focus: [-100 - ct, -250, 500, roofTop + 100],
+    ...(wall.display.length ? { display: wall.display } : {}),
+    seeds: { in: [Math.max(600, inner + 300), -400], out: [-60 - ct, roofTop + 60] },
+    focus: [-100 - ct, -250, Math.max(500, inner + 250), roofTop + 100],
     flanks: [
-      { name: 'Mur', U: wallU(b), lengthExt: roofTop - cutY, lengthInt: insBottom - cutY },
+      { name: 'Mur', U: wallFieldU(b), lengthExt: roofTop - cutY, lengthInt: insBottom - cutY },
       { name: 'Toiture', U: roofFieldU(b), lengthExt: cutX, lengthInt: cutX - inner },
     ],
-    note: 'Le canal de la rive (côté intérieur) donne sur le plénum chauffé, au-dessus du plafond suspendu.',
+    note: `Le canal de la rive (côté intérieur) donne sur le plénum chauffé, au-dessus du plafond suspendu.${dw ? ` ${drawNote(dw)} ; coupe entre deux montants, lisse haute sous la rive ; le bardage couvre aussi la rive.` : ''}`,
     ...base(b),
   };
 }
@@ -378,9 +646,23 @@ export function floorEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
   const top = h;
   const boardTop = top + b.floor.board.t;
   const fin = boardTop + (b.floor.finish?.t ?? 0);
-  const inner = b.wall.recess + b.wall.t;
+  const dw = b.wall.draw;
+  const inner = wallT(b);
+  const ext = wallExt(b);
+  const rc = dw ? 0 : b.wall.recess;
   const panel0 = top + b.baseJoint.t;
   const cutY = fin + 1000;
+  const wall = dw
+    ? drawnWall(
+        dw,
+        (d0, d1, outside) => [[[d0, outside ? 0 : panel0, d1, cutY], 'x']],
+        (d, outside) => [
+          [d, outside ? 0 : panel0],
+          [d, cutY],
+        ],
+      )
+    : { regions: layer([b.wall.recess, panel0, inner, cutY], 'x', wallLayer(b), b.wall.name), display: [] as DetailDisplay[] };
+  const sb = dw && studBand(dw);
   const regions: DetailRegion[] = [
     rect([w, top - b.floor.ins.t, cutX, top], b.floor.ins.material, b.floor.ins.name, b.floor.ins.lambda),
     b.floor.channel === 'filled'
@@ -388,8 +670,9 @@ export function floorEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
       : rect([tw, top - tf - b.floor.ins.t, w, top - tf], b.floor.ins.material, `${b.floor.ins.name} (canal)`, b.floor.ins.lambda),
     rect([inner, top, cutX, boardTop], b.floor.board.material, b.floor.board.name, b.floor.board.lambda),
     ...(b.floor.finish ? [rect([inner, boardTop, cutX, fin], b.floor.finish.material, b.floor.finish.name, b.floor.finish.lambda)] : []),
-    rect([b.wall.recess, top, inner, panel0], b.baseJoint.material, b.baseJoint.name, b.baseJoint.lambda),
-    ...layer([b.wall.recess, panel0, inner, cutY], 'x', wallLayer(b), b.wall.name),
+    rect([rc, top, inner, panel0], b.baseJoint.material, b.baseJoint.name, b.baseJoint.lambda),
+    ...wall.regions,
+    ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], panel0, sb[1], panel0 + dw.framing.width], 'y', `Lisse basse ${dw.framing.name}`) : []),
     ...rimRegions(b, 0, 0, 1, `Rive basse ${b.rim.name}`),
   ];
   if (lt(b)) regions.push(liningRegion(b, [inner, fin, inner + lt(b), cutY]));
@@ -401,21 +684,22 @@ export function floorEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
   }
   if (isIn(cap)) regions.push(capRegion([tw, tf, w, top - tf], cap, 'Isolant dans le canal de la rive'));
   if (isOut(cap)) regions.push(capRegion([-cap.t, -cap.overlap, 0, top + cap.overlap], cap, 'Capot isolant extérieur sur la rive'));
-  const ct = isOut(cap) ? cap.t : 0;
+  const ct = Math.max(isOut(cap) ? cap.t : 0, ext);
   return {
     key: `VBX-RIVE-BASSE-${b.key}${capKey(cap)}`,
-    name: `Rive basse ${b.rim.name} — plancher isolé${cap ? ` + ${cap.side === 'inside' ? 'canal rempli d’isolant' : capLabel(cap)}` : ''}`,
+    name: `Rive basse ${b.rim.name} — plancher isolé${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${cap.side === 'inside' ? 'canal rempli d’isolant' : capLabel(cap)}` : ''}`,
     kind: 'linear',
     section: 'vertical',
     junction: 'floor-edge',
     regions,
-    seeds: { in: [600, fin + 400], out: [-60 - ct, -60 - ut] },
-    focus: [-100 - ct, -100 - ut, 500, fin + 250],
+    ...(wall.display.length ? { display: wall.display } : {}),
+    seeds: { in: [Math.max(600, inner + 300), fin + 400], out: [-60 - ct, -60 - ut] },
+    focus: [-100 - ct, -100 - ut, Math.max(500, inner + 250), fin + 250],
     flanks: [
-      { name: 'Mur', U: wallU(b), lengthExt: cutY, lengthInt: cutY - fin },
+      { name: 'Mur', U: wallFieldU(b), lengthExt: cutY, lengthInt: cutY - fin },
       { name: 'Plancher', U: floorFieldU(b), lengthExt: cutX, lengthInt: cutX - inner },
     ],
-    note: `Dessous du plancher à l’air extérieur ; canal de la rive basse ${b.floor.channel === 'filled' ? 'rempli d’isolant' : 'isolé seulement sous l’aile haute'}.`,
+    note: `Dessous du plancher à l’air extérieur ; canal de la rive basse ${b.floor.channel === 'filled' ? 'rempli d’isolant' : 'isolé seulement sous l’aile haute'}.${dw ? ` ${drawNote(dw)} ; coupe entre deux montants, lisse basse sur la rive ; le bardage couvre aussi la rive.` : ''}`,
     ...base(b),
   };
 }
@@ -567,6 +851,55 @@ export function roofPeriod(b: ViewboxBuild = BUILD_VIEWBOX): DetailSpec {
     seeds: { in: [half / 2, -200], out: [half / 2, roofTop + 200] },
     flanks: [],
     periodWidth: r.joist.spacing,
+    ...base(b),
+  };
+}
+
+/**
+ * Mur courant en coupe en plan : la paroi type couche par couche avec un montant au milieu (une période de
+ * l'entraxe, coupures à mi-entraxe → U équivalent), ou le panneau sandwich sur 1 m. Sert au calcul du U des flancs
+ * et à la figure « coupe du mur » (étude, rapport).
+ */
+export function wallPeriod(b: ViewboxBuild = BUILD_VIEWBOX): DetailSpec {
+  const dw = b.wall.draw;
+  const width = dw?.framing?.spacing ?? 1000;
+  const half = width / 2;
+  const T = wallT(b);
+  const ext = wallExt(b);
+  const regions: DetailRegion[] = [];
+  const display: DetailDisplay[] = [];
+  if (dw) {
+    const w = drawnWall(
+      dw,
+      (d0, d1) => [[[-half, -d1, half, -d0], 'y']],
+      (d) => [
+        [-half, -d],
+        [half, -d],
+      ],
+    );
+    regions.push(...w.regions);
+    display.push(...w.display);
+    const sb = studBand(dw);
+    const f = dw.framing;
+    if (f && sb) regions.push(...studRegions(f, [-f.width / 2, -sb[1], f.width / 2, -sb[0]], 'x', `Montant ${f.name}`));
+  } else {
+    regions.push(...layer([-half, -T, half, -b.wall.recess], 'y', wallLayer(b), b.wall.name));
+    if (lt(b)) regions.push(liningRegion(b, [-half, -T - lt(b), half, -T]));
+  }
+  const inT = T + (dw ? 0 : lt(b));
+  return {
+    key: `VBX-MUR-PERIODE-${b.key}`,
+    name: dw ? `${dw.name} — coupe en plan${dw.framing ? ` (un montant, entraxe ${dw.framing.spacing} mm)` : ''}` : `${b.wall.name} — coupe en plan`,
+    kind: 'period',
+    section: 'plan',
+    junction: 'period',
+    regions,
+    ...(display.length ? { display } : {}),
+    seeds: { in: [half / 2, -inT - 150], out: [half / 2, ext + 150] },
+    flanks: [],
+    periodWidth: width,
+    focus: [-half, -inT - 60, half, ext + 60],
+    ...(dw ? { note: drawNote(dw) } : {}),
     ...base(b),
   };
 }

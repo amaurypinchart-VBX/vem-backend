@@ -22,5 +22,5 @@ export function thermalReportData(env: Envelope, s: ThermalStudySettings, lib: T
       details.push({ cls: b.cls, cap: v.cap, spec, res: d });
     }
   const p = periodDetails(s, lib, cache);
-  return { result, details, periods: { roof: { spec: p.roof.spec, res: p.roof.d }, floor: { spec: p.floor.spec, res: p.floor.d } } };
+  return { result, details, periods: { roof: { spec: p.roof.spec, res: p.roof.d }, floor: { spec: p.floor.spec, res: p.floor.d }, wall: { spec: p.wall.spec, res: p.wall.d } } };
 }

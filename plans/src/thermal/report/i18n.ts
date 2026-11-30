@@ -107,6 +107,15 @@ export interface ThermalLabels {
     layersCols: string[];
     layerAir: string;
     framingLine: (txt: string) => string;
+    wallSectionCaption: (name: string) => string;
+    wallFraming: (framing: string, spacing: string, u: string) => string;
+    wallDrawnNote: string;
+    displayLegend: { vapour: string; membrane: string; outside: string };
+    framingWords: Array<[string, string]>;
+    studsIn: (name: string, spacing: string) => string;
+    ventedLayer: (t: string) => string;
+    notCalculated: string;
+    sectionSides: { inside: string; outside: string };
     roofIntro: string;
     floorIntro: string;
     periodLine: (u: string, w: string) => string;
@@ -307,6 +316,15 @@ const FR: ThermalLabels = {
     layersCols: ['Couche (int. → ext.)', 'e (mm)', 'λ (W/mK)', 'R (m²K/W)', 'Statut'],
     layerAir: 'lame d’air',
     framingLine: (t) => `Ossature : ${t}.`,
+    wallSectionCaption: (n) => `Coupe en plan du mur courant (une période des montants) — ${n}`,
+    wallFraming: (f, e, u) => `Montants ${f} tous les ${e} mm dans l’isolant : U équivalent calculé en 2D sur une période = ${u} W/m²K (le même mur sert de flanc aux coupes des ponts thermiques).`,
+    wallDrawnNote: 'Les coupes des ponts thermiques (§ 5) sont dessinées avec cette paroi : montants, isolant, membranes, lame d’air ventilée et bardage (ces deux derniers dessinés, hors calcul : Rse = Rsi, EN ISO 6946 § 6.9.4). La paroi est posée dans le plan de l’ossature, au nu extérieur des poteaux.',
+    displayLegend: { vapour: 'pare-vapeur', membrane: 'membrane mince (pare-pluie…)', outside: 'dessiné, hors calcul (bardage)' },
+    framingWords: [],
+    studsIn: (n, e) => `+ montants ${n} tous les ${e} mm`,
+    ventedLayer: (t) => `Lame d’air fortement ventilée ${t} mm (Rse = Rsi)`,
+    notCalculated: 'dessiné, hors calcul',
+    sectionSides: { inside: 'intérieur', outside: 'extérieur' },
     roofIntro: 'La toiture est calculée en 2D sur une période de gîtes acier (U équivalent).',
     floorIntro: 'Le plancher est calculé en 2D sur une période de solives acier (U équivalent), dessous à l’air extérieur.',
     periodLine: (u, w) => `U équivalent = ${u} W/m²K (période de ${w} mm).`,
@@ -512,6 +530,15 @@ const EN: ThermalLabels = {
     layersCols: ['Layer (int. → ext.)', 'd (mm)', 'λ (W/mK)', 'R (m²K/W)', 'Status'],
     layerAir: 'air layer',
     framingLine: (t) => `Framing: ${t}.`,
+    wallSectionCaption: (n) => `Horizontal section of the plain wall (one stud period) — ${n}`,
+    wallFraming: (f, e, u) => `Studs ${f} every ${e} mm in the insulation: equivalent U calculated in 2D over one period = ${u} W/m²K (the same wall is the flanking element of the thermal bridge sections).`,
+    wallDrawnNote: 'The thermal bridge sections (§ 5) are drawn with this wall: studs, insulation, membranes, ventilated air layer and cladding (the last two drawn, not calculated: Rse = Rsi, EN ISO 6946 § 6.9.4). The wall is set in the plane of the frame, flush with the outer face of the posts.',
+    displayLegend: { vapour: 'vapour control layer', membrane: 'thin membrane (breather…)', outside: 'drawn, not calculated (cladding)' },
+    framingWords: [['bois', 'timber'], ['acier', 'steel'], ['montant', 'stud']],
+    studsIn: (n, e) => `+ studs ${n} every ${e} mm`,
+    ventedLayer: (t) => `Well-ventilated air layer ${t} mm (Rse = Rsi)`,
+    notCalculated: 'drawn, not calculated',
+    sectionSides: { inside: 'inside', outside: 'outside' },
     roofIntro: 'The roof is calculated in 2D over one period of steel joists (equivalent U).',
     floorIntro: 'The floor is calculated in 2D over one period of steel joists (equivalent U), underside open to outside air.',
     periodLine: (u, w) => `Equivalent U = ${u} W/m²K (period of ${w} mm).`,
@@ -722,6 +749,15 @@ const DE: ThermalLabels = {
     layersCols: ['Schicht (innen → außen)', 'd (mm)', 'λ (W/mK)', 'R (m²K/W)', 'Status'],
     layerAir: 'Luftschicht',
     framingLine: (t) => `Tragwerk: ${t}.`,
+    wallSectionCaption: (n) => `Horizontalschnitt der Regelwand (ein Ständerfeld) — ${n}`,
+    wallFraming: (f, e, u) => `Ständer ${f} im Abstand von ${e} mm in der Dämmung: äquivalenter U-Wert, 2D über ein Feld berechnet = ${u} W/m²K (dieselbe Wand ist das flankierende Bauteil der Wärmebrückenschnitte).`,
+    wallDrawnNote: 'Die Wärmebrückenschnitte (§ 5) sind mit dieser Wand gezeichnet: Ständer, Dämmung, Bahnen, belüftete Luftschicht und Bekleidung (die beiden letzten gezeichnet, nicht berechnet: Rse = Rsi, EN ISO 6946 § 6.9.4). Die Wand liegt in der Ebene des Rahmens, bündig mit der Außenseite der Stützen.',
+    displayLegend: { vapour: 'Dampfbremse', membrane: 'dünne Bahn (Unterdeckbahn…)', outside: 'gezeichnet, nicht berechnet (Bekleidung)' },
+    framingWords: [['bois', 'Holz'], ['acier', 'Stahl'], ['tube', 'Rohr'], ['montant', 'Ständer']],
+    studsIn: (n, e) => `+ Ständer ${n} im Abstand von ${e} mm`,
+    ventedLayer: (t) => `Stark belüftete Luftschicht ${t} mm (Rse = Rsi)`,
+    notCalculated: 'gezeichnet, nicht berechnet',
+    sectionSides: { inside: 'innen', outside: 'außen' },
     roofIntro: 'Das Dach wird zweidimensional über ein Feld der Stahlpfetten berechnet (äquivalenter U-Wert).',
     floorIntro: 'Der Boden wird zweidimensional über ein Feld der Stahlträger berechnet (äquivalenter U-Wert), Unterseite gegen Außenluft.',
     periodLine: (u, w) => `Äquivalenter U-Wert = ${u} W/m²K (Feldbreite ${w} mm).`,

@@ -9,10 +9,11 @@ import type { DetailResult, DetailSpec, MaterialLookup } from './detail';
 import { computeDetail } from './detail';
 import type { BridgeClass, Envelope, EnvelopeElement } from './envelope';
 import type { Cap, JunctionClass, ViewboxBuild } from './presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, capLabel, floorPeriod, roofPeriod, wallU } from './presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, capLabel, floorPeriod, roofPeriod, wallPeriod } from './presets';
 import type { ThermalLibrary } from '../library/merge';
 import { materialLookup } from '../library/merge';
 import { computeConstruction } from './layers';
+import { buildWithWall, drawWithLining } from './wallDraw';
 import type { Climate, ZoneSetting } from './zones';
 import { DEFAULT_CLIMATE, fRsiMin, zoneConditions } from './zones';
 
@@ -36,8 +37,10 @@ export interface Lining {
 export interface ThermalStudySettings {
   version: 1;
   build: ViewboxBuild;
-  /** paroi type des murs (bibliothèque) */
+  /** paroi type des murs (bibliothèque, ou composée dans l'étude : `customWalls`) */
   wall: string;
+  /** parois composées pour cette étude (« 🧱 Composer une paroi »), pas forcément dans la bibliothèque */
+  customWalls?: Construction[];
   /** doublage intérieur des murs (isolant ajouté sur toute la face intérieure, poteaux compris) */
   lining?: Lining;
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
@@ -200,30 +203,62 @@ function runDetail(spec: DetailSpec, lookup: MaterialLookup, cache?: DetailCache
   return r;
 }
 
-/** Détail 2D d'un type de jonction avec un capot, pour la construction de l'étude (cache partagé). */
-export function bridgeDetail(settings: ThermalStudySettings, lib: ThermalLibrary, cls: JunctionClass, cap: Cap | null, cache?: DetailCache, fast = false): { spec: DetailSpec; d: DetailResult } {
-  const spec = JUNCTION_PRESET[cls](withLining(settings.build, settings.lining), cap ?? undefined);
-  return { spec, d: runDetail(spec, materialLookup(lib), cache, fast) };
+/** Bibliothèque de l'étude : la bibliothèque + les parois composées pour l'étude. */
+export function studyLibrary(settings: ThermalStudySettings, lib: ThermalLibrary): ThermalLibrary {
+  if (!settings.customWalls?.length) return lib;
+  const constructions = new Map(lib.constructions);
+  for (const c of settings.customWalls) if (!constructions.has(c.key)) constructions.set(c.key, c);
+  return { ...lib, constructions };
 }
 
-/** Périodes 2D de la toiture et du plancher (U équivalent) pour la construction de l'étude (rapport, figures). */
-export function periodDetails(settings: ThermalStudySettings, lib: ThermalLibrary, cache?: DetailCache): { roof: { spec: DetailSpec; d: DetailResult }; floor: { spec: DetailSpec; d: DetailResult } } {
-  const build = withLining(settings.build, settings.lining);
-  const lookup = materialLookup(lib);
-  const roof = roofPeriod(build);
-  const floor = floorPeriod(build);
-  return { roof: { spec: roof, d: runDetail(roof, lookup, cache, true) }, floor: { spec: floor, d: runDetail(floor, lookup, cache, true) } };
+/** Coupes des murs courants déjà calculées (U équivalent des parois à montants), hors Worker aussi. */
+const WALL_CACHE: DetailCache = new Map();
+
+/**
+ * Construction Viewbox de l'étude : la paroi type des murs dessinée dans les détails (panneau, ou couches + montants
+ * + membranes + bardage), le doublage, et le U équivalent du mur courant (coupe en plan d'une période, en 2D) pour
+ * les flancs des coupes en plan.
+ */
+export function studyBuild(settings: ThermalStudySettings, lib0: ThermalLibrary, cache?: DetailCache): { build: ViewboxBuild; wall: { spec: DetailSpec; d: DetailResult } } {
+  const lib = studyLibrary(settings, lib0);
+  let build = withLining(buildWithWall(settings.build, lib.constructions.get(settings.wall), lib), settings.lining);
+  const spec = wallPeriod(build);
+  if (WALL_CACHE.size > 40) WALL_CACHE.clear();
+  const d = runDetail(spec, materialLookup(lib), cache ?? WALL_CACHE, true);
+  const dw = build.wall.draw;
+  if (dw?.framing && d.Ueq !== undefined && d.quality !== 'incomplete') build = { ...build, wall: { ...build.wall, draw: { ...dw, Ueq: d.Ueq } } };
+  return { build, wall: { spec, d } };
+}
+
+/** Détail 2D d'un type de jonction avec un capot, pour la construction de l'étude (cache partagé). */
+export function bridgeDetail(settings: ThermalStudySettings, lib: ThermalLibrary, cls: JunctionClass, cap: Cap | null, cache?: DetailCache, fast = false): { spec: DetailSpec; d: DetailResult } {
+  const spec = JUNCTION_PRESET[cls](studyBuild(settings, lib, cache).build, cap ?? undefined);
+  return { spec, d: runDetail(spec, materialLookup(studyLibrary(settings, lib)), cache, fast) };
+}
+
+/** Périodes 2D de la toiture, du plancher et du mur courant (U équivalent) pour l'étude (rapport, figures). */
+export function periodDetails(
+  settings: ThermalStudySettings,
+  lib: ThermalLibrary,
+  cache?: DetailCache,
+): { roof: { spec: DetailSpec; d: DetailResult }; floor: { spec: DetailSpec; d: DetailResult }; wall: { spec: DetailSpec; d: DetailResult } } {
+  const sb = studyBuild(settings, lib, cache);
+  const lookup = materialLookup(studyLibrary(settings, lib));
+  const roof = roofPeriod(sb.build);
+  const floor = floorPeriod(sb.build);
+  return { roof: { spec: roof, d: runDetail(roof, lookup, cache, true) }, floor: { spec: floor, d: runDetail(floor, lookup, cache, true) }, wall: sb.wall };
 }
 
 /** Construction Viewbox avec un doublage intérieur des murs (dessiné sur toute la face intérieure, poteaux compris). */
 export function withLining(b: ViewboxBuild, lining?: Lining): ViewboxBuild {
   if (!lining || !(lining.t > 0)) return b;
+  if (b.wall.draw) return { ...b, key: `${b.key}+doublage${lining.t}`, wall: { ...b.wall, draw: drawWithLining(b.wall.draw, lining.t, lining.lambda) } };
   return { ...b, key: `${b.key}+doublage${lining.t}`, wall: { ...b.wall, lining: { t: lining.t, lambda: lining.lambda } } };
 }
 
-/** U des murs : paroi type de la bibliothèque (+ doublage intérieur). */
-export function wallConstruction(settings: ThermalStudySettings, lib: ThermalLibrary): Construction | undefined {
-  const c = lib.constructions.get(settings.wall);
+/** U des murs : paroi type de la bibliothèque ou de l'étude (+ doublage intérieur). */
+export function wallConstruction(settings: ThermalStudySettings, lib0: ThermalLibrary): Construction | undefined {
+  const c = studyLibrary(settings, lib0).constructions.get(settings.wall);
   if (!c) return undefined;
   if (!settings.lining?.t) return c;
   return {
@@ -237,7 +272,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.lining, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.lining, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -294,20 +329,39 @@ export interface RunOptions {
 }
 
 /** Calcule toute l'étude. */
-export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, lib: ThermalLibrary, opts: RunOptions = {}): StudyResult {
+export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, lib0: ThermalLibrary, opts: RunOptions = {}): StudyResult {
+  const lib = studyLibrary(settings, lib0);
   const lookup = materialLookup(lib);
   const missing: string[] = [];
   const toVerify: string[] = [];
   const warnings: string[] = [...env.warnings];
   const records: CalcRecord[] = [];
-  const build = withLining(settings.build, settings.lining);
+  const sb = studyBuild(settings, lib, opts.cache);
+  const build = sb.build;
 
   // ─── U des parois ───
   const wc = wallConstruction(settings, lib);
   let Uwall: number | undefined;
   if (!wc) missing.push(`paroi type des murs « ${settings.wall} » absente de la bibliothèque`);
   else {
-    const r = computeConstruction(wc, lib);
+    // paroi à montants dessinée : U équivalent de sa coupe en plan (2D), le même que les flancs des détails
+    const dw = build.wall.draw;
+    const wd = sb.wall.d;
+    const numerical =
+      dw?.framing && wc.framing && dw.Ueq !== undefined
+        ? {
+            U: dw.Ueq,
+            record: {
+              key: 'thermal.periodU',
+              title: 'U équivalent du mur (calcul 2D d’une période des montants)',
+              clause: 'EN ISO 10211:2017 (calcul numérique) ; EN ISO 6946:2017 § 6.7.1',
+              formula: 'U = L2D / entraxe',
+              withValues: `U = ${num(wd.L2D, 4)} / ${num((dw.framing.spacing ?? 0) / 1000, 3)} = ${num(dw.Ueq, 3)} W/m²K`,
+              result: dw.Ueq,
+            },
+          }
+        : undefined;
+    const r = computeConstruction(wc, lib, numerical ? { numerical } : {});
     Uwall = r.Uc;
     missing.push(...r.missing.map((m) => `Murs : ${m}`));
     toVerify.push(...r.toVerify);
@@ -525,4 +579,4 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
 }
 
 /** Vérifie que l'U de toiture / plancher et le mur des détails restent cohérents (information). */
-export const drawnWallU = (s: ThermalStudySettings) => wallU(withLining(s.build, s.lining));
+

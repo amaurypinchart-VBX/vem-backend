@@ -7,6 +7,7 @@ import type { ZoneSetting } from '../core/zones';
 import { zoneConditions } from '../core/zones';
 import type { Poste } from '../core/study';
 import { FONT, esc, r2 } from '../../structure/report/doc';
+import { textWidth } from '../../structure/report/metrics';
 
 type P2 = [number, number];
 const txt = (x: number, y: number, s: string, size: number, o: { bold?: boolean; color?: string; anchor?: 'start' | 'middle' | 'end' } = {}) =>
@@ -63,9 +64,61 @@ const BANDS = 12;
  * Coupe calculée : champ de températures en bandes (à la fraction (θ − θe) / (θi − θe)), contours des régions,
  * point le plus froid. `legend` = texte de l'échelle ; les températures affichées sont θe + f (θi − θe).
  */
-export function detailSvg(spec: DetailSpec, res: DetailResult, box: { x: number; y: number; w: number; h: number }, o: { legend: string; cold: string; thetaE: number; thetaI: number; fmt: (v: number) => string }): string {
+/** Textes de la légende des éléments dessinés mais pas calculés. */
+export interface DisplayLegend {
+  vapour: string;
+  membrane: string;
+  outside: string;
+}
+
+const DISPLAY_STYLE = {
+  vapour: { stroke: '#1d4ed8', dash: '1.4 0.7', width: 0.4 },
+  membrane: { stroke: '#0f766e', dash: '0.5 0.45', width: 0.35 },
+};
+
+/** Éléments dessinés sans être calculés : membranes (traits), bardage / couches hors calcul (zones tiretées). */
+function displaySvg(spec: DetailSpec, X: (x: number) => number, Y: (y: number) => number, s: number): string {
+  const out: string[] = [];
+  for (const g of spec.display ?? []) {
+    if (g.rect) {
+      const { x, y, w, h } = g.rect;
+      out.push(`<rect x="${r2(X(x))}" y="${r2(Y(y + h))}" width="${r2(w * s)}" height="${r2(h * s)}" fill="#e9dcc4" fill-opacity="0.9" stroke="#6b7280" stroke-width="0.15" stroke-dasharray="0.8 0.5"/>`);
+    } else if (g.line?.length) {
+      const st = DISPLAY_STYLE[g.style === 'vapour' ? 'vapour' : 'membrane'];
+      out.push(`<polyline points="${g.line.map((p) => `${r2(X(p[0]))},${r2(Y(p[1]))}`).join(' ')}" fill="none" stroke="${st.stroke}" stroke-width="${st.width}" stroke-dasharray="${st.dash}"/>`);
+    }
+  }
+  return out.join('');
+}
+
+/** Légende des éléments dessinés (une ligne), seulement les styles présents. */
+function displayLegendSvg(spec: DetailSpec, x: number, y: number, w: number, L: DisplayLegend): string {
+  const styles = new Set((spec.display ?? []).map((g) => (g.rect ? 'outside' : g.style)));
+  const items = (['vapour', 'membrane', 'outside'] as const).filter((k) => styles.has(k));
+  if (!items.length) return '';
+  const out: string[] = [];
+  const step = w / items.length;
+  items.forEach((k, i) => {
+    const x0 = x + i * step;
+    if (k === 'outside') out.push(`<rect x="${r2(x0)}" y="${r2(y - 1.6)}" width="5" height="2" fill="#e9dcc4" stroke="#6b7280" stroke-width="0.15" stroke-dasharray="0.8 0.5"/>`);
+    else {
+      const st = DISPLAY_STYLE[k];
+      out.push(`<line x1="${r2(x0)}" y1="${r2(y - 0.6)}" x2="${r2(x0 + 5)}" y2="${r2(y - 0.6)}" stroke="${st.stroke}" stroke-width="${st.width}" stroke-dasharray="${st.dash}"/>`);
+    }
+    out.push(txt(x0 + 6.2, y, L[k], 2.0, { color: '#374151' }));
+  });
+  return out.join('');
+}
+
+export function detailSvg(
+  spec: DetailSpec,
+  res: DetailResult,
+  box: { x: number; y: number; w: number; h: number },
+  o: { legend: string; cold: string; thetaE: number; thetaI: number; fmt: (v: number) => string; display?: DisplayLegend },
+): string {
   const [wx0, wy0, wx1, wy1] = detailWindow(spec);
-  const legendH = 7;
+  const hasDisplay = !!(spec.display?.length && o.display);
+  const legendH = hasDisplay ? 10.5 : 7;
   const s = Math.min(box.w / Math.max(1, wx1 - wx0), (box.h - legendH) / Math.max(1, wy1 - wy0));
   const dw = (wx1 - wx0) * s;
   const dh = (wy1 - wy0) * s;
@@ -122,6 +175,7 @@ export function detailSvg(spec: DetailSpec, res: DetailResult, box: { x: number;
     } else if (r.poly?.length)
       out.push(`<polygon points="${r.poly.map((p) => `${r2(X(p[0]))},${r2(Y(p[1]))}`).join(' ')}" fill="none" stroke="#1f2937" stroke-width="0.12"/>`);
   }
+  out.push(displaySvg(spec, X, Y, s));
   out.push('</g>');
   out.push(`<rect x="${r2(ox)}" y="${r2(oy)}" width="${r2(dw)}" height="${r2(dh)}" fill="none" stroke="#9ca3af" stroke-width="0.2"/>`);
   // point le plus froid
@@ -141,6 +195,65 @@ export function detailSvg(spec: DetailSpec, res: DetailResult, box: { x: number;
   out.push(txt(lx - 1, ly + 1.7, `${o.fmt(o.thetaE)} °C`, 2.1, { anchor: 'end' }));
   out.push(txt(lx + lw + 1, ly + 1.7, `${o.fmt(o.thetaI)} °C`, 2.1));
   out.push(txt(box.x + box.w / 2, ly + 4.6, o.legend, 2.1, { anchor: 'middle', color: '#6b7280' }));
+  if (hasDisplay && o.display) out.push(displayLegendSvg(spec, box.x + 4, ly + 8.2, box.w - 8, o.display));
+  return out.join('');
+}
+
+/**
+ * Coupe d'une paroi en matériaux (couleurs par matériau, montants, membranes en trait, bardage tireté) avec ses couches
+ * numérotées : le dessin à gauche, les textes à droite reliés par des traits de rappel. `callouts` : y du milieu de la
+ * couche (mm du dessin) et texte, de l'intérieur vers l'extérieur.
+ */
+export function layeredSectionSvg(spec: DetailSpec, box: { x: number; y: number; w: number; h: number }, colorOf: (key: string) => string, callouts: Array<{ y: number; text: string }>, labels: { inside: string; outside: string }): string {
+  let wx0 = Infinity;
+  let wy0 = Infinity;
+  let wx1 = -Infinity;
+  let wy1 = -Infinity;
+  const grow = (b: [number, number, number, number]) => {
+    wx0 = Math.min(wx0, b[0]);
+    wy0 = Math.min(wy0, b[1]);
+    wx1 = Math.max(wx1, b[2]);
+    wy1 = Math.max(wy1, b[3]);
+  };
+  for (const r of spec.regions) grow(regionBox(r));
+  for (const g of spec.display ?? []) if (g.rect) grow([g.rect.x, g.rect.y, g.rect.x + g.rect.w, g.rect.y + g.rect.h]);
+  const dW = box.w * 0.42;
+  const s = Math.min(dW / Math.max(1, wx1 - wx0), (box.h - 10) / Math.max(1, wy1 - wy0));
+  const dw = (wx1 - wx0) * s;
+  const dh = (wy1 - wy0) * s;
+  const ox = box.x;
+  const oy = box.y + 5 + (box.h - 10 - dh) / 2;
+  const X = (x: number) => ox + (x - wx0) * s;
+  const Y = (y: number) => oy + dh - (y - wy0) * s;
+  const out: string[] = [];
+  for (const r of spec.regions) {
+    const b = regionBox(r);
+    const fill = r.material === 'VOID' ? '#ffffff' : r.material === 'AIR' ? '#dbeafe' : colorOf(r.material);
+    out.push(`<rect x="${r2(X(b[0]))}" y="${r2(Y(b[3]))}" width="${r2((b[2] - b[0]) * s)}" height="${r2((b[3] - b[1]) * s)}" fill="${fill}" stroke="#1f2937" stroke-width="0.12"/>`);
+  }
+  out.push(displaySvg(spec, X, Y, s));
+  out.push(txt(ox, oy - 1.5, labels.outside, 2.2, { color: '#1d4ed8' }));
+  out.push(txt(ox, oy + dh + 3.2, labels.inside, 2.2, { color: '#b91c1c' }));
+  // textes à droite, du haut (extérieur) vers le bas (intérieur), écartés d'au moins 3,4 mm
+  const rows = callouts.map((c, i) => ({ ...c, n: i + 1, yy: Y(c.y) })).sort((a, b) => a.yy - b.yy);
+  const gap = 3.4;
+  const tx = ox + dw + 14;
+  let prev = -Infinity;
+  const placed = rows.map((r) => {
+    const y = Math.max(r.yy, prev + gap);
+    prev = y;
+    return { ...r, ty: y };
+  });
+  const over = placed.length ? placed[placed.length - 1].ty - (box.y + box.h - 2) : 0;
+  if (over > 0) for (const p of placed) p.ty -= over;
+  for (const p of placed) {
+    out.push(`<polyline points="${r2(ox + dw)},${r2(p.yy)} ${r2(ox + dw + 6)},${r2(p.yy)} ${r2(tx - 4.5)},${r2(p.ty)}" fill="none" stroke="#6b7280" stroke-width="0.15"/>`);
+    out.push(`<circle cx="${r2(tx - 2.4)}" cy="${r2(p.ty)}" r="1.5" fill="#ffffff" stroke="#374151" stroke-width="0.18"/>`);
+    out.push(txt(tx - 2.4, p.ty + 0.7, String(p.n), 1.8, { anchor: 'middle', bold: true }));
+    const maxW = box.x + box.w - tx;
+    const size = Math.max(1.5, Math.min(2.1, (2.1 * maxW) / Math.max(1, textWidth(p.text, 2.1))));
+    out.push(txt(tx, p.ty + 0.75, p.text, size));
+  }
   return out.join('');
 }
 
@@ -148,7 +261,7 @@ export function detailSvg(spec: DetailSpec, res: DetailResult, box: { x: number;
 export function detailFigureHeight(spec: DetailSpec, w: number): number {
   const [x0, y0, x1, y1] = detailWindow(spec);
   const h = (w * (y1 - y0)) / Math.max(1, x1 - x0);
-  return Math.min(95, Math.max(45, h + 8));
+  return Math.min(95, Math.max(45, h + 8)) + (spec.display?.length ? 3.5 : 0);
 }
 
 export const USE_HEX: Record<string, string> = {

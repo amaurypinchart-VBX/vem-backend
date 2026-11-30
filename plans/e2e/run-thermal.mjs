@@ -158,6 +158,33 @@ check('détail du capot ouvert (calcul 2D)', (await page.getByTestId('detail-psi
 await page.screenshot({ path: SHOTS + 'thermal-study-detail.png' });
 await page.getByTestId('detail-close').click();
 await page.screenshot({ path: SHOTS + 'thermal-study-parts.png', fullPage: true });
+// T9 : paroi composée (ossature KVH 60 × 140, laine de roche, pare-vapeur…) dessinée dans les détails
+check('coupe du mur courant dessinée (panneau QuadCore)', (await page.getByTestId('wall-section').count()) === 1);
+await page.getByTestId('wall-compose').click();
+await page.getByTestId('wall-composer').waitFor();
+await page.getByTestId('wc-stud').selectOption('60x140');
+await page.getByTestId('wc-insulation').selectOption('LAINE-ROCHE-035');
+const u2d = num(await page.getByTestId('wc-u2d').textContent());
+check(`paroi composée KVH 60 × 140 : U 2D ${u2d} W/m²K`, u2d > 0.2 && u2d < 0.35);
+const prevLegend = await page.getByTestId('wc-preview-legend').textContent();
+check('aperçu : montants, laine de roche, pare-vapeur, bardage', /KVH 60 × 140/.test(prevLegend) && /Laine de roche/.test(prevLegend) && /Pare-vapeur/.test(prevLegend) && /hors calcul/.test(prevLegend));
+await page.screenshot({ path: SHOTS + 'thermal-wall-composer.png' });
+await page.getByTestId('wc-use').click();
+await page.getByTestId('wall-drawn-note').waitFor();
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+check('la paroi composée est la paroi des murs', (await page.getByTestId('wall-construction').inputValue()).startsWith('MUR-COMPOSE-'));
+check('les détails dessinent la paroi', /KVH 60 × 140 tous les 625 mm/.test(await page.getByTestId('wall-drawn-note').textContent()));
+await page.getByTestId('bridge-detail-corner-out').click();
+await page.getByTestId('detail-results').waitFor({ timeout: 60000 });
+const dLines = await page.getByTestId('detail-display-line').count();
+const dRects = await page.getByTestId('detail-display-rect').count();
+check(`détail de l’angle : membranes (${dLines}) et bardage (${dRects}) dessinés`, dLines >= 2 && dRects >= 1);
+await page.screenshot({ path: SHOTS + 'thermal-wall-detail.png' });
+await page.getByTestId('detail-close').click();
+await page.getByTestId('wall-construction').selectOption('MUR-QUADCORE-100');
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
 // capots : l'étude pose et dessine les capots endroit par endroit
 await page.getByTestId('thermal-step-caps').click();
 await page.getByTestId('caps-card').waitFor();

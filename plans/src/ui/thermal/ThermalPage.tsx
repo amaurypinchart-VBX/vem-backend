@@ -13,7 +13,10 @@ import { buildTopology } from '../../loading/topology/build';
 import type { Envelope, EnvelopeElement, BridgeClass } from '../../thermal/core/envelope';
 import { buildEnvelope } from '../../thermal/core/envelope';
 import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study';
-import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, withLining } from '../../thermal/core/study';
+import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, studyBuild, studyLibrary } from '../../thermal/core/study';
+import type { Construction } from '../../thermal/core/types';
+import { WallComposerDialog, WallSection, recipeOf, wallLegend } from './WallComposer';
+import type { ThermalLibraryState } from './useThermalLibrary';
 import type { LeverResult, Plan } from '../../thermal/core/levers';
 import { applyLever } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
@@ -393,9 +396,9 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
 
       {step === 'parts' && (
         <div style={{ display: 'grid', gap: 12 }}>
-          <BuildCard settings={settings} set={set} result={result} lib={lib} />
+          <BuildCard settings={settings} set={set} result={result} lib={lib} state={state} />
           <DoorsCard settings={settings} set={set} result={result} env={env} />
-          <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](withLining(settings.build, settings.lining), cap ?? undefined))} />
+          <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](studyBuild(settings, lib).build, cap ?? undefined))} />
         </div>
       )}
 
@@ -409,7 +412,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
           busy={capsBusy}
           auto={autoRes}
           onAuto={autoCaps}
-          onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](withLining(settings.build, settings.lining), cap ?? undefined))}
+          onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](studyBuild(settings, lib).build, cap ?? undefined))}
           onPdf={capsPdf}
           pdfBusy={pdfBusy}
         />
@@ -458,7 +461,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
                 ✕ Fermer
               </button>
             </div>
-            <DetailEditor key={detail.key} lib={lib} draft={detail} setDraft={(f) => setDetail((d) => (d ? f(d) : d))} />
+            <DetailEditor key={detail.key} lib={studyLibrary(settings, lib)} draft={detail} setDraft={(f) => setDetail((d) => (d ? f(d) : d))} />
           </div>
         </div>
       )}
@@ -603,9 +606,37 @@ function Climate({ settings, set }: { settings: ThermalStudySettings; set: (f: (
   );
 }
 
-function BuildCard({ settings, set, result, lib }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; result: StudyResult | null; lib: ThermalLibrary }) {
+function BuildCard({
+  settings,
+  set,
+  result,
+  lib,
+  state,
+}: {
+  settings: ThermalStudySettings;
+  set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
+  result: StudyResult | null;
+  lib: ThermalLibrary;
+  state: ThermalLibraryState;
+}) {
   const b = settings.build;
-  const walls = [...lib.constructions.values()].filter((c) => c.element === 'wall');
+  const wlib = useMemo(() => studyLibrary(settings, lib), [settings, lib]);
+  const walls = [...wlib.constructions.values()].filter((c) => c.element === 'wall');
+  const [compose, setCompose] = useState<'new' | 'edit' | null>(null);
+  // paroi des murs telle que dessinée dans les détails (coupe en plan d'une période des montants)
+  const drawn = useMemo(() => {
+    try {
+      return studyBuild(settings, lib);
+    } catch {
+      return null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.wall, settings.customWalls, settings.lining, settings.build, lib]);
+  const current = wlib.constructions.get(settings.wall);
+  const useWall = (c: Construction) => {
+    set((s) => ({ ...s, customWalls: [...(s.customWalls ?? []).filter((x) => x.key !== c.key), c], wall: c.key }));
+    setCompose(null);
+  };
   const setB = (f: (x: typeof b) => typeof b) => set((s) => ({ ...s, build: f(s.build) }));
   const num = (v: number, onChange: (n: number) => void, testid?: string, w = 70) => (
     <input type="number" style={{ width: w }} value={v} onChange={(e) => onChange(Number(e.target.value))} data-testid={testid} />
@@ -633,7 +664,45 @@ function BuildCard({ settings, set, result, lib }: { settings: ThermalStudySetti
             Doublage intérieur PIR (mm)
             {num(settings.lining?.t ?? 0, (t) => set((s) => ({ ...s, lining: t > 0 ? { t, lambda: 0.022 } : undefined })), 'lining-t')}
           </label>
-          <div className="hint">Les détails des jonctions utilisent un panneau de {b.wall.t} mm (âme λ {fmtNumber(b.wall.core, 3)}) posé à {b.wall.recess} mm de la face extérieure.</div>
+          <div className="row" style={{ marginTop: 6, gap: 6, flexWrap: 'wrap' }}>
+            <button className="btn small" onClick={() => setCompose('new')} data-testid="wall-compose">
+              🧱 Composer une paroi…
+            </button>
+            {recipeOf(current) && (
+              <button className="btn small" onClick={() => setCompose('edit')} data-testid="wall-compose-edit">
+                ✎ Modifier cette paroi
+              </button>
+            )}
+          </div>
+          {drawn?.build.wall.draw ? (
+            <div className="hint" data-testid="wall-drawn-note">
+              Les coupes des ponts thermiques dessinent cette paroi : couches, montants{drawn.build.wall.draw.framing ? ` ${drawn.build.wall.draw.framing.name} tous les ${drawn.build.wall.draw.framing.spacing} mm` : ''}, membranes, lame d’air ventilée et bardage ; posée au nu extérieur des
+              poteaux.
+            </div>
+          ) : (
+            <div className="hint">Les détails des jonctions utilisent un panneau de {drawn?.build.wall.t ?? b.wall.t} mm (âme λ {fmtNumber(drawn?.build.wall.core ?? b.wall.core, 3)}) posé à {b.wall.recess} mm de la face extérieure.</div>
+          )}
+          {drawn && (
+            <div style={{ marginTop: 8 }}>
+              <WallSection spec={drawn.wall.spec} lib={wlib} legend={wallLegend(drawn.build, wlib)} height={150} />
+              {drawn.build.wall.draw?.framing && drawn.wall.d.Ueq !== undefined && (
+                <div className="hint">U avec les montants (calcul 2D d’une période) : {fmtNumber(drawn.wall.d.Ueq, 3)} W/m²K</div>
+              )}
+            </div>
+          )}
+          {compose && (
+            <WallComposerDialog
+              lib={wlib}
+              initial={compose === 'edit' ? recipeOf(current) : undefined}
+              canEdit={state.canEdit}
+              onClose={() => setCompose(null)}
+              onUse={useWall}
+              onMemorize={async (c) => {
+                await state.save('construction', c);
+                useWall(c);
+              }}
+            />
+          )}
         </div>
         <div>
           <b>Toiture</b> — U = {n2(result?.U.roof, 3)} W/m²K <span className="hint">(gîtes acier comprises, calcul 2D)</span>

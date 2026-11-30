@@ -15,7 +15,10 @@ import type { Envelope, EnvelopeElement } from '../core/envelope';
 import type { Cap, JunctionClass } from '../core/presets';
 import type { DetailResult, DetailSpec } from '../core/detail';
 import type { LocationResult, StudyResult, ThermalStudySettings } from '../core/study';
-import { DOOR_CLASSES, wallConstruction, withLining } from '../core/study';
+import { DOOR_CLASSES, studyLibrary, wallConstruction, withLining } from '../core/study';
+import { buildWithWall } from '../core/wallDraw';
+import type { WallRecipe } from '../core/wallRecipe';
+import { recipeName } from '../core/wallRecipe';
 import type { LeverResult, Plan } from '../core/levers';
 import type { ThermalLibrary } from '../library/merge';
 import { computeConstruction } from '../core/layers';
@@ -26,7 +29,9 @@ import type { PlanModule } from './capPlan';
 import { CAP_LABELS } from './capPlan';
 import type { Lang, ThermalLabels } from './i18n';
 import { THERMAL_LABELS, defaultTextIn, nb, warningIn } from './i18n';
-import { detailFigureHeight, detailSvg, envelopePlanSvg, postesBarsSvg } from './figures';
+import { detailFigureHeight, detailSvg, envelopePlanSvg, layeredSectionSvg, postesBarsSvg } from './figures';
+import { FAMILY_COLOR } from '../core/detail';
+import { wallBands } from '../core/presets';
 
 
 type P2 = [number, number];
@@ -55,7 +60,7 @@ export interface ThermalReportInput {
   lib: ThermalLibrary;
   /** coupes calculées de chaque type de jonction et de chaque capot utilisé */
   details: ThermalReportDetail[];
-  periods: { roof?: { spec: DetailSpec; res: DetailResult }; floor?: { spec: DetailSpec; res: DetailResult } };
+  periods: { roof?: { spec: DetailSpec; res: DetailResult }; floor?: { spec: DetailSpec; res: DetailResult }; wall?: { spec: DetailSpec; res: DetailResult } };
   levers?: LeverResult[] | null;
   plan?: Plan | null;
   /** joindre le plan des capots A3 */
@@ -195,8 +200,19 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
 
   // ─── données ───
   const wc = wallConstruction(s, lib);
-  const wr = wc ? computeConstruction(wc, lib) : null;
-  const wallName = wc ? (CONSTRUCTION_NAMES[s.wall]?.[lang as 'en' | 'de'] ?? wc.name) : s.wall;
+  const wlib = studyLibrary(s, lib);
+  const wr = wc ? computeConstruction(wc, wlib) : null;
+  // paroi dessinée couche par couche dans les détails (montants, membranes, bardage) : pas pour le panneau Viewbox
+  const drawn = withLining(buildWithWall(s.build, wlib.constructions.get(s.wall), wlib), s.lining).wall.draw;
+  const framingIn = (t: string) => L.t.framingWords.reduce((a, [fr, x]) => a.replace(new RegExp(`(^|\\s)${fr}(\\s|$)`, 'g'), `$1${x}$2`), t);
+  const displayLegend = L.t.displayLegend;
+  // paroi composée sans nom saisi : son nom refait dans la langue du rapport
+  const recipe = (wc as (typeof wc & { recipe?: WallRecipe }) | undefined)?.recipe;
+  const wallName = wc
+    ? lang !== 'fr' && recipe && !recipe.name?.trim()
+      ? recipeName(recipe, (k) => nameOf(lib, k, lang).replace(/\s*\((générique|generisch|generic)[^)]*\)/i, ''), lang)
+      : (CONSTRUCTION_NAMES[s.wall]?.[lang as 'en' | 'de'] ?? wc.name)
+    : s.wall;
   const capped = r.locations.filter((l) => l.cap).length;
   const risky = r.locations.filter((l) => l.mould && !l.mould.ok);
   const codes = capCodes(r.locations);
@@ -315,10 +331,64 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         const ref = wc.layers[k]?.ref ?? {};
         const nm = l.role === 'air' ? L.t.layerAir : nameOf(lib, ref, lang) || l.name;
         const st = l.status === 'known' ? L.t.statusKnown : l.status === 'suggested' ? L.t.statusSuggested : L.t.statusMissing;
+        if (l.excluded) return [nm, N(l.thickness, l.thickness < 1 ? 1 : 0), '—', '—', { text: L.t.notCalculated, color: GREY }];
         return [nm, N(l.thickness, l.thickness < 1 ? 1 : 0), N(l.lambda, 3), N(l.R, 3), { text: st, color: l.status === 'known' ? VERDICT_COLORS.ok : l.status === 'suggested' ? VERDICT_COLORS.limit : VERDICT_COLORS.fail }];
       }),
     );
     if (s.lining?.t) para(L.t.lining(s.lining.t));
+    const wp = inp.periods.wall;
+    if (wp) {
+      // coupe en matériaux, couches numérotées de l'intérieur vers l'extérieur
+      const colorOf = (key: string) => {
+        const m = wlib.materials.get(key);
+        if (m) return m.color ?? FAMILY_COLOR[m.family];
+        const p = wlib.products.get(key);
+        return p?.color ?? FAMILY_COLOR[p?.family ?? 'other'];
+      };
+      const short = (t: string) => t.replace(/\s*\((générique|generisch|generic)[^)]*\)/i, '');
+      const callouts: Array<{ y: number; text: string }> = [];
+      if (drawn) {
+        const { bands } = wallBands(drawn);
+        const warm = bands.filter((b) => b.index >= 0).sort((a, b) => a.index - b.index);
+        for (const b of warm) {
+          const l = drawn.layers[b.index];
+          const nm = l.material === 'AIR' ? `${L.t.layerAir} ${N(l.t, 0)} mm` : l.material.startsWith('PIR-022') && b.index === 0 && s.lining?.t ? L.t.lining(s.lining.t).replace(/\.$/, '') : `${short(nameOf(wlib, l.material, lang))}${l.membrane ? '' : ` ${N(l.t, l.t < 1 ? 1 : 0)} mm`}`;
+          const studs = drawn.framing?.layer === b.index ? ` ${L.t.studsIn(framingIn(drawn.framing.name), N(drawn.framing.spacing, 0))}` : '';
+          callouts.push({ y: -(b.d0 + b.d1) / 2, text: `${nm}${studs}` });
+        }
+        if (drawn.vented) callouts.push({ y: drawn.vented / 2, text: L.t.ventedLayer(N(drawn.vented, 0)) });
+        for (const b of bands.filter((x) => x.index <= -2)) {
+          const l = b.l;
+          if (l) callouts.push({ y: -(b.d0 + b.d1) / 2, text: `${short(nameOf(wlib, l.material, lang))} ${N(l.t, l.t < 1 ? 2 : 0)} mm — ${L.t.notCalculated}` });
+        }
+      } else {
+        const bw0 = s.build.wall;
+        if (s.lining?.t) callouts.push({ y: -(bw0.recess + bw0.t + s.lining.t / 2), text: L.t.lining(s.lining.t).replace(/\.$/, '') });
+        callouts.push({ y: -(bw0.recess + bw0.t / 2), text: `${wallName} (${N(bw0.t, 0)} mm)` });
+      }
+      blocks.push({
+        t: 'figure',
+        h: 62,
+        svg: (x, y, w, h) => layeredSectionSvg(wp.spec, { x: x + 6, y, w: w - 12, h }, colorOf, callouts, L.t.sectionSides),
+        caption: L.t.wallSectionCaption(wallName),
+      });
+    }
+    if (drawn) para(L.t.wallDrawnNote, { size: SIZE.small, color: GREY });
+  }
+  if (wr && wc && drawn?.framing && inp.periods.wall?.res.Ueq !== undefined) {
+    const wp = inp.periods.wall;
+    para(L.t.wallFraming(framingIn(drawn.framing.name), N(drawn.framing.spacing, 0), N(wp.res.Ueq, 3)));
+    const recP: CalcRecord = {
+      key: 'thermal.Ueq',
+      title: L.rec.Ueq(wallName),
+      clause: L.rec.clauseUeq,
+      formula: 'U = L2D / b',
+      withValues: `U = ${N(wp.res.L2D, 4)} / ${N((wp.res.periodWidth ?? 1000) / 1000, 3)} = ${N(wp.res.Ueq, 3)} W/m²K`,
+      result: wp.res.Ueq,
+    };
+    record(recP);
+    records.push(recP);
+  } else if (wr && wc) {
     const recW: CalcRecord = {
       key: 'thermal.U',
       title: L.rec.U(wallName),
@@ -332,7 +402,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     record(recW);
     records.push(recW);
   }
-  const bw = withLining(s.build, s.lining);
+  const bw = s.build;
   const W = BUILD_WORDS[lang];
   const periodRecord = (name: string, p: { spec: DetailSpec; res: DetailResult }): CalcRecord => ({
     key: 'thermal.Ueq',
@@ -418,7 +488,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         t: 'figure',
         h: detailFigureHeight(d.spec, 150),
         svg: (x, y, w, h) =>
-          detailSvg(d.spec, d.res, { x: x + (w - 150) / 2, y, w: 150, h }, { legend: L.t.tempLegend(N(theta.out, 0), N(theta.in, 0)), cold: L.t.coldPoint, thetaE: theta.out, thetaI: theta.in, fmt: (t) => N(t, 0) }),
+          detailSvg(d.spec, d.res, { x: x + (w - 150) / 2, y, w: 150, h }, { legend: L.t.tempLegend(N(theta.out, 0), N(theta.in, 0)), cold: L.t.coldPoint, thetaE: theta.out, thetaI: theta.in, fmt: (t) => N(t, 0), display: displayLegend }),
         caption: L.t.detailCaption(name),
       });
       para(L.t.detailFacts(N(d.res.psiE, 3), N(d.res.fRsi, 2), N(d.res.thetaSiMin, 1)), { size: SIZE.small });

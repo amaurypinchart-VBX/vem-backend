@@ -137,6 +137,8 @@ export interface Framing {
   wall?: number;
   /** forme du profil métallique (calcul 2D de la période) */
   shape?: 'solid' | 'tube' | 'c';
+  /** nom affiché des montants (« KVH 60 × 140 ») */
+  name?: string;
 }
 
 /** Fixations mécaniques qui traversent l'isolant (correction ΔUf d'EN ISO 6946 annexe F). */
