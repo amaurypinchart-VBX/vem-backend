@@ -16,7 +16,8 @@ self.onmessage = (ev: MessageEvent<StudyRequest>) => {
     if (cache.size > 400) cache.clear();
     if (q.kind === 'caps') {
       const a = autoCaps(q.env, q.settings, q.lib, { toTarget: q.toTarget, cache });
-      return post({ id: q.id, result: a.after, caps: a });
+      // le résultat affiché compte les ponts ponctuels 3D si l'étude les demande
+      return post({ id: q.id, result: q.settings.points3d ? runThermalStudy(q.env, a.settings, q.lib, { cache }) : a.after, caps: a });
     }
     if (q.kind === 'report') {
       const d = thermalReportData(q.env, q.settings, q.lib, cache);

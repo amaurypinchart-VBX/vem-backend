@@ -75,6 +75,20 @@ module Sketchup
     def initialize(list = []) = (@list = list)
     def each(&b) = @list.each(&b)
     def <<(e) = (@list << e; self)
+    # 1.6.0 (capots thermiques) : groupes et faces créés par l'extension
+    def add_group
+      g = Group.new(ComponentDefinition.new("Group##{$next_id += 1}", [], group: true), Geom::Transformation.new)
+      @list << g
+      g
+    end
+    def add_face(pts)
+      raise ArgumentError, 'points confondus' if pts.map { |p| [p.x.round(6), p.y.round(6), p.z.round(6)] }.uniq.size < 3
+      b = Geom::BoundingBox.new.add(pts)
+      f = Face.new(b.min, b.max)
+      @list << f
+      f
+    end
+    def erase_entities(list) = (Array(list).flatten.each { |e| @list.delete(e) }; nil)
   end
 
   class Face
@@ -137,7 +151,19 @@ module Sketchup
     end
   end
 
-  class Group < ComponentInstance; end
+  class Group < ComponentInstance
+    def entities = definition.entities
+  end
+
+  # balises / matières nommées du modèle (1.6.0)
+  class Named
+    include Enumerable
+    def initialize(kind) = (@kind, @list = kind, [])
+    def each(&b) = @list.each(&b)
+    def [](name) = @list.find { |x| x.name == name }
+    def add(name) = (@list << @kind.new(name)).last
+    def purge_unused = true
+  end
 
   class Definitions
     include Enumerable
@@ -169,8 +195,8 @@ module Sketchup
       @snapshot = nil
     end
     def definitions = Definitions.new(@defs)
-    def materials = Definitions.new([])
-    def layers = Definitions.new([])
+    def materials = (@materials ||= Named.new(Material))
+    def layers = (@layers ||= Named.new(Layer))
     def active_view = Struct.new(:z) { def zoom(*) = true }.new
     def active_path = nil
     def export(path, options)
@@ -192,6 +218,8 @@ module UI
     def menu(*) = MenuStub.new
     def add_context_menu_handler(&) = true
     def inputbox(*) = inputs&.shift
+    attr_accessor :open_path
+    def openpanel(*) = open_path
     def start_timer(*, &b) = b.call
   end
   class MenuStub
@@ -828,5 +856,89 @@ class MainSmokeTest < Minitest::Test
       assert_equal 1, Dir.glob(File.join(dir, '*.zip')).size
       assert_equal 1, Dir.glob(File.join(dir, '*_rapport.txt')).size
     end
+  end
+
+  # ─── 1.6.0 : capots de l'étude thermique VEM remis dans le modèle ───
+  def caps_json
+    {
+      'format' => 'vem-capots-thermiques', 'version' => 1, 'units' => 'mm', 'axes' => 'sketchup', 'model' => 'test.zip', 'date' => '2026-11-30',
+      'codes' => [
+        { 'code' => 'C1', 'text' => 'Angles sortants — capot PIR 40 mm extérieur', 'count' => 1, 'length' => 3.08, 'color' => '#16a34a' },
+        { 'code' => 'C2', 'text' => 'Rive haute — canal de la rive rempli de PIR', 'count' => 1, 'length' => 5.9, 'color' => '#2563eb' }
+      ],
+      'caps' => [
+        { 'code' => 'C1', 'location' => 'L0:0,0', 'label' => 'Angle sortant (VBX-01)',
+          'boxes' => [{ 'origin' => [0, 0, 0], 'u' => [-40, 0, 0], 'v' => [0, 150, 0], 'w' => [0, 0, 3080] },
+                      { 'origin' => [0, 0, 0], 'u' => [150, 0, 0], 'v' => [0, -40, 0], 'w' => [0, 0, 3080] }] },
+        { 'code' => 'C2', 'location' => 'rive-haute:VBX-01:+x', 'label' => 'Rive haute VBX-01 (grand côté avant)',
+          'boxes' => [{ 'origin' => [0, 7.5, 2800], 'u' => [5900, 0, 0], 'v' => [0, 57.5, 0], 'w' => [0, 0, 139] }] }
+      ],
+      'skipped' => []
+    }.to_json
+  end
+
+  def test_thermal_caps_import
+    model = S::Model.new([], [])
+    Sketchup.active_model = model
+    data = PREP.read_caps_file(caps_json)
+    res = PREP.import_caps(model, data)
+    assert_equal 2, res[:groups]
+    assert_equal 3, res[:boxes]
+    assert_equal({ 'C1' => 1, 'C2' => 1 }, res[:codes])
+    assert_equal [:start, :commit], model.ops
+    top = PREP.caps_groups(model)
+    assert_equal 1, top.size
+    top = top.first
+    assert_equal 'IGNORER', PREP.category_for(top).first # jamais exporté comme accessoire
+    groups = top.entities.to_a
+    assert_equal ['C1 — Angle sortant (VBX-01)', 'C2 — Rive haute VBX-01 (grand côté avant)'], groups.map(&:name)
+    assert_equal 12, groups[0].entities.count # 2 blocs × 6 faces
+    assert_equal 6, groups[1].entities.count
+    assert_equal 'Capots thermiques C1 — Angles sortants — capot PIR 40 mm extérieur', groups[0].layer.name
+    assert_equal 'Capot thermique C2', groups[1].material.name
+    assert_equal({ 'code' => 'C1', 'location' => 'L0:0,0' }, JSON.parse(groups[0].get_attribute('viewbox', 'thermalCap')))
+    # coordonnées : mm → pouces, blocs à leur place
+    ys = groups[0].entities.flat_map { |f| [f.bounds.min.x, f.bounds.max.x] }
+    assert_in_delta(-40 / IN, ys.min, 1e-9)
+    assert_in_delta 150 / IN, ys.max, 1e-9
+    zmax = groups[1].entities.map { |f| f.bounds.max.z }.max
+    assert_in_delta (2800 + 139) / IN, zmax, 1e-9
+    assert_equal 2, model.layers.count
+    # réimport : remplace (un seul groupe), ou garde les anciens et ajoute
+    PREP.import_caps(model, data)
+    assert_equal 1, PREP.caps_groups(model).size
+    assert_equal 2, model.layers.count # balises réutilisées
+    PREP.import_caps(model, data, replace: false)
+    assert_equal 2, PREP.caps_groups(model).size
+    # l'analyse du modèle les range dans le contexte (ignorés)
+    a = PREP.analyze(model)
+    assert_equal [], a.candidates
+    assert_equal 2, a.context.size
+  end
+
+  def test_thermal_caps_dialog_and_bad_files
+    model = S::Model.new([], [])
+    Sketchup.active_model = model
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'capots.json')
+      File.write(path, caps_json)
+      UI.open_path = path
+      UI.messages = []
+      PREP.import_caps_dialog(model)
+      assert_match(/2 capot\(s\) dessiné\(s\)/, UI.messages.last)
+      assert_match(/C1 : 1 endroit/, UI.messages.last)
+      File.write(path, '{"format":"autre"}')
+      PREP.import_caps_dialog(model)
+      assert_match(/Capots non importés : Ce fichier n’est pas un fichier de capots/, UI.messages.last)
+      UI.open_path = nil
+    end
+    assert_raises(ArgumentError) { PREP.read_caps_file('pas du json') }
+    bad = JSON.parse(caps_json)
+    bad['caps'][0]['boxes'][0]['u'] = [1, 2]
+    assert_raises(ArgumentError) { PREP.read_caps_file(bad.to_json) }
+    bad = JSON.parse(caps_json)
+    bad['version'] = 2
+    e = assert_raises(ArgumentError) { PREP.read_caps_file(bad.to_json) }
+    assert_match(/mets l’extension à jour/, e.message)
   end
 end

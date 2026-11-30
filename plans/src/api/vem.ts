@@ -7,6 +7,7 @@ import type { ObservationRow } from '../loading/learning/calibration';
 import type { ExtractResult, GroupProposal, IdentifySuggestion } from '../structure/core/ai';
 import type { MaterialSearchResult } from '../structure/core/composite';
 import type { ThermalLibraryPayload, ThermalLibraryRow } from '../thermal/library/merge';
+import type { AiProductAnswer } from '../thermal/library/aiProduct';
 import type { SceneIndex, Warning, IngestStats, ClassificationRules } from '../core/types';
 import type { FrontSide, Vec3 } from '../core/views';
 import { unpackPackage } from '../ingest/package';
@@ -447,6 +448,8 @@ export const vem = {
   advisorThread: (studyId: string) => api<AdvisorThread>('GET', `/structure/studies/${studyId}/advisor`),
   saveAdvisorThread: (studyId: string, body: { messages: AdvisorMessage[]; variants: unknown[] }) => api<{ updatedAt: string }>('PUT', `/structure/studies/${studyId}/advisor`, body),
   thermalLibrary: () => api<ThermalLibraryRow[]>('GET', '/thermal/library'),
+  thermalAiStatus: () => api<{ enabled: boolean; model: string }>('GET', '/thermal/ai/status'),
+  searchThermalProduct: (body: { query: string; kind?: string; thickness?: number }) => api<AiProductAnswer>('POST', '/thermal/ai/product', body),
   saveThermalEntry: (p: ThermalLibraryPayload) => api<ThermalLibraryRow>('POST', '/thermal/library', p),
   deleteThermalEntry: (id: string) => api<null>('DELETE', `/thermal/library/${id}`),
   importThermal: (entries: ThermalLibraryPayload[]) => api<{ imported: number }>('POST', '/thermal/library/import', { entries }),

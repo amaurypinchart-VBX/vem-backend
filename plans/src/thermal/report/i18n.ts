@@ -157,6 +157,14 @@ export interface ThermalLabels {
     planNotReached: string;
     noSolutions: string;
     notVerifiedList: string[];
+    pointsNotVerified: { done: string; off: string };
+    pointsTitle: string;
+    pointsIntro: string;
+    pointsCols: string[];
+    pointKinds: Record<'corner-out' | 'corner-in' | 'box-junction', string>;
+    pointZones: Record<'top' | 'bottom', string>;
+    pointsTotal: (h: string) => string;
+    noCap: string;
     verifyMaterial: (name: string) => string;
     verifyGlazingTyped: (u: string) => string;
     verifyGlazingSingle: string;
@@ -366,11 +374,21 @@ const FR: ThermalLabels = {
     planNotReached: 'Objectif pas atteint avec les solutions disponibles.',
     noSolutions: 'Solutions non cherchées pour ce rapport (onglet « Solutions »).',
     notVerifiedList: [
-      'Ponts ponctuels (pieds, platines, nœuds poteau / rive, traversées techniques) : calcul 3D à venir (χ).',
       'Étanchéité à l’air, ventilation, apports solaires, régime dynamique, besoins de chauffage.',
       'Jonctions des parois intérieures (cloisons) avec l’enveloppe.',
       'Diffusion de vapeur dans les parois (Glaser) : non calculée.',
     ],
+    pointsNotVerified: {
+      done: 'Ponts ponctuels des pieds, des platines et des traversées techniques (les angles et jonctions de poteaux × rives sont calculés en 3D, § 5).',
+      off: 'Ponts ponctuels (angles et jonctions de poteaux × rives, pieds, platines, traversées techniques) : non comptés — option « Ponts ponctuels 3D » de l’étude.',
+    },
+    pointsTitle: 'Ponts thermiques ponctuels (calcul 3D)',
+    pointsIntro: 'Là où un poteau (angle ou jonction de deux box) rencontre la rive haute ou la rive basse, le flux est calculé en 3D (volumes finis) ; χ = L3D − Σ L2D·l + Σ U·A, les modèles 2D étant tirés du même modèle 3D. Un χ négatif signifie que les ponts linéaires comptaient déjà un peu trop à cet endroit.',
+    pointsCols: ['Point', 'Capots', 'Nombre', 'χ (W/K)', 'H (W/K)'],
+    pointKinds: { 'corner-out': 'Angle sortant', 'corner-in': 'Angle rentrant', 'box-junction': 'Jonction de 2 box (poteaux)' },
+    pointZones: { top: 'rive haute', bottom: 'rive basse' },
+    pointsTotal: (h) => `Total des ponts ponctuels : ${h} W/K (compté dans H_T).`,
+    noCap: 'sans capot',
     verifyMaterial: (n) => `λ de « ${n} » : valeur de base, à vérifier sur la fiche du produit`,
     verifyGlazingTyped: (u) => `Vitrages : Uw ${u} W/m²K saisi, à confirmer par la fiche`,
     verifyGlazingSingle: 'Vitrages : U d’un simple vitrage 10 mm calculé, à remplacer par l’Uw du produit',
@@ -580,11 +598,21 @@ const EN: ThermalLabels = {
     planNotReached: 'Target not reached with the available solutions.',
     noSolutions: 'Solutions not searched for this report (“Solutions” tab).',
     notVerifiedList: [
-      'Point thermal bridges (feet, base plates, post / rim nodes, service penetrations): 3D calculation to come (χ).',
       'Airtightness, ventilation, solar gains, dynamic behaviour, heating demand.',
       'Junctions of internal partitions with the envelope.',
       'Vapour diffusion through the elements (Glaser): not calculated.',
     ],
+    pointsNotVerified: {
+      done: 'Point thermal bridges of feet, base plates and service penetrations (corners and post junctions × rims are calculated in 3D, § 5).',
+      off: 'Point thermal bridges (corners and post junctions × rims, feet, base plates, service penetrations): not counted — option “3D point bridges” of the study.',
+    },
+    pointsTitle: 'Point thermal bridges (3D calculation)',
+    pointsIntro: 'Where a post (corner or junction of two boxes) meets the top or bottom rim, the heat flow is calculated in 3D (finite volumes); χ = L3D − Σ L2D·l + Σ U·A, the 2D models being taken from the same 3D model. A negative χ means that the linear bridges already counted slightly too much at that point.',
+    pointsCols: ['Point', 'Caps', 'Number', 'χ (W/K)', 'H (W/K)'],
+    pointKinds: { 'corner-out': 'External corner', 'corner-in': 'Internal corner', 'box-junction': 'Junction of 2 boxes (posts)' },
+    pointZones: { top: 'top rim', bottom: 'bottom rim' },
+    pointsTotal: (h) => `Total of point bridges: ${h} W/K (included in H_T).`,
+    noCap: 'no cap',
     verifyMaterial: (n) => `λ of “${n}”: default value, to be checked against the product data sheet`,
     verifyGlazingTyped: (u) => `Glazing: Uw ${u} W/m²K entered, to be confirmed by the data sheet`,
     verifyGlazingSingle: 'Glazing: U of a single 10 mm glazing calculated, to be replaced by the product Uw',
@@ -799,11 +827,21 @@ const DE: ThermalLabels = {
     planNotReached: 'Ziel mit den verfügbaren Lösungen nicht erreicht.',
     noSolutions: 'Für diesen Bericht keine Lösungen gesucht (Reiter „Lösungen“).',
     notVerifiedList: [
-      'Punktförmige Wärmebrücken (Füße, Fußplatten, Knoten Stütze / Randträger, Durchdringungen): 3D-Berechnung folgt (χ).',
       'Luftdichtheit, Lüftung, solare Gewinne, instationäres Verhalten, Heizwärmebedarf.',
       'Anschlüsse der Innenwände an die Hülle.',
       'Dampfdiffusion in den Bauteilen (Glaser): nicht berechnet.',
     ],
+    pointsNotVerified: {
+      done: 'Punktförmige Wärmebrücken der Füße, Fußplatten und Durchdringungen (Ecken und Stützenstöße × Randträger sind in 3D berechnet, § 5).',
+      off: 'Punktförmige Wärmebrücken (Ecken und Stützenstöße × Randträger, Füße, Fußplatten, Durchdringungen): nicht berücksichtigt — Option „Punktförmige Wärmebrücken 3D“ der Studie.',
+    },
+    pointsTitle: 'Punktförmige Wärmebrücken (3D-Berechnung)',
+    pointsIntro: 'Wo eine Stütze (Ecke oder Stoß zweier Boxen) auf den oberen oder unteren Randträger trifft, wird der Wärmestrom in 3D berechnet (finite Volumen); χ = L3D − Σ L2D·l + Σ U·A, die 2D-Modelle stammen aus demselben 3D-Modell. Ein negatives χ bedeutet, dass die linienförmigen Wärmebrücken an dieser Stelle schon etwas zu viel zählten.',
+    pointsCols: ['Punkt', 'Dämmkappen', 'Anzahl', 'χ (W/K)', 'H (W/K)'],
+    pointKinds: { 'corner-out': 'Außenecke', 'corner-in': 'Innenecke', 'box-junction': 'Stoß zweier Boxen (Stützen)' },
+    pointZones: { top: 'oberer Randträger', bottom: 'unterer Randträger' },
+    pointsTotal: (h) => `Summe der punktförmigen Wärmebrücken: ${h} W/K (in H_T enthalten).`,
+    noCap: 'ohne Dämmkappe',
     verifyMaterial: (n) => `λ von „${n}“: Standardwert, mit dem Datenblatt des Produkts zu prüfen`,
     verifyGlazingTyped: (u) => `Verglasungen: Uw ${u} W/m²K eingegeben, mit dem Datenblatt zu bestätigen`,
     verifyGlazingSingle: 'Verglasungen: U einer Einfachverglasung 10 mm berechnet, durch das Uw des Produkts zu ersetzen',

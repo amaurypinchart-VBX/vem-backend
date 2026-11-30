@@ -28,6 +28,7 @@ export function CapsCard({
   onDetail,
   onPdf,
   pdfBusy,
+  onSketchup,
 }: {
   env: Envelope;
   modules: PlanModule[];
@@ -40,6 +41,8 @@ export function CapsCard({
   onDetail: (cls: JunctionClass, cap: Cap | null) => void;
   onPdf: (lang: CapLang) => void;
   pdfBusy: boolean;
+  /** fichier des capots pour l'extension SketchUp */
+  onSketchup?: () => void;
 }) {
   const locs = useMemo(() => result?.locations ?? [], [result]);
   const [view, setView] = useState<CapView>(() => {
@@ -94,6 +97,17 @@ export function CapsCard({
           <button className="btn" disabled={pdfBusy || !result} onClick={() => onPdf(lang)} data-testid="caps-pdf">
             {pdfBusy ? 'PDF…' : '⬇ Plan des capots (PDF A3)'}
           </button>
+          {onSketchup && (
+            <button
+              className="btn"
+              disabled={!result || !codes.length}
+              onClick={onSketchup}
+              data-testid="caps-skp"
+              title="Fichier à ouvrir dans SketchUp : Extensions › Viewbox › « Importer les capots de l’étude thermique… » (extension 1.6.0) — les capots C1, C2… sont dessinés à leur place, une balise par code"
+            >
+              ⬇ Capots pour SketchUp
+            </button>
+          )}
         </div>
         {busy && <div className="hint" style={{ marginTop: 6 }}>{busy}</div>}
         {settings.locks.bridges && <div className="hint" style={{ marginTop: 6 }}>Les ponts thermiques sont verrouillés (Solutions) : la pose automatique est désactivée.</div>}

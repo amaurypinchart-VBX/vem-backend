@@ -101,7 +101,7 @@ async function ask(kind: string, ctx: CallContext, system: string, content: any[
 }
 
 /** Premier objet JSON de la réponse, validé par le schéma. */
-function parseJson<T>(text: string, schema: z.ZodType<T, any, any>): T {
+export function parseJson<T>(text: string, schema: z.ZodType<T, any, any>): T {
   const cleaned = text.replace(/```json|```/g, '');
   const a = cleaned.indexOf('{');
   const b = cleaned.lastIndexOf('}');
@@ -377,7 +377,7 @@ const MaterialOut = z.object({
 });
 
 /** Outil de recherche web selon le modèle (variante à filtrage dynamique sur les modèles récents). */
-const webSearchTool = (model: string) => ({
+export const webSearchTool = (model: string) => ({
   type: /opus-5|opus-4-[678]|sonnet-5|sonnet-4-6|fable-5|mythos-5/.test(model) ? 'web_search_20260209' : 'web_search_20250305',
   name: 'web_search',
   max_uses: 6,

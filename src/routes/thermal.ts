@@ -7,6 +7,8 @@ import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../config/database';
 import { AppError } from '../utils/AppError';
 import { upload, uploadToCloudinary, deleteFromCloudinary, FILE_MAX_BYTES } from '../services/cloudinaryService';
+import { aiEnabled } from '../services/structureAi';
+import { THERMAL_MODEL, ThermalProductInput, searchThermalProduct } from '../services/thermalAi';
 
 const router = Router();
 const db = prisma as any; // modèle ajouté au schéma ; client typé régénéré au build Docker
@@ -225,6 +227,23 @@ router.delete('/reports/:id', async (req: AuthRequest, res: Response, next: Next
     await db.thermalReport.delete({ where: { id: report.id } });
     await dropReportFiles(report);
     res.json({ success: true, data: null });
+  } catch (err) { next(err); }
+});
+
+// GET /thermal/ai/status — IA disponible (clé configurée) et modèle utilisé
+router.get('/ai/status', async (_req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    res.json({ success: true, data: { enabled: aiEnabled(), model: THERMAL_MODEL } });
+  } catch (err) { next(err); }
+});
+
+// POST /thermal/ai/product — fiche d'un produit cherchée sur internet (valeurs + sources, contrôlées) ; ne crée rien
+router.post('/ai/product', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = ThermalProductInput.safeParse(req.body);
+    if (!parsed.success) throw new AppError('Décris le produit (marque, nom, épaisseur…)', 400);
+    const data = await searchThermalProduct(parsed.data, { userId: req.user?.id });
+    res.json({ success: true, data });
   } catch (err) { next(err); }
 });
 

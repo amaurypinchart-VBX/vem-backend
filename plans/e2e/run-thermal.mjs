@@ -114,6 +114,22 @@ await page.getByTestId('edit-save').click();
 await page.getByTestId('thermal-search').fill('Panneau test');
 check('produit ajouté', await page.locator('[data-testid^="thermal-item-product:PROD-ROCKWOOL"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false));
 await page.screenshot({ path: SHOTS + 'thermal-materials.png' });
+// T9 : fiche cherchée par l'IA → valeurs avec leur source, seules les valeurs retrouvées dans la page cochées
+await page.getByTestId('product-ai').click();
+await page.getByTestId('product-ai-query').fill('Recticel Eurothane G 100 mm');
+await page.getByTestId('product-ai-run').click();
+await page.getByTestId('product-ai-result').waitFor({ timeout: 10000 });
+check('fiche IA : λD retrouvé dans la page et coché', await page.getByTestId('product-ai-keep-lambdaD').isChecked());
+check('fiche IA : valeur seulement dans l’extrait recopié décochée', !(await page.getByTestId('product-ai-keep-mu').isChecked()));
+check('fiche IA : valeur introuvable décochée', !(await page.getByTestId('product-ai-keep-rho').isChecked()));
+await page.screenshot({ path: SHOTS + 'thermal-product-ai.png' });
+await page.getByTestId('product-ai-use').click();
+check('produit prérempli par la fiche IA (λ 0,022)', (await page.getByTestId('edit-lambda').inputValue()).replace(',', '.') === '0.022');
+check('source = la page trouvée', (await page.getByTestId('edit-source').inputValue()).includes('Eurothane G'));
+await page.getByTestId('edit-save').click();
+await page.getByTestId('thermal-search').fill('Eurothane');
+const aiItem = page.locator('[data-testid^="thermal-item-product:PROD-RECTICEL"]').first();
+check('produit de la fiche IA enregistré « à vérifier »', await aiItem.waitFor({ timeout: 5000 }).then(async () => (await aiItem.textContent()).includes('à vérifier'), () => false));
 
 // la paroi QuadCore passe « ok » (valeur confirmée) : objectif atteint sans plafond « limite »
 await page.getByTestId('thermal-tab-constructions').click();
@@ -185,6 +201,16 @@ await page.getByTestId('detail-close').click();
 await page.getByTestId('wall-construction').selectOption('MUR-QUADCORE-100');
 await page.waitForTimeout(800);
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+// T9 : ponts ponctuels en 3D (angles et jonctions de poteaux × rives)
+await page.getByTestId('points3d').check();
+await page.getByTestId('points3d-table').waitFor({ timeout: 600000 });
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 600000 });
+const pRows = await page.getByTestId('points3d-table').locator('tbody tr').count();
+check(`ponts ponctuels 3D calculés : ${pRows - 1} type(s) de point`, pRows >= 2);
+await page.screenshot({ path: SHOTS + 'thermal-points3d.png', fullPage: true });
+await page.getByTestId('points3d').uncheck();
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
 // capots : l'étude pose et dessine les capots endroit par endroit
 await page.getByTestId('thermal-step-caps').click();
 await page.getByTestId('caps-card').waitFor();
@@ -226,6 +252,12 @@ const [dl2] = await Promise.all([page.waitForEvent('download', { timeout: 120000
 await dl2.saveAs(SHOTS + 'plan-des-capots-de.pdf');
 const pdfDe = (await import('node:fs')).readFileSync(SHOTS + 'plan-des-capots-de.pdf');
 check('plan des capots en allemand (titre « Plan der Dämmkappen »)', pdfDe.includes(Buffer.from('Plan der D', 'utf16le').swap16()));
+// T9 : capots pour l'extension SketchUp (blocs à leur place, un code par balise)
+const [dl3] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.getByTestId('caps-skp').click()]);
+await dl3.saveAs(SHOTS + 'capots-thermiques.json');
+const skp = JSON.parse((await import('node:fs')).readFileSync(SHOTS + 'capots-thermiques.json', 'utf8'));
+const skpBoxes = skp.caps.reduce((a, c) => a + c.boxes.length, 0);
+check(`fichier SketchUp des capots : ${skp.caps.length} endroits, ${skpBoxes} blocs, codes ${skp.codes.map((c) => c.code).join(' ')}`, skp.format === 'vem-capots-thermiques' && skp.caps.length >= 1 && skpBoxes >= skp.caps.length && skp.codes.length === (await page.locator('[data-testid^="caps-code-C"]').count()));
 // bilan
 await page.getByTestId('thermal-step-bilan').click();
 check('bilan : ce qui pèse le plus', (await page.getByTestId('pareto').locator('tr').count()) >= 4);

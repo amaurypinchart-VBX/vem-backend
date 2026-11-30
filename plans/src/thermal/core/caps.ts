@@ -106,7 +106,8 @@ export interface AutoCapsResult {
  */
 export function autoCaps(env: Envelope, s0: ThermalStudySettings, lib: ThermalLibrary, opts: { toTarget?: boolean; cache?: DetailCache } = {}): AutoCapsResult {
   const cache = opts.cache ?? new Map();
-  const run = (s: ThermalStudySettings) => runThermalStudy(env, s, lib, { cache });
+  // sans les ponts ponctuels 3D (recalculés une fois à la fin, par le Worker)
+  const run = (s: ThermalStudySettings) => runThermalStudy(env, s, lib, { cache, points: false });
   const before = run(s0);
   // ψ / fRsi d'un capot pour un type : un seul détail par couple (les seuils du local restent ceux de l'endroit)
   const detail = new Map<string, { psi?: number; fRsi?: number }>();

@@ -25,6 +25,7 @@ import type { AutoCapsResult } from '../../thermal/core/caps';
 import { CAP_VARIANTS, capText, setClassCap } from '../../thermal/core/caps';
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
+import { capsForSketchup } from '../../thermal/core/capsExport';
 import { ReportStep } from './ReportStep';
 import { downloadBlob } from '../common';
 import { freshImport } from '../newVersion';
@@ -245,6 +246,14 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
     }
   };
 
+  // capots de l'étude → fichier lu par l'extension SketchUp (blocs à leur place, une balise par code C1, C2…)
+  const capsSketchup = () => {
+    if (!result) return;
+    const file = capsForSketchup(topology, result.locations, studyBuild(settings, lib).build, { model: scene.index.source.fileName, date: new Date().toISOString().slice(0, 10) });
+    if (file.skipped.length) setError(`${file.skipped.length} endroit(s) capoté(s) non placés dans le fichier SketchUp : ${file.skipped.map((x) => `${x.label} (${x.reason})`).join(' ; ')}`);
+    const base = (scene.index.source.fileName || 'modele').replace(/\.(zip|dae)$/i, '');
+    downloadBlob(`${base}_capots-thermiques.json`, new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' }));
+  };
   const capsPdf = async (lang: CapLang) => {
     if (!result) return;
     setPdfBusy(true);
@@ -415,6 +424,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
           onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](studyBuild(settings, lib).build, cap ?? undefined))}
           onPdf={capsPdf}
           pdfBusy={pdfBusy}
+          onSketchup={capsSketchup}
         />
       )}
 
@@ -888,6 +898,48 @@ function BridgesCard({
           </tbody>
         </table>
         {!result && <div className="hint">Calcul en cours…</div>}
+        <div style={{ marginTop: 10 }} data-testid="points3d-card">
+          <label className="row" style={{ gap: 6 }}>
+            <input type="checkbox" checked={!!settings.points3d} onChange={(e) => set((s) => ({ ...s, points3d: e.target.checked }))} data-testid="points3d" />
+            <b>Ponts ponctuels en 3D</b>
+            <span className="hint">— angles et jonctions de poteaux × rive haute / rive basse (χ, EN ISO 10211) ; calcul plus long (quelques secondes par type), refait quand les capots changent</span>
+          </label>
+          {settings.points3d && result?.points && (
+            <table className="list" style={{ marginTop: 6 }} data-testid="points3d-table">
+              <thead>
+                <tr>
+                  <th>Point</th>
+                  <th>Capots</th>
+                  <th style={{ textAlign: 'right' }}>Nombre</th>
+                  <th style={{ textAlign: 'right' }}>χ (W/K)</th>
+                  <th style={{ textAlign: 'right' }}>H (W/K)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.points.map((p) => (
+                  <tr key={`${p.kind}|${p.zone}|${capId(p.capPlan)}|${capId(p.capRim)}`}>
+                    <td>{p.label}</td>
+                    <td className="hint">
+                      {[p.capPlan ? capText(p.kind, p.capPlan) : '', p.capRim ? `rive : ${capText(p.zone === 'top' ? 'roof-edge' : 'floor-edge', p.capRim)}` : ''].filter(Boolean).join(' ; ') || 'sans capot'}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>{p.count}</td>
+                    <td style={{ textAlign: 'right' }}>{n2(p.chi, 3)}</td>
+                    <td style={{ textAlign: 'right' }}>{n2(p.H, 2)}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td colSpan={4}>
+                    <b>Total des ponts ponctuels</b> <span className="hint">(compté dans H_T ; un χ négatif = le 2D comptait déjà un peu trop à cet endroit)</span>
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    <b>{n2(result.Hpoints, 2)}</b>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+          {settings.points3d && result && !result.points && <div className="hint">Calcul 3D en cours…</div>}
+        </div>
         <div className="hint" style={{ marginTop: 6 }}>
           Contrôle de moisissure : facteur de température fRsi (Rsi 0,25) comparé au minimum du local le plus exigeant (humidité de surface ≤ 80 %, EN ISO 13788). Les capots PIR (λ 0,022) entourent les poteaux ou
           les rives ; « canal rempli » = le canal de la rive rempli de PIR. ψ = moyenne des endroits du type ; l’étape 3 « Capots » montre et règle chaque endroit. Le détail s’ouvre pour vérifier le dessin et le champ de températures.

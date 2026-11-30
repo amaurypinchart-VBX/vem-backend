@@ -275,6 +275,32 @@ http.createServer(async (req, res) => {
       return json(res, row);
     }
     // bibliothèque thermique (src/routes/thermal.ts)
+    if (a === '/thermal/ai/status' && req.method === 'GET') return json(res, { enabled: true, model: 'mock' });
+    if (a === '/thermal/ai/product' && req.method === 'POST') {
+      // fiche simulée (src/services/thermalAi.ts) : une valeur retrouvée dans la page, une seulement dans l'extrait, une nulle part
+      const b = JSON.parse((await body(req)).toString());
+      const page = { url: 'https://example.com/eurothane-g.pdf', title: 'Eurothane G — fiche technique' };
+      const ok = { verified: 'citation', missing: [] };
+      return json(res, {
+        brand: 'Recticel',
+        name: `Eurothane G (${b.query})`,
+        kind: 'insulation',
+        family: 'insulation',
+        thicknesses: { values: [60, 80, 100, 120], ...page, quote: 'Épaisseurs : 60, 80, 100, 120 mm', check: ok },
+        lambdaD: { value: 0.022, ...page, quote: 'λD = 0,022 W/(m·K)', check: ok },
+        lambdaDesign: null,
+        declaredU: [],
+        Ud: null,
+        Uw: null,
+        mu: { value: 60, ...page, quote: 'μ = 60', check: { verified: 'quote', missing: [] } },
+        rho: { value: 33, ...page, quote: 'densité', check: { verified: 'no', missing: [33] } },
+        euroclass: { text: 'F', ...page, quote: 'Euroclasse F' },
+        questions: ['Parement aluminium ou multicouche ?'],
+        notes: '',
+        sources: [page],
+        usage: { costUsd: 0.06, durationMs: 1000 },
+      });
+    }
     if (a === '/thermal/library' && req.method === 'GET') return json(res, [...thermalLib.values()]);
     if ((a === '/thermal/library' || a === '/thermal/library/import') && req.method === 'POST') {
       const b = JSON.parse((await body(req)).toString());

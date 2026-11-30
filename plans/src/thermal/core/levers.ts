@@ -185,7 +185,10 @@ const strip = (l: Lever): Omit<Lever, 'change'> => {
 };
 
 function evaluate(env: Envelope, s: ThermalStudySettings, lib: ThermalLibrary, base: StudyResult, l: Lever, cache: DetailCache): LeverResult {
-  const r = runThermalStudy(env, applyLever(s, l), lib, { cache });
+  // sans les ponts ponctuels 3D (trop longs à recalculer pour chaque levier) : ceux de l'étude sont gardés tels quels
+  const r0 = runThermalStudy(env, applyLever(s, l), lib, { cache, points: false });
+  const Hp = base.Hpoints ?? 0;
+  const r = { ...r0, H: r0.H !== undefined ? r0.H + Hp : undefined, Umean: r0.H !== undefined && r0.area > 0 ? (r0.H + Hp) / r0.area : r0.Umean };
   const dH = (base.H ?? NaN) - (r.H ?? NaN);
   const price = s.prices[l.priceKey];
   const cost = price !== undefined && price >= 0 ? price * l.qty : undefined;

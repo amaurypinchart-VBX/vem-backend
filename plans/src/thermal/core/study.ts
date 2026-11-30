@@ -14,6 +14,8 @@ import type { ThermalLibrary } from '../library/merge';
 import { materialLookup } from '../library/merge';
 import { computeConstruction } from './layers';
 import { buildWithWall, drawWithLining } from './wallDraw';
+import type { Point3DResult, PointKind, PointZone } from './detail3d';
+import { computePoint3D, point3dSpec } from './detail3d';
 import type { Climate, ZoneSetting } from './zones';
 import { DEFAULT_CLIMATE, fRsiMin, zoneConditions } from './zones';
 
@@ -41,6 +43,8 @@ export interface ThermalStudySettings {
   wall: string;
   /** parois composées pour cette étude (« 🧱 Composer une paroi »), pas forcément dans la bibliothèque */
   customWalls?: Construction[];
+  /** ponts ponctuels χ (angles et jonctions de poteaux × rives haute / basse) calculés en 3D — plus long */
+  points3d?: boolean;
   /** doublage intérieur des murs (isolant ajouté sur toute la face intérieure, poteaux compris) */
   lining?: Lining;
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
@@ -153,8 +157,33 @@ export interface BridgeResult {
   variants: Array<{ cap: Cap | null; count: number; length: number; psi?: number; detailKey: string }>;
 }
 
+/** Pont ponctuel χ d'un type d'endroit × rive (calcul 3D), et le nombre d'endroits de l'installation. */
+export interface PointResult {
+  kind: PointKind;
+  zone: PointZone;
+  label: string;
+  count: number;
+  capPlan: Cap | null;
+  capRim: Cap | null;
+  /** W/K par point */
+  chi?: number;
+  /** W/K pour tous les points de ce groupe */
+  H?: number;
+  /** facteur de température le plus bas (Rsi du calcul, information) */
+  fRsiCalc?: number;
+  cells: number;
+  locations: string[];
+  quality: 'ok' | 'suggested' | 'incomplete';
+  /** modèles 2D tirés du 3D et U des parties courantes (formule de χ) */
+  detail?: Pick<Point3DResult, 'L3D' | 'L2D' | 'U'> & { wallA: number; wallB: number; height: number };
+}
+
 export interface StudyResult {
   inputKey: string;
+  /** ponts ponctuels calculés en 3D (option « points3d ») */
+  points?: PointResult[];
+  /** W/K des ponts ponctuels (déjà dans H) */
+  Hpoints?: number;
   U: { wall?: number; roof?: number; floor?: number; door?: number; doorFrom: string; glazing?: number };
   postes: Poste[];
   bridges: BridgeResult[];
@@ -272,7 +301,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.lining, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -324,8 +353,68 @@ export function studyLocations(env: Envelope, s: ThermalStudySettings): StudyLoc
 
 export interface RunOptions {
   cache?: DetailCache;
-  /** calcul rapide (solutions) : sans le second calcul de condensation */
+  /** calcul rapide (solutions) : sans le second calcul de condensation, sans les ponts ponctuels 3D */
   fast?: boolean;
+  /** ponts ponctuels 3D (si l'étude les demande) ; false = jamais (solutions, capots automatiques) */
+  points?: boolean;
+}
+
+/** Calculs 3D déjà faits (clé = les deux coupes sérialisées), hors Worker aussi. */
+const POINT_CACHE = new Map<string, Point3DResult>();
+
+const POINT_LABEL: Record<PointKind, string> = { 'corner-out': 'Angle sortant', 'corner-in': 'Angle rentrant', 'box-junction': 'Jonction de 2 box (poteaux)' };
+const capId = (c: Cap | null | undefined) => (c ? `${c.side}:${c.t}:${c.lambda}:${c.overlap}` : '');
+
+function distSeg(p: [number, number], s: [[number, number], [number, number]]): number {
+  const [a, b] = s;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const L2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2));
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+/**
+ * Ponts ponctuels : chaque angle (sortant, rentrant) et chaque jonction de poteaux en façade rencontre la rive haute
+ * (toiture) en haut et la rive basse (plancher) en bas, quand elles existent à cet endroit. Un calcul 3D par
+ * combinaison (type × haut / bas × capot du poteau × capot de la rive), mis en cache.
+ */
+export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lookup: MaterialLookup): PointResult[] {
+  const rims = locations.filter((l) => (l.cls === 'roof-edge' || l.cls === 'floor-edge') && l.segment);
+  const groups = new Map<string, PointResult>();
+  for (const l of locations) {
+    if (l.cls !== 'corner-out' && l.cls !== 'corner-in' && l.cls !== 'box-junction') continue;
+    for (const zone of ['top', 'bottom'] as const) {
+      const rimCls = zone === 'top' ? 'roof-edge' : 'floor-edge';
+      const rim = rims.find((r) => r.cls === rimCls && r.modules.some((m) => l.modules.includes(m)) && distSeg(l.at, r.segment as [[number, number], [number, number]]) < 200);
+      if (!rim) continue;
+      const key = `${l.cls}|${zone}|${capId(l.cap)}|${capId(rim.cap)}`;
+      let g = groups.get(key);
+      if (!g) {
+        g = { kind: l.cls, zone, label: `${POINT_LABEL[l.cls]} × ${zone === 'top' ? 'rive haute' : 'rive basse'}`, count: 0, capPlan: l.cap, capRim: rim.cap, cells: 0, locations: [], quality: 'ok' };
+        groups.set(key, g);
+      }
+      g.count++;
+      g.locations.push(l.id);
+    }
+  }
+  for (const g of groups.values()) {
+    const spec = point3dSpec(build, g.kind, g.zone, { plan: g.capPlan ?? undefined, rim: g.capRim ?? undefined });
+    const ck = JSON.stringify([g.kind, g.zone, spec.plan.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), spec.vert.regions.map((r) => [r.rect, r.poly, r.material, r.lambda])]);
+    let r = POINT_CACHE.get(ck);
+    if (!r) {
+      r = computePoint3D(spec, lookup);
+      if (POINT_CACHE.size > 60) POINT_CACHE.clear();
+      POINT_CACHE.set(ck, r);
+    }
+    g.chi = r.quality === 'incomplete' ? undefined : r.chi;
+    g.H = g.chi !== undefined ? g.chi * g.count : undefined;
+    g.fRsiCalc = r.fRsiCalc;
+    g.cells = r.cells;
+    g.quality = r.quality;
+    g.detail = { L3D: r.L3D, L2D: r.L2D, U: r.U, wallA: spec.dims.wallA, wallB: spec.dims.wallB, height: spec.dims.height };
+  }
+  return [...groups.values()].sort((a, b) => Math.abs(b.H ?? 0) - Math.abs(a.H ?? 0));
 }
 
 /** Calcule toute l'étude. */
@@ -476,7 +565,11 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const Hbridges = sum(bridges.map((b) => (b.psi ?? NaN) * b.length));
   const HdoorPose = settings.door.psi * Lpose;
   const target = settings.target.value;
-  const Hrest = H0 + Hglazing + Hbridges + HdoorPose;
+  // ─── ponts ponctuels (option 3D) ───
+  const points = settings.points3d && !opts.fast && opts.points !== false ? studyPoints(locResults, build, lookup) : undefined;
+  const Hpoints = points ? sum(points.map((p) => p.H ?? 0)) : 0;
+  if (points?.some((p) => p.chi === undefined)) missing.push('ponts ponctuels 3D : donnée manquante dans une coupe');
+  const Hrest = H0 + Hglazing + Hbridges + HdoorPose + Hpoints;
   const doorNeeded = Adoor > 0 ? (target * Atot - Hrest) / Adoor : undefined;
   const doorRecommended = doorNeeded === undefined || !Number.isFinite(doorNeeded) ? undefined : (DOOR_CLASSES.find((u) => u <= doorNeeded + 1e-9) ?? DOOR_CLASSES[DOOR_CLASSES.length - 1]);
   let Udoor: number | undefined;
@@ -520,6 +613,22 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     postes.push({ key: b.cls, label: `${b.label}${capNote}`, kind: 'bridge', qty: b.length, value: b.psi, H: b.psi !== undefined ? b.psi * b.length : undefined, status: b.psi === undefined ? 'missing' : b.quality === 'ok' ? 'ok' : 'suggested' });
   }
   if (Lpose > 0) postes.push({ key: 'door-install', label: BRIDGE_LABEL['door-install'], kind: 'bridge', qty: Lpose, value: settings.door.psi, H: HdoorPose, status: 'suggested', note: 'ψ supposé' });
+  if (points?.length) {
+    const n = sum(points.map((p) => p.count));
+    postes.push({ key: 'points3d', label: 'Ponts ponctuels (angles et jonctions × rives, 3D)', kind: 'bridge', qty: n, value: n ? Hpoints / n : undefined, H: Hpoints, status: points.some((p) => p.quality === 'incomplete') ? 'missing' : points.some((p) => p.quality === 'suggested') ? 'suggested' : 'ok', note: `${n} points` });
+    for (const p of points)
+      if (p.chi !== undefined && p.detail) {
+        const d = p.detail;
+        records.push({
+          key: `thermal.chi.${p.kind}.${p.zone}`,
+          title: `χ — ${p.label}${p.capPlan || p.capRim ? ` (${[p.capPlan ? capLabel(p.capPlan) : '', p.capRim ? `rive : ${capLabel(p.capRim)}` : ''].filter(Boolean).join(' ; ')})` : ''}`,
+          clause: 'EN ISO 10211:2017 § 10.4 (calcul numérique 3D)',
+          formula: 'χ = L3D − Σ L2D·l + Σ U·A (aires comptées deux fois)',
+          withValues: `χ = ${num(d.L3D, 3)} − ${num(d.L2D.plan, 3)} × ${num(d.height / 1000, 3)} − ${num(d.L2D.a, 3)} × ${num(d.wallA / 1000, 3)}${d.wallB ? ` − ${num(d.L2D.b, 3)} × ${num(d.wallB / 1000, 3)}` : ''} + … = ${num(p.chi, 3)} W/K ; × ${p.count} = ${num(p.H ?? 0, 2)} W/K`,
+          result: p.chi,
+        });
+      }
+  }
   if (stack > 0) postes.push({ key: 'stack-edge', label: BRIDGE_LABEL['stack-edge'], kind: 'bridge', qty: stack, status: 'missing' });
   for (const p of postes) if (p.H !== undefined && Number.isFinite(H)) p.share = p.H / H;
   postes.sort((a, b) => (b.H ?? 0) - (a.H ?? 0));
@@ -550,13 +659,16 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     });
   }
   const notVerified = [
-    'Ponts ponctuels (pieds, platines, nœuds poteau / rive, traversées techniques) : calcul 3D à venir (χ)',
+    points
+      ? 'Ponts ponctuels des pieds, platines et traversées techniques (χ des angles et jonctions de poteaux × rives calculé en 3D)'
+      : 'Ponts ponctuels (angles et jonctions de poteaux × rives, pieds, platines, traversées techniques) : non comptés — option « Ponts ponctuels 3D » à l’étape 2',
     'Étanchéité à l’air, ventilation, apports solaires, régime dynamique, besoins de chauffage',
     'Jonctions des parois intérieures (cloisons) avec l’enveloppe',
   ];
   if (stack > 0) notVerified.unshift('Jonctions entre niveaux (détail à dessiner)');
   return {
     inputKey: studyKey(env, settings),
+    ...(points ? { points, Hpoints } : {}),
     U: { wall: Uwall, roof: Uroof, floor: Ufloor, door: Udoor, doorFrom, glazing: area('glazing') > 0 ? glazingU : undefined },
     postes,
     bridges,

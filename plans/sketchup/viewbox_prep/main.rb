@@ -18,6 +18,8 @@
 #   sans catégorie (lampes, plancher bois, escalier…) fait partie de la Viewbox (1.5.1) : rien à classer.
 # Extensions › Viewbox › Retirer les catégories… (1.5.1, aussi au clic droit) : remet en automatique les catégories
 #   choisies à la main, sur tout le modèle ou sur la sélection et ce qu'elle contient.
+# Extensions › Viewbox › Importer les capots de l'étude thermique… (1.6.0) : dessine les capots PIR décidés par
+#   l'étude thermique de VEM (C1, C2…, une balise par code) à leur place dans le modèle (thermal_caps.rb).
 #
 # Pourquoi un manifest : l'export COLLADA (.dae) perd les balises (tags) et SketchUp y réécrit les noms
 # (espaces, "#", ":"…). Pendant l'export, chaque objet reçoit un nom technique unique ("VBXE-12"), noté
@@ -35,7 +37,7 @@ require File.join(__dir__, 'core')
 
 module Viewbox
   module Prep
-    VERSION = '1.5.1'.freeze
+    VERSION = '1.6.0'.freeze
     DICT = 'viewbox'.freeze
     C = Core
     # Source de la catégorie d'un objet sans catégorie dans une Viewbox marquée « C'est une Viewbox » : il en fait partie.
@@ -1010,6 +1012,7 @@ end
 require File.join(__dir__, 'review')
 require File.join(__dir__, 'frame')
 require File.join(__dir__, 'textile')
+require File.join(__dir__, 'thermal_caps')
 
 module Viewbox
   module Prep
@@ -1022,6 +1025,7 @@ module Viewbox
       menu.add_item('Structure des Viewbox sélectionnées…') { edit_structure(Sketchup.active_model, Sketchup.active_model.selection.select { |e| container?(e) }) }
       menu.add_item('Structure de la box (profils)…') { show_frame_dialog }
       menu.add_item('Cadres textile (F1, F2…)…') { show_textile_dialog }
+      menu.add_item('Importer les capots de l’étude thermique…') { import_caps_dialog }
       UI.add_context_menu_handler do |context_menu|
         model = Sketchup.active_model
         sel = model.selection.select { |e| container?(e) }

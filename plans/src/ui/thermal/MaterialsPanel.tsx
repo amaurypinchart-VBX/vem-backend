@@ -1,7 +1,7 @@
 // Réglages › Bibliothèque thermique › Matériaux et produits : liste (recherche, filtres), fiche (λ, ρ, μ, Euroclasse,
 // source), confirmation « vérifié sur la source » (statut known), ajout / modification, export / import JSON.
 // Écriture : admin, responsable technique, ingénieur. Jamais de valeur sans source : le formulaire la demande.
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { MaterialFamily, ProductKind, Source, Status, ThermalMaterial, ThermalProduct } from '../../thermal/core/types';
 import { libKey } from '../../thermal/library/merge';
 import { FAMILY_COLOR } from '../../thermal/core/detail';
@@ -11,6 +11,8 @@ import { vem } from '../../api/vem';
 import type { ThermalLibraryState } from './useThermalLibrary';
 import { STATUS_BADGE } from './useThermalLibrary';
 import { slugKey } from './ConstructionsPanel';
+import type { AiProductAnswer } from '../../thermal/library/aiProduct';
+import { aiRows, declaredUText, defaultKept, parseDeclaredU, productFromAnswer } from '../../thermal/library/aiProduct';
 
 const FAMILY_LABEL: Record<MaterialFamily, string> = {
   insulation: 'Isolant',
@@ -54,6 +56,14 @@ export function MaterialsPanel({ state }: { state: ThermalLibraryState }) {
   const [open, setOpen] = useState<string | null>(null);
   const [edit, setEdit] = useState<Item | null>(null);
   const [msg, setMsg] = useState('');
+  const [aiOn, setAiOn] = useState(false);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    vem
+      .thermalAiStatus()
+      .then((s) => setAiOn(s.enabled))
+      .catch(() => setAiOn(false));
+  }, []);
   const items = useMemo<Item[]>(
     () => [...[...lib.materials.values()].map((m) => ({ kind: 'material' as const, m })), ...[...lib.products.values()].map((p) => ({ kind: 'product' as const, p }))],
     [lib],
@@ -142,6 +152,11 @@ export function MaterialsPanel({ state }: { state: ThermalLibraryState }) {
             >
               ＋ Produit
             </button>
+            {aiOn && (
+              <button className="btn small" onClick={() => setSearching(true)} data-testid="product-ai" title="Chercher la fiche technique d’un produit sur internet (IA) : valeurs recopiées avec leur source, produit « à vérifier »">
+                🔎 Chercher une fiche (IA)
+              </button>
+            )}
           </>
         )}
         <button className="btn small" onClick={exportJson} title="Entrées ajoutées ou modifiées">
@@ -157,6 +172,18 @@ export function MaterialsPanel({ state }: { state: ThermalLibraryState }) {
       <div className="card-body">
         {state.error && <div className="warning">{state.error}</div>}
         {msg && <div className="hint" style={{ marginBottom: 6 }}>{msg}</div>}
+        {searching && (
+          <ProductSearch
+            onClose={() => setSearching(false)}
+            onUse={(a, kept) => {
+              const who = `${state.me?.firstName ?? ''} ${state.me?.lastName ?? ''}`.trim() || 'utilisateur';
+              const p = productFromAnswer(a, kept, { key: '', date: today(), by: who });
+              setEdit({ kind: 'product', p });
+              setSearching(false);
+              setMsg('Fiche trouvée par l’IA : vérifie les valeurs puis « 💾 Enregistrer » (le produit reste « à vérifier » tant qu’il n’est pas confirmé sur la source).');
+            }}
+          />
+        )}
         {edit && <EditForm item={edit} setItem={setEdit} onSave={() => void saveEdit()} onCancel={() => setEdit(null)} />}
         <table className="list">
           <thead>
@@ -365,8 +392,24 @@ function EditForm({ item, setItem, onSave, onCancel }: { item: Item; setItem: (i
             />
           </label>
           <label>
+            U déclaré EN 14509 (épaisseur = U)
+            <DeclaredUInput value={item.p.declaredU} onChange={(declaredU) => setItem({ ...item, p: { ...item.p, declaredU } })} />
+          </label>
+          <label>
             μ (−)
             <input type="text" value={item.p.mu ?? ''} onChange={(e) => setItem({ ...item, p: { ...item.p, mu: num(e.target.value) } })} />
+          </label>
+          <label>
+            ρ (kg/m³)
+            <input type="text" value={item.p.rho ?? ''} onChange={(e) => setItem({ ...item, p: { ...item.p, rho: num(e.target.value) } })} />
+          </label>
+          <label>
+            Ud / Uw (portes, fenêtres, W/m²K)
+            <input
+              type="text"
+              value={(item.p.kind === 'window' ? item.p.Uw : item.p.Ud) ?? ''}
+              onChange={(e) => setItem({ ...item, p: item.p.kind === 'window' ? { ...item.p, Uw: num(e.target.value) } : { ...item.p, Ud: num(e.target.value) } })}
+            />
           </label>
           <label>
             Euroclasse
@@ -417,3 +460,166 @@ function EditForm({ item, setItem, onSave, onCancel }: { item: Item; setItem: (i
   );
 }
 
+
+const VERIFIED_LABEL: Record<string, { text: string; color: string; title: string }> = {
+  citation: { text: '✔ trouvé dans la page', color: 'var(--ok, #16a34a)', title: 'La valeur figure dans un extrait exact de la page renvoyé par la recherche' },
+  quote: { text: '≈ dans l’extrait recopié', color: 'var(--warn, #d97706)', title: 'La valeur figure seulement dans l’extrait recopié par l’IA : à vérifier sur la page' },
+  no: { text: '✖ pas retrouvé', color: 'var(--danger, #dc2626)', title: 'La valeur n’a été retrouvée dans aucun extrait : ne pas la garder sans la vérifier' },
+};
+
+/** « 🔎 Chercher une fiche (IA) » : la recherche, puis chaque valeur avec sa source, gardée ou non. */
+function ProductSearch({ onClose, onUse }: { onClose: () => void; onUse: (a: AiProductAnswer, kept: Set<string>) => void }) {
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<ProductKind | ''>('');
+  const [thickness, setThickness] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [answer, setAnswer] = useState<AiProductAnswer | null>(null);
+  const [kept, setKept] = useState<Set<string>>(new Set());
+  const rows = answer ? aiRows(answer) : [];
+  const run = async () => {
+    setBusy(true);
+    setErr('');
+    setAnswer(null);
+    try {
+      const t = num(thickness);
+      const a = await vem.searchThermalProduct({ query: query.trim(), ...(kind ? { kind } : {}), ...(t ? { thickness: t } : {}) });
+      setAnswer(a);
+      setKept(defaultKept(aiRows(a)));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 10, marginBottom: 10 }} data-testid="product-ai-dialog">
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <b>🔎 Chercher la fiche d’un produit</b>
+        <div style={{ flex: 1 }} />
+        <button className="btn small" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <div className="hint" style={{ margin: '4px 0 8px' }}>
+        L’IA cherche la fiche du fabricant ou la déclaration des performances et recopie les valeurs avec leur page et un extrait. Elle ne calcule rien. Le produit créé reste « à vérifier » jusqu’à la confirmation sur la source. ≈ 1 à 2 minutes,
+        quelques centimes.
+      </div>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ex. Kingspan QuadCore AWP 120 mm, Rockwool Rockfit 433…" style={{ flex: 2, minWidth: 240 }} data-testid="product-ai-query" />
+        <select value={kind} onChange={(e) => setKind(e.target.value as ProductKind | '')} style={{ width: 'auto' }} data-testid="product-ai-kind">
+          <option value="">genre : ?</option>
+          {Object.entries(KIND_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+        <input type="text" value={thickness} onChange={(e) => setThickness(e.target.value)} placeholder="épaisseur mm" style={{ width: 110 }} data-testid="product-ai-thickness" />
+        <button className="btn primary small" disabled={busy || query.trim().length < 2} onClick={() => void run()} data-testid="product-ai-run">
+          {busy ? 'Recherche…' : 'Chercher'}
+        </button>
+      </div>
+      {err && <div className="error-box" style={{ marginTop: 8 }}>{err}</div>}
+      {answer && (
+        <div style={{ marginTop: 10 }} data-testid="product-ai-result">
+          <div>
+            <b>
+              {answer.brand} {answer.name}
+            </b>{' '}
+            <span className="hint">({KIND_LABEL[answer.kind] ?? answer.kind})</span>
+          </div>
+          {rows.length ? (
+            <table className="list" style={{ marginTop: 6 }}>
+              <thead>
+                <tr>
+                  <th>Garder</th>
+                  <th>Valeur</th>
+                  <th />
+                  <th>Contrôle</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id} data-testid={`product-ai-row-${r.id}`}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={kept.has(r.id)}
+                        onChange={(e) =>
+                          setKept((k) => {
+                            const n = new Set(k);
+                            if (e.target.checked) n.add(r.id);
+                            else n.delete(r.id);
+                            return n;
+                          })
+                        }
+                        data-testid={`product-ai-keep-${r.id}`}
+                      />
+                    </td>
+                    <td>{r.label}</td>
+                    <td>
+                      <b>{r.text}</b>
+                    </td>
+                    <td style={{ color: VERIFIED_LABEL[r.verified].color }} title={VERIFIED_LABEL[r.verified].title}>
+                      {VERIFIED_LABEL[r.verified].text}
+                    </td>
+                    <td style={{ maxWidth: 380 }}>
+                      {r.url ? (
+                        <a href={r.url} target="_blank" rel="noreferrer">
+                          {r.title || r.url}
+                        </a>
+                      ) : (
+                        '—'
+                      )}
+                      {r.quote && <div className="hint">« {r.quote.slice(0, 220)} »</div>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="warning" style={{ marginTop: 6 }}>Aucune valeur thermique trouvée.</div>
+          )}
+          {answer.questions.length > 0 && (
+            <ul className="hint">
+              {answer.questions.map((q) => (
+                <li key={q}>{q}</li>
+              ))}
+            </ul>
+          )}
+          {answer.notes && <div className="hint">{answer.notes}</div>}
+          {answer.usage?.costUsd != null && <div className="hint">Coût de la recherche ≈ {fmtNumber(answer.usage.costUsd, 2)} $</div>}
+          <div className="row" style={{ marginTop: 8 }}>
+            <button className="btn primary small" disabled={!kept.size} onClick={() => onUse(answer, kept)} data-testid="product-ai-use">
+              Préremplir le produit avec ces valeurs
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** U déclarés saisis « 100 = 0,18 ; 120 = 0,15 » : texte libre pendant la frappe, relu à chaque changement. */
+function DeclaredUInput({ value, onChange }: { value: ThermalProduct['declaredU']; onChange: (v: ThermalProduct['declaredU']) => void }) {
+  const [text, setText] = useState(() => declaredUText(value));
+  useEffect(() => {
+    // valeur changée de l'extérieur (fiche IA, autre produit) : on la reprend
+    if (declaredUText(parseDeclaredU(text)) !== declaredUText(value)) setText(declaredUText(value));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  return (
+    <input
+      type="text"
+      value={text}
+      placeholder="100 = 0,18 ; 120 = 0,15"
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parseDeclaredU(e.target.value));
+      }}
+      data-testid="edit-declared-u"
+    />
+  );
+}

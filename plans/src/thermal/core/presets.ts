@@ -364,6 +364,8 @@ export const wallU = (b: ViewboxBuild = BUILD_VIEWBOX) =>
 export const wallFieldU = (b: ViewboxBuild = BUILD_VIEWBOX) => (b.wall.draw ? drawFieldU(b.wall.draw) : wallU(b));
 const liningRegion = (b: ViewboxBuild, r: Rect, name = 'Doublage intérieur') => rect(r, 'PIR-022', name, b.wall.lining?.lambda);
 const lt = (b: ViewboxBuild) => b.wall.lining?.t ?? 0;
+/** Face intérieure du mur depuis la face extérieure de l'ossature (mm), doublage compris, jamais en deçà des poteaux. */
+export const wallInnerFace = (b: ViewboxBuild) => Math.max(wallT(b) + lt(b), b.post.b);
 /** U de la toiture entre les gîtes (sans les gîtes), flux montant. */
 export const roofFieldU = (b: ViewboxBuild = BUILD_VIEWBOX) =>
   1 / (RS.si.up + layerR(b.roof.ins) + layerR(b.roof.panel) + (b.roof.membrane ? layerR(b.roof.membrane) : 0) + RS.se);
