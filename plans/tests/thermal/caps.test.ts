@@ -10,7 +10,7 @@ import { SEED_CATALOGUE } from '../../src/loading/library/catalogue';
 import { buildEnvelope } from '../../src/thermal/core/envelope';
 import { defaultSettings, runThermalStudy, studyLocations } from '../../src/thermal/core/study';
 import type { DetailCache } from '../../src/thermal/core/study';
-import { autoCaps, capCodes, pirCap, setCapsAt, setClassCap } from '../../src/thermal/core/caps';
+import { autoCaps, capCodes, capVariants, pirCap, setCapsAt, setClassCap } from '../../src/thermal/core/caps';
 import { evaluateLevers } from '../../src/thermal/core/levers';
 import { seedLibrary } from '../../src/thermal/library/seed';
 
@@ -129,6 +129,17 @@ describe('capots posés par l’étude', () => {
     const c = autoCaps(env, { ...s, locks: { bridges: true } }, lib, { cache, toTarget: true });
     expect(c.mould).toHaveLength(0);
     expect(c.after.locations.every((l) => !l.cap)).toBe(true);
+  });
+  it('par défaut seulement par l’intérieur ; par l’extérieur si on l’autorise', () => {
+    const b = autoCaps(env, s, lib, { cache, toTarget: true });
+    expect(b.after.locations.every((l) => !l.cap || l.cap.side === 'inside')).toBe(true);
+    expect(evaluateLevers(env, s, lib, r0, cache).every((l) => !/:(outside|both):/.test(l.lever.id))).toBe(true);
+    expect(capVariants('box-junction', s).every((c) => c.side === 'inside')).toBe(true);
+    const out = { ...s, capsOutside: true, target: { value: 0.05 } };
+    expect(capVariants('box-junction', out).some((c) => c.side === 'outside')).toBe(true);
+    const c = autoCaps(env, out, lib, { cache, toTarget: true });
+    expect(c.after.locations.some((l) => l.cap && l.cap.side !== 'inside')).toBe(true);
+    expect(evaluateLevers(env, out, lib, r0, cache).some((l) => /:(outside|both):/.test(l.lever.id))).toBe(true);
   });
   it('les leviers comptent les endroits dont la moisissure est réglée', () => {
     const levers = evaluateLevers(env, s, lib, r0, cache);

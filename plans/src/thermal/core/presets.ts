@@ -77,7 +77,23 @@ export interface WallDraw {
   framing?: WallDrawFraming;
   /** U équivalent avec l'ossature (calcul 2D de la période), flancs des coupes en plan */
   Ueq?: number;
+  /** pose par rapport à la box (défaut : à fleur, rien par l'extérieur) */
+  pose?: WallPose;
 }
+
+/**
+ * Pose d'une paroi dessinée (A. Pinchart 30.11.2026 : « on ne vient pas par l'extérieur mettre de l'isolant sur les
+ * poteaux, on reste à fleur de la box ; si l'isolation des murs doit dépasser un peu, elle ne remonte pas sur le
+ * plafond ni ne descend sur le sol : on réisole par l'intérieur ; toujours pouvoir donner le choix »).
+ * `out` = de combien la face extérieure de la paroi (bardage compris) dépasse la face extérieure de la box (0 = à
+ * fleur) ; ce qui dépasse passe devant les poteaux (`overPosts`) et devant les rives haute / basse (`overRims`) ou non.
+ */
+export interface WallPose {
+  out: number;
+  overPosts: boolean;
+  overRims: boolean;
+}
+export const POSE_FLUSH: WallPose = { out: 0, overPosts: false, overRims: false };
 
 export interface ViewboxBuild {
   key: string;
@@ -263,9 +279,21 @@ export function wallBands(d: WallDraw): { bands: WallBand[]; T: number; ext: num
   return { bands, T: pos, ext: o };
 }
 
-/** Épaisseur calculée de la paroi (face extérieure → face intérieure, mm) et débord dehors (lame + bardage). */
-const wallT = (b: ViewboxBuild) => (b.wall.draw ? wallBands(b.wall.draw).T : b.wall.recess + b.wall.t);
-const wallExt = (b: ViewboxBuild) => (b.wall.draw ? wallBands(b.wall.draw).ext : 0);
+/**
+ * Décalage de la paroi dessinée : position de la face extérieure des couches calculées par rapport à la face
+ * extérieure de la box (mm, > 0 vers l'extérieur). À fleur : tout (lame ventilée et bardage compris) est dans la box.
+ */
+export const poseOffset = (d: WallDraw) => (d.pose?.out ?? 0) - wallBands(d).ext;
+
+/** Bandes de la paroi dessinée en distance à la face extérieure de la box (mm ; > 0 vers l'intérieur, < 0 dehors). */
+export function placedBands(d: WallDraw): WallBand[] {
+  const o = poseOffset(d);
+  return wallBands(d).bands.map((b) => ({ ...b, d0: b.d0 - o, d1: b.d1 - o }));
+}
+
+/** Face intérieure de la paroi depuis la face extérieure de la box (mm) et ce qui dépasse dehors (lame + bardage). */
+const wallT = (b: ViewboxBuild) => (b.wall.draw ? wallBands(b.wall.draw).T - poseOffset(b.wall.draw) : b.wall.recess + b.wall.t);
+const wallExt = (b: ViewboxBuild) => (b.wall.draw ? Math.max(0, b.wall.draw.pose?.out ?? 0) : 0);
 
 /** U de la paroi dessinée au droit de l'isolant (sans les montants). */
 export function drawFieldU(d: WallDraw): number {
@@ -286,7 +314,7 @@ function studRun(d: WallDraw | undefined, min = CUT): { len: number; centers: nu
 function studBand(d: WallDraw): [number, number] | null {
   const f = d.framing;
   if (!f) return null;
-  const b = wallBands(d).bands.find((x) => x.kind === 'layer' && x.index === f.layer);
+  const b = placedBands(d).find((x) => x.kind === 'layer' && x.index === f.layer);
   return b ? [b.d0, b.d0 + f.depth] : null;
 }
 
@@ -304,22 +332,44 @@ function studRegions(f: WallDrawFraming, r: Rect, along: 'x' | 'y', name: string
   return [rect([x0, y0, x1, y0 + t], f.material, `${name} — âme`), rect([x0, y0, x0 + t, y1], f.material, `${name} — aile`), rect([x1 - t, y0, x1, y1], f.material, `${name} — aile`)];
 }
 
-type BandRects = (d0: number, d1: number, outside: boolean) => Array<[Rect, 'x' | 'y']>;
-type BandLine = (d: number, outside: boolean) => Array<[number, number]>;
+type Rects = Array<[Rect, 'x' | 'y']>;
+type Polyline = Array<[number, number]>;
+
+/**
+ * Forme d'une paroi dans un détail : bandes en distance à la face extérieure de la box (d ≥ 0 dedans, < 0 dehors).
+ * `inner` = bande continue dans la box (les poteaux / rives dessinés ensuite passent devant) ; `innerSpans` = la même
+ * coupée aux poteaux (bardage à fleur de la box : il s'arrête contre les poteaux) ; `outer` = bande dehors, devant les
+ * poteaux / rives (`over`) ou seulement entre eux ; `line` = trait d'une membrane.
+ */
+interface WallShape {
+  inner: (d0: number, d1: number) => Rects;
+  innerSpans: (d0: number, d1: number) => Rects;
+  outer: (d0: number, d1: number, over: boolean) => Rects;
+  line: (d: number, mode: 'inner' | 'spans' | 'outer', over: boolean) => Polyline[];
+  /** profondeur des poteaux / rives depuis la face de la box (mm) */
+  depth: number;
+  /** ce qui dépasse passe devant les poteaux (coupe en plan) / les rives (coupe verticale) */
+  over: boolean;
+}
 const asRect = (r: Rect) => ({ x: Math.min(r[0], r[2]), y: Math.min(r[1], r[3]), w: Math.abs(r[2] - r[0]), h: Math.abs(r[3] - r[1]) });
 
 /** Couches d'une paroi dessinée sur une forme donnée (droite, angle sortant, angle rentrant, coupe verticale). */
-function drawnWall(d: WallDraw, rectsOf: BandRects, lineOf: BandLine, tag = ''): { regions: DetailRegion[]; display: DetailDisplay[] } {
+function drawnWall(d: WallDraw, shape: WallShape, tag = ''): { regions: DetailRegion[]; display: DetailDisplay[] } {
   const regions: DetailRegion[] = [];
   const display: DetailDisplay[] = [];
   const sfx = tag ? ` (${tag})` : '';
-  for (const b of wallBands(d).bands) {
+  for (const b of placedBands(d)) {
     const l = b.l;
     if (b.kind === 'membrane' && l) {
-      display.push({ name: `${l.name}${sfx}`, material: l.material, line: lineOf(b.d0, b.index < -1), style: l.vapour ? 'vapour' : 'membrane' });
+      const mode = b.d0 < 0 ? 'outer' : b.d0 < shape.depth ? 'spans' : 'inner';
+      for (const line of shape.line(b.d0, mode, shape.over)) display.push({ name: `${l.name}${sfx}`, material: l.material, line, style: l.vapour ? 'vapour' : 'membrane' });
       continue;
     }
-    for (const [r, axis] of rectsOf(b.d0, b.d1, b.kind !== 'layer')) {
+    // partie dehors (devant les poteaux / rives ou seulement entre eux), partie dedans (bardage : coupé aux poteaux)
+    const parts: Rects = [];
+    if (b.d0 < 0) parts.push(...shape.outer(b.d0, Math.min(b.d1, 0), shape.over));
+    if (b.d1 > 0) parts.push(...(b.kind === 'outer' ? shape.innerSpans(Math.max(b.d0, 0), b.d1) : shape.inner(Math.max(b.d0, 0), b.d1)));
+    for (const [r, axis] of parts) {
       if (b.kind === 'vented') regions.push(rect(r, 'AIR', `Lame d’air fortement ventilée — Rse = Rsi${sfx}`, (b.d1 - b.d0) / 1000 / VENT_R));
       else if (b.kind === 'outer' && l) display.push({ name: `${l.name}${sfx}`, material: l.material, rect: asRect(r), style: 'outside' });
       else if (l?.skins && l.lambda !== undefined) regions.push(...layer(r, axis, { t: l.t, lambda: l.lambda, material: l.material, name: l.name, skins: true }, `${l.name}${sfx}`));
@@ -332,8 +382,13 @@ function drawnWall(d: WallDraw, rectsOf: BandRects, lineOf: BandLine, tag = ''):
 /** Note des détails dessinés avec une paroi type. */
 function drawNote(d: WallDraw): string {
   const f = d.framing;
+  const p = d.pose ?? POSE_FLUSH;
+  const pose =
+    p.out > 0
+      ? `dépasse de ${p.out} mm vers l’extérieur, ${p.overPosts ? 'devant les poteaux' : 'entre les poteaux (pas sur les poteaux)'}, ${p.overRims ? 'devant les rives' : 'sans remonter sur les rives'}`
+      : 'à fleur de la box (rien par l’extérieur : poteaux et rives réisolés par l’intérieur)';
   return [
-    `Paroi « ${d.name} » posée dans le plan de l’ossature, au nu extérieur des poteaux`,
+    `Paroi « ${d.name} » ${pose} ; plus épaisse que les poteaux, elle passe derrière eux`,
     f ? `montants ${f.name} tous les ${f.spacing} mm (un contre chaque poteau, coupure à mi-entraxe)` : '',
     d.vented ? `lame d’air fortement ventilée et ${d.outer.map((l) => l.name.toLowerCase()).join(', ') || 'bardage'} dessinés, hors calcul (Rse = Rsi, EN ISO 6946 § 6.9.4)` : '',
     d.layers.some((l) => l.membrane) ? 'membranes minces dessinées, résistance négligée' : '',
@@ -390,14 +445,38 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const regions: DetailRegion[] = [];
   const display: DetailDisplay[] = [];
   if (dw) {
-    const w = drawnWall(
-      dw,
-      (d0, d1) => [[[xL - run.len, -d1, -xL + run.len, -d0], 'y']],
-      (d) => [
-        [xL - run.len, -d],
-        [-xL + run.len, -d],
-      ],
-    );
+    const xa = xL - run.len;
+    const xb = -xL + run.len;
+    const full = (d0: number, d1: number): Rects => [[[xa, -d1, xb, -d0], 'y']];
+    const spans = (d0: number, d1: number): Rects => [
+      [[xa, -d1, xL, -d0], 'y'],
+      [[-xL, -d1, xb, -d0], 'y'],
+    ];
+    const w = drawnWall(dw, {
+      inner: full,
+      innerSpans: spans,
+      outer: (d0, d1, over) => (over ? full(d0, d1) : spans(d0, d1)),
+      line: (d, mode, over) =>
+        mode === 'inner' || (mode === 'outer' && over)
+          ? [
+              [
+                [xa, -d],
+                [xb, -d],
+              ],
+            ]
+          : [
+              [
+                [xa, -d],
+                [xL, -d],
+              ],
+              [
+                [-xL, -d],
+                [xb, -d],
+              ],
+            ],
+      depth: P,
+      over: !!dw.pose?.overPosts,
+    });
     regions.push(...w.regions);
     display.push(...w.display);
     const sb = studBand(dw);
@@ -445,18 +524,40 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const regions: DetailRegion[] = [];
   const display: DetailDisplay[] = [];
   if (dw) {
-    const w = drawnWall(
-      dw,
-      (d0, d1) => [
-        [[d0, -d1, L, -d0], 'y'],
-        [[d0, -L, d1, -d1], 'x'],
-      ],
-      (d) => [
-        [L, -d],
-        [d, -d],
-        [d, -L],
-      ],
-    );
+    const wrap = (d0: number, d1: number): Rects => [
+      [[d0, -d1, L, -d0], 'y'],
+      [[d0, -L, d1, -d1], 'x'],
+    ];
+    const spans = (d0: number, d1: number): Rects => [
+      [[P, -d1, L, -d0], 'y'],
+      [[d0, -L, d1, -P], 'x'],
+    ];
+    const w = drawnWall(dw, {
+      inner: wrap,
+      innerSpans: spans,
+      outer: (d0, d1, over) => (over ? wrap(d0, d1) : spans(d0, d1)),
+      line: (d, mode, over) =>
+        mode === 'inner' || (mode === 'outer' && over)
+          ? [
+              [
+                [L, -d],
+                [d, -d],
+                [d, -L],
+              ],
+            ]
+          : [
+              [
+                [P, -d],
+                [L, -d],
+              ],
+              [
+                [d, -P],
+                [d, -L],
+              ],
+            ],
+      depth: P,
+      over: !!dw.pose?.overPosts,
+    });
     regions.push(...w.regions);
     display.push(...w.display);
     const sb = studBand(dw);
@@ -509,18 +610,40 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const regions: DetailRegion[] = [];
   const display: DetailDisplay[] = [];
   if (dw) {
-    const w = drawnWall(
-      dw,
-      (d0, d1) => [
-        [[-d1, -d1, L, -d0], 'y'],
-        [[-d1, -d0, -d0, L], 'x'],
+    // le poteau est dans l'angle, côté intérieur : rien ne passe devant lui sur les faces extérieures
+    const wrap = (d0: number, d1: number): Rects => [
+      [[-d1, -d1, L, -d0], 'y'],
+      [[-d1, -d0, -d0, L], 'x'],
+    ];
+    const w = drawnWall(dw, {
+      inner: wrap,
+      innerSpans: (d0, d1) => [
+        [[0, -d1, L, -d0], 'y'],
+        [[-d1, 0, -d0, L], 'x'],
       ],
-      (d) => [
-        [L, -d],
-        [-d, -d],
-        [-d, L],
-      ],
-    );
+      outer: (d0, d1) => wrap(d0, d1),
+      line: (d, mode) =>
+        mode === 'spans'
+          ? [
+              [
+                [0, -d],
+                [L, -d],
+              ],
+              [
+                [-d, 0],
+                [-d, L],
+              ],
+            ]
+          : [
+              [
+                [L, -d],
+                [-d, -d],
+                [-d, L],
+              ],
+            ],
+      depth: P,
+      over: true,
+    });
     regions.push(...w.regions);
     display.push(...w.display);
     const sb = studBand(dw);
@@ -593,14 +716,20 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
   const ext = wallExt(b);
   const insBottom = b.roof.flush ? top - b.roof.ins.t : top - tf - b.roof.ins.t;
   const wall = dw
-    ? drawnWall(
-        dw,
-        (d0, d1, outside) => [[[d0, cutY, d1, outside ? roofTop : 0], 'x']],
-        (d, outside) => [
-          [d, cutY],
-          [d, outside ? roofTop : 0],
+    ? drawnWall(dw, {
+        // le mur s'arrête sous la rive ; ce qui dépasse dehors monte devant la rive seulement si on le décide
+        inner: (d0, d1) => [[[d0, cutY, d1, 0], 'x']],
+        innerSpans: (d0, d1) => [[[d0, cutY, d1, 0], 'x']],
+        outer: (d0, d1, over) => [[[d0, cutY, d1, over ? roofTop : 0], 'x']],
+        line: (d, mode, over) => [
+          [
+            [d, cutY],
+            [d, mode === 'outer' && over ? roofTop : 0],
+          ],
         ],
-      )
+        depth: w,
+        over: !!dw.pose?.overRims,
+      })
     : { regions: layer([b.wall.recess, cutY, inner, 0], 'x', wallLayer(b), b.wall.name), display: [] as DetailDisplay[] };
   const sb = dw && studBand(dw);
   const regions: DetailRegion[] = [
@@ -655,14 +784,20 @@ export function floorEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
   const panel0 = top + b.baseJoint.t;
   const cutY = fin + 1000;
   const wall = dw
-    ? drawnWall(
-        dw,
-        (d0, d1, outside) => [[[d0, outside ? 0 : panel0, d1, cutY], 'x']],
-        (d, outside) => [
-          [d, outside ? 0 : panel0],
-          [d, cutY],
+    ? drawnWall(dw, {
+        // le mur commence sur la rive ; ce qui dépasse dehors descend devant la rive seulement si on le décide
+        inner: (d0, d1) => [[[d0, panel0, d1, cutY], 'x']],
+        innerSpans: (d0, d1) => [[[d0, panel0, d1, cutY], 'x']],
+        outer: (d0, d1, over) => [[[d0, over ? 0 : panel0, d1, cutY], 'x']],
+        line: (d, mode, over) => [
+          [
+            [d, mode === 'outer' && over ? 0 : panel0],
+            [d, cutY],
+          ],
         ],
-      )
+        depth: w,
+        over: !!dw.pose?.overRims,
+      })
     : { regions: layer([b.wall.recess, panel0, inner, cutY], 'x', wallLayer(b), b.wall.name), display: [] as DetailDisplay[] };
   const sb = dw && studBand(dw);
   const regions: DetailRegion[] = [
@@ -871,14 +1006,20 @@ export function wallPeriod(b: ViewboxBuild = BUILD_VIEWBOX): DetailSpec {
   const regions: DetailRegion[] = [];
   const display: DetailDisplay[] = [];
   if (dw) {
-    const w = drawnWall(
-      dw,
-      (d0, d1) => [[[-half, -d1, half, -d0], 'y']],
-      (d) => [
-        [-half, -d],
-        [half, -d],
+    const band = (d0: number, d1: number): Rects => [[[-half, -d1, half, -d0], 'y']];
+    const w = drawnWall(dw, {
+      inner: band,
+      innerSpans: band,
+      outer: band,
+      line: (d) => [
+        [
+          [-half, -d],
+          [half, -d],
+        ],
       ],
-    );
+      depth: 0,
+      over: true,
+    });
     regions.push(...w.regions);
     display.push(...w.display);
     const sb = studBand(dw);

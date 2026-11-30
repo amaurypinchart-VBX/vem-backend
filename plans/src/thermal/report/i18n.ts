@@ -44,6 +44,7 @@ export interface ThermalLabels {
     target: string;
     envelope: string;
     envelopePlan: string;
+    facades: string;
     surfaces: string;
     lengths: string;
     parts: string;
@@ -110,6 +111,8 @@ export interface ThermalLabels {
     wallSectionCaption: (name: string) => string;
     wallFraming: (framing: string, spacing: string, u: string) => string;
     wallDrawnNote: string;
+    /** pose de la paroi dessinée : out = débord en mm (texte) ou null = à fleur */
+    wallPose: (out: string | null, posts: boolean, rims: boolean) => string;
     displayLegend: { vapour: string; membrane: string; outside: string };
     framingWords: Array<[string, string]>;
     studsIn: (name: string, spacing: string) => string;
@@ -237,6 +240,7 @@ const FR: ThermalLabels = {
     target: 'Objectif',
     envelope: 'Enveloppe',
     envelopePlan: 'Plan de l’installation',
+    facades: 'Façades',
     surfaces: 'Surfaces',
     lengths: 'Longueurs des ponts thermiques',
     parts: 'Parois',
@@ -326,7 +330,11 @@ const FR: ThermalLabels = {
     framingLine: (t) => `Ossature : ${t}.`,
     wallSectionCaption: (n) => `Coupe en plan du mur courant (une période des montants) — ${n}`,
     wallFraming: (f, e, u) => `Montants ${f} tous les ${e} mm dans l’isolant : U équivalent calculé en 2D sur une période = ${u} W/m²K (le même mur sert de flanc aux coupes des ponts thermiques).`,
-    wallDrawnNote: 'Les coupes des ponts thermiques (§ 5) sont dessinées avec cette paroi : montants, isolant, membranes, lame d’air ventilée et bardage (ces deux derniers dessinés, hors calcul : Rse = Rsi, EN ISO 6946 § 6.9.4). La paroi est posée dans le plan de l’ossature, au nu extérieur des poteaux.',
+    wallDrawnNote: 'Les coupes des ponts thermiques (§ 5) sont dessinées avec cette paroi : montants, isolant, membranes, lame d’air ventilée et bardage (ces deux derniers dessinés, hors calcul : Rse = Rsi, EN ISO 6946 § 6.9.4).',
+    wallPose: (out, posts, rims) =>
+      out === null
+        ? 'Pose : à fleur de la box, rien par l’extérieur — les poteaux et les rives ne sont pas couverts dehors, ils sont réisolés par l’intérieur.'
+        : `Pose : la paroi dépasse de ${out} mm vers l’extérieur, ${posts ? 'devant les poteaux' : 'entre les poteaux (poteaux non couverts dehors)'}, ${rims ? 'et devant les rives de toiture et de plancher' : 'sans remonter sur la toiture ni descendre sur le plancher (rives réisolées par l’intérieur)'}.`,
     displayLegend: { vapour: 'pare-vapeur', membrane: 'membrane mince (pare-pluie…)', outside: 'dessiné, hors calcul (bardage)' },
     framingWords: [],
     studsIn: (n, e) => `+ montants ${n} tous les ${e} mm`,
@@ -461,6 +469,7 @@ const EN: ThermalLabels = {
     target: 'Target',
     envelope: 'Envelope',
     envelopePlan: 'Plan of the installation',
+    facades: 'Elevations',
     surfaces: 'Areas',
     lengths: 'Thermal bridge lengths',
     parts: 'Building elements',
@@ -550,7 +559,11 @@ const EN: ThermalLabels = {
     framingLine: (t) => `Framing: ${t}.`,
     wallSectionCaption: (n) => `Horizontal section of the plain wall (one stud period) — ${n}`,
     wallFraming: (f, e, u) => `Studs ${f} every ${e} mm in the insulation: equivalent U calculated in 2D over one period = ${u} W/m²K (the same wall is the flanking element of the thermal bridge sections).`,
-    wallDrawnNote: 'The thermal bridge sections (§ 5) are drawn with this wall: studs, insulation, membranes, ventilated air layer and cladding (the last two drawn, not calculated: Rse = Rsi, EN ISO 6946 § 6.9.4). The wall is set in the plane of the frame, flush with the outer face of the posts.',
+    wallDrawnNote: 'The thermal bridge sections (§ 5) are drawn with this wall: studs, insulation, membranes, ventilated air layer and cladding (the last two drawn, not calculated: Rse = Rsi, EN ISO 6946 § 6.9.4).',
+    wallPose: (out, posts, rims) =>
+      out === null
+        ? 'Installation: flush with the box, nothing on the outside — the posts and rims are not covered outside, they are insulated again from the inside.'
+        : `Installation: the wall projects ${out} mm outwards, ${posts ? 'in front of the posts' : 'between the posts (posts not covered outside)'}, ${rims ? 'and in front of the roof and floor rims' : 'without running up over the roof or down over the floor (rims insulated from the inside)'}.`,
     displayLegend: { vapour: 'vapour control layer', membrane: 'thin membrane (breather…)', outside: 'drawn, not calculated (cladding)' },
     framingWords: [['bois', 'timber'], ['acier', 'steel'], ['montant', 'stud']],
     studsIn: (n, e) => `+ studs ${n} every ${e} mm`,
@@ -690,6 +703,7 @@ const DE: ThermalLabels = {
     target: 'Ziel',
     envelope: 'Gebäudehülle',
     envelopePlan: 'Grundriss der Anlage',
+    facades: 'Ansichten',
     surfaces: 'Flächen',
     lengths: 'Längen der Wärmebrücken',
     parts: 'Bauteile',
@@ -779,7 +793,11 @@ const DE: ThermalLabels = {
     framingLine: (t) => `Tragwerk: ${t}.`,
     wallSectionCaption: (n) => `Horizontalschnitt der Regelwand (ein Ständerfeld) — ${n}`,
     wallFraming: (f, e, u) => `Ständer ${f} im Abstand von ${e} mm in der Dämmung: äquivalenter U-Wert, 2D über ein Feld berechnet = ${u} W/m²K (dieselbe Wand ist das flankierende Bauteil der Wärmebrückenschnitte).`,
-    wallDrawnNote: 'Die Wärmebrückenschnitte (§ 5) sind mit dieser Wand gezeichnet: Ständer, Dämmung, Bahnen, belüftete Luftschicht und Bekleidung (die beiden letzten gezeichnet, nicht berechnet: Rse = Rsi, EN ISO 6946 § 6.9.4). Die Wand liegt in der Ebene des Rahmens, bündig mit der Außenseite der Stützen.',
+    wallDrawnNote: 'Die Wärmebrückenschnitte (§ 5) sind mit dieser Wand gezeichnet: Ständer, Dämmung, Bahnen, belüftete Luftschicht und Bekleidung (die beiden letzten gezeichnet, nicht berechnet: Rse = Rsi, EN ISO 6946 § 6.9.4).',
+    wallPose: (out, posts, rims) =>
+      out === null
+        ? 'Einbau: bündig mit der Box, außen nichts — Stützen und Randträger sind außen nicht abgedeckt, sie werden von innen nachgedämmt.'
+        : `Einbau: die Wand steht ${out} mm nach außen vor, ${posts ? 'vor den Stützen' : 'zwischen den Stützen (Stützen außen nicht abgedeckt)'}, ${rims ? 'und vor den Randträgern von Dach und Boden' : 'ohne über das Dach oder den Boden zu laufen (Randträger von innen gedämmt)'}.`,
     displayLegend: { vapour: 'Dampfbremse', membrane: 'dünne Bahn (Unterdeckbahn…)', outside: 'gezeichnet, nicht berechnet (Bekleidung)' },
     framingWords: [['bois', 'Holz'], ['acier', 'Stahl'], ['tube', 'Rohr'], ['montant', 'Ständer']],
     studsIn: (n, e) => `+ Ständer ${n} im Abstand von ${e} mm`,

@@ -2,7 +2,8 @@
 // de températures (bandes de couleur fusionnées par ligne de cellules, contours des matériaux, point le plus froid,
 // échelle), plan de l'installation (box par usage, murs extérieurs), barres des postes de H_T. Pur.
 import type { DetailRegion, DetailResult, DetailSpec } from '../core/detail';
-import type { Envelope } from '../core/envelope';
+import type { Envelope, FacadePartKind } from '../core/envelope';
+import { FACADE_COLORS, facadeRuns, facadeStrips } from './facades';
 import type { ZoneSetting } from '../core/zones';
 import { zoneConditions } from '../core/zones';
 import type { Poste } from '../core/study';
@@ -282,18 +283,18 @@ export function envelopePlanSvg(
   sides: Map<string, { a: P2; b: P2 }>,
   zones: Record<string, ZoneSetting>,
   box: { x: number; y: number; w: number; h: number },
-  legend: { uses: Record<string, string>; walls: string; unheated: string },
+  legend: { uses: Record<string, string>; kinds: Record<FacadePartKind, string>; unheated: string },
 ): string {
   const pts = modules.flatMap((m) => m.outline);
   if (!pts.length) return '';
-  const legendH = 8;
+  const legendH = 11;
   const minX = Math.min(...pts.map((p) => p[0]));
   const maxX = Math.max(...pts.map((p) => p[0]));
   const minY = Math.min(...pts.map((p) => p[1]));
   const maxY = Math.max(...pts.map((p) => p[1]));
-  const s = Math.min((box.w - 6) / Math.max(1, maxX - minX), (box.h - legendH - 6) / Math.max(1, maxY - minY));
+  const s = Math.min((box.w - 14) / Math.max(1, maxX - minX), (box.h - legendH - 12) / Math.max(1, maxY - minY));
   const ox = box.x + (box.w - (maxX - minX) * s) / 2;
-  const oy = box.y + 3;
+  const oy = box.y + 6;
   const X = (x: number) => ox + (x - minX) * s;
   const Y = (y: number) => oy + (y - minY) * s;
   const out: string[] = [];
@@ -310,22 +311,31 @@ export function envelopePlanSvg(
     const c = m.outline.reduce<P2>((a, p) => [a[0] + p[0] / m.outline.length, a[1] + p[1] / m.outline.length], [0, 0]);
     out.push(txt(X(c[0]), Y(c[1]) + 0.8 + (upper ? 2.6 : 0), m.id, 2.2, { anchor: 'middle', color: '#374151' }));
   }
-  for (const sf of env.surfaces) {
-    if (sf.element !== 'wall' || !sf.sideId || sf.b !== undefined) continue;
-    const sd = sides.get(sf.sideId);
-    if (sd) out.push(`<line x1="${r2(X(sd.a[0]))}" y1="${r2(Y(sd.a[1]))}" x2="${r2(X(sd.b[0]))}" y2="${r2(Y(sd.b[1]))}" stroke="#0284c7" stroke-width="0.7" stroke-opacity="0.85"/>`);
+  // façades : une bande par partie (mur, vitrage, fenêtre, porte, ouvert), un peu dehors ; lettre de chaque façade
+  void sides;
+  const off = 1.1 / s;
+  const kinds = new Set<FacadePartKind>();
+  for (const st of facadeStrips(env.facades, off)) {
+    kinds.add(st.kind);
+    const col = FACADE_COLORS[st.kind].stroke;
+    out.push(`<line x1="${r2(X(st.p0[0]))}" y1="${r2(Y(st.p0[1]))}" x2="${r2(X(st.p1[0]))}" y2="${r2(Y(st.p1[1]))}" stroke="${col}" stroke-width="0.8"${st.kind === 'ouvert' ? ' stroke-dasharray="1 0.6"' : ''}/>`);
   }
+  for (const r of facadeRuns(env.facades)) out.push(txt(X(r.mid[0]) + r.normal[0] * 3.8, Y(r.mid[1]) + r.normal[1] * 3.8 + 1, r.letter, 2.8, { anchor: 'middle', bold: true, color: '#111827' }));
   // légende
   let lx = box.x;
-  const ly = box.y + box.h - 3;
+  let ly = box.y + box.h - 6.5;
   const item = (swatch: string, label: string) => {
+    if (lx > box.x && lx + 7 + textWidth(label, 2.2) > box.x + box.w) {
+      lx = box.x;
+      ly += 3.4;
+    }
     out.push(swatch.replace('{x}', r2(lx)).replace('{y}', r2(ly - 2)));
     out.push(txt(lx + 4.5, ly, label, 2.2, { color: '#374151' }));
-    lx += 7 + label.length * 1.05;
+    lx += 7 + textWidth(label, 2.2);
   };
   for (const u of used) item(`<rect x="{x}" y="{y}" width="3.5" height="2.4" fill="${USE_HEX[u]}" fill-opacity="0.5" stroke="#475569" stroke-width="0.15"/>`, legend.uses[u] ?? u);
   if (modules.some((m) => zones[m.id]?.heated === false)) item(`<rect x="{x}" y="{y}" width="3.5" height="2.4" fill="#cbd5e1" stroke="#475569" stroke-width="0.15"/>`, legend.unheated);
-  item(`<rect x="{x}" y="{y}" width="3.5" height="0.8" fill="#0284c7"/>`, legend.walls);
+  for (const k of ['mur', 'vitre', 'fenetre', 'porte', 'ouvert'] as FacadePartKind[]) if (kinds.has(k)) item(`<rect x="{x}" y="{y}" width="3.5" height="0.8" fill="${FACADE_COLORS[k].stroke}"/>`, legend.kinds[k]);
   return out.join('');
 }
 

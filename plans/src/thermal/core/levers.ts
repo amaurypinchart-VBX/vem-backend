@@ -5,7 +5,7 @@
 // quand les prix sont saisis). Plan pour atteindre l'objectif : leviers ajoutés un à un, recalculés ensemble. Pur.
 import type { Envelope } from './envelope';
 import type { Cap, JunctionClass } from './presets';
-import { CAP_VARIANTS, PIR_LAMBDA, capPriceKey, capStrength, capText, setClassCap } from './caps';
+import { CAP_VARIANTS, PIR_LAMBDA, capPriceKey, capStrength, capText, capVariants, setClassCap } from './caps';
 import type { DetailCache, StudyResult, ThermalStudySettings } from './study';
 import { BRIDGE_LABEL, DOOR_CLASSES, runThermalStudy, studyBuild, studyLibrary } from './study';
 import type { ThermalLibrary } from '../library/merge';
@@ -60,8 +60,8 @@ export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: St
   const len = (c: JunctionClass) => s.overrides.lengths?.[c] ?? env.lengths[c] ?? 0;
   const area = (e: 'wall' | 'roof' | 'floor' | 'door') => s.overrides.areas?.[e] ?? env.totals[e];
   if (!locks.bridges) {
-    const caps = Object.entries(CAP_VARIANTS) as Array<[JunctionClass, Cap[]]>;
-    for (const [cls, list] of caps) {
+    for (const cls of Object.keys(CAP_VARIANTS) as JunctionClass[]) {
+      const list = capVariants(cls, s);
       const L = len(cls);
       if (!(L > 0)) continue;
       for (const cap of list) {

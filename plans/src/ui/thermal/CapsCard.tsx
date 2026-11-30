@@ -8,7 +8,7 @@ import type { LocationResult, StudyResult, ThermalStudySettings } from '../../th
 import { BRIDGE_LABEL } from '../../thermal/core/study';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
 import type { AutoCapsResult } from '../../thermal/core/caps';
-import { CAP_VARIANTS, UNRESOLVED_HINT, capCodes, capText, clearCaps, sameCap, setCapsAt } from '../../thermal/core/caps';
+import { UNRESOLVED_HINT, capAllowed, capCodes, capText, capVariants, clearCaps, sameCap, setCapsAt } from '../../thermal/core/caps';
 import type { CapLang, CapView, PlanModule } from '../../thermal/report/capPlan';
 import { CAP_COLORS, CAP_LABELS, CAP_VIEWS, CapPlanDrawing, locState, viewLevels, viewOf } from '../../thermal/report/capPlan';
 import { fmtNumber } from '../../thermal/core/units';
@@ -78,6 +78,11 @@ export function CapsCard({
         </span>
       </div>
       <div className="card-body">
+        <label className="row" style={{ gap: 6, marginBottom: 6 }} title="Par défaut on ne pose rien par l’extérieur : les poteaux et les rives sont réisolés par l’intérieur">
+          <input type="checkbox" checked={!!settings.capsOutside} onChange={(e) => set((s) => ({ ...s, capsOutside: e.target.checked || undefined }))} data-testid="caps-outside" />
+          Autoriser les capots par l’extérieur (autour des poteaux, sur et sous les rives)
+          {!settings.capsOutside && <span className="hint">— sinon seulement par l’intérieur</span>}
+        </label>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <button className="btn primary" disabled={!!busy || !result || settings.locks.bridges} onClick={() => onAuto(false)} data-testid="caps-auto" title="Pose le plus petit capot qui suffit à chaque endroit où il y a un risque, et seulement là">
             🪄 Capoter là où il y a un risque
@@ -242,7 +247,8 @@ function LocationPanel({
   const typeCap = settings.caps[l.cls] ?? null;
   const own = l.capFrom === 'location';
   const st = locState(l);
-  const options: Array<Cap | null> = [null, ...CAP_VARIANTS[l.cls]];
+  // capots permis (+ celui déjà posé ici s'il ne l'est plus, pour le voir)
+  const options: Array<Cap | null> = [null, ...capVariants(l.cls, settings), ...(l.cap && !capAllowed(settings, l.cap) ? [l.cap] : [])];
   const value = own ? capId(l.cap) : 'type';
   return (
     <div className="card" style={{ background: 'rgba(148,163,184,0.08)' }} data-testid="caps-location">

@@ -423,6 +423,11 @@ export function DetailEditor({ lib, draft, setDraft, footer }: EditorProps) {
         {draft.source && <span className="hint">{draft.source.ref}</span>}
       </div>
       <div className="card-body">
+        {draft.note && (
+          <div className="hint" style={{ marginBottom: 6 }} data-testid="detail-note">
+            {draft.note}
+          </div>
+        )}
         <div className="row" style={{ marginBottom: 6 }}>
           {(
             [

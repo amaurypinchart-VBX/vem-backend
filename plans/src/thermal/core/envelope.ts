@@ -49,7 +49,49 @@ export interface EnvelopeLoop {
   perimeter: number;
 }
 
+/**
+ * Partie d'une façade (un côté de box), pour le dessin (A. Pinchart 30.11.2026 : « qu'on voie les murs ou les
+ * fenêtres, ou les endroits ouverts, ou les murs avec une fenêtre dedans, ou des fenêtres complètes ») :
+ * mur = panneau de mur du modèle ; vitre = vitrage toute hauteur ; fenetre = mur avec une fenêtre dedans (vitrage plus
+ * bas que la box, ou posé sur un mur) ; porte ; ouvert = rien dans le modèle, fermé par la paroi type de l'étude ;
+ * box = contre une autre box (pas de perte ; `unheated` = box non chauffée, avec le facteur b).
+ */
+export type FacadePartKind = 'mur' | 'vitre' | 'fenetre' | 'porte' | 'ouvert' | 'box';
+export interface FacadePart {
+  kind: FacadePartKind;
+  /** le long du côté (mm depuis a) */
+  start: number;
+  end: number;
+  /** hauteur depuis le bas de la box (mm) : la fenêtre ou la porte ; 0 → hauteur de la box sinon */
+  z0: number;
+  z1: number;
+  nodeId?: string;
+  /** box voisine (partie « box ») */
+  other?: string;
+  unheated?: boolean;
+}
+export interface Facade {
+  /** id du côté (« VBX-01:+x ») */
+  id: string;
+  moduleId: string;
+  level: number;
+  kind: 'long' | 'short';
+  /** avant / arriere / gauche / droite */
+  label: string;
+  a: P2;
+  b: P2;
+  normal: P2;
+  /** mm */
+  length: number;
+  height: number;
+  /** bas et haut de la box (mm, repère du modèle) : élévations sur plusieurs niveaux */
+  y: [number, number];
+  parts: FacadePart[];
+}
+
 export interface Envelope {
+  /** côtés des box chauffées qui donnent au moins en partie dehors, découpés en parties (dessin) */
+  facades: Facade[];
   surfaces: EnvelopeSurface[];
   bridges: EnvelopeBridge[];
   loops: EnvelopeLoop[];
@@ -68,6 +110,8 @@ export interface EnvelopeOptions {
   bUnheated?: number;
   /** hauteur d'une porte quand le modèle ne la donne pas (mm) */
   defaultDoorHeight?: number;
+  /** hauteur occupée par un élément de façade (y bas, y haut, mm, repère du modèle), pour le dessin des façades */
+  elementSpan?: (nodeId: string) => [number, number] | undefined;
 }
 
 const GAP = 60; // écart toléré entre box jointives pour l'union du contour (mm)
@@ -199,6 +243,89 @@ function corners(loop: P2[], hole: boolean): Array<{ at: P2; kind: 'out' | 'in' 
   });
 }
 
+/** Un vitrage plus bas que ça (fraction de la hauteur de la box) est une fenêtre dans un mur. */
+export const FULL_GLAZING = 0.85;
+
+/**
+ * Découpe d'un côté de box en parties (dessin des façades) : contre une box, puis portes, vitrages / fenêtres, murs,
+ * et le reste « ouvert ». Les parties ne se chevauchent pas (porte > fenêtre / vitre > mur > box > ouvert ; un vitrage
+ * posé sur un mur du modèle = mur avec fenêtre).
+ */
+export function facadeParts(
+  side: Pick<Topology['sides'][number], 'id' | 'moduleId' | 'a' | 'b' | 'length' | 'elements' | 'junctionIds'>,
+  module: { y: [number, number] },
+  junctions: ReadonlyMap<string, Pick<Topology['junctions'][number], 'modules' | 'segment'>>,
+  opts: { unheated?: ReadonlySet<string>; elementSpan?: (nodeId: string) => [number, number] | undefined; elementHeight?: (nodeId: string) => number | undefined; defaultDoorHeight?: number } = {},
+): FacadePart[] {
+  const h = module.y[1] - module.y[0];
+  const L = side.length;
+  const u: P2 = [(side.b[0] - side.a[0]) / (L || 1), (side.b[1] - side.a[1]) / (L || 1)];
+  const along = (p: P2) => (p[0] - side.a[0]) * u[0] + (p[1] - side.a[1]) * u[1];
+  const clampI = (a: number, b: number): [number, number] => [Math.max(0, Math.min(a, b)), Math.min(L, Math.max(a, b))];
+  // intervalles posés par priorité ; un intervalle n'occupe que ce qui reste libre
+  const taken: Array<[number, number]> = [];
+  const parts: FacadePart[] = [];
+  const free = (a: number, b: number): Array<[number, number]> => {
+    let out: Array<[number, number]> = [[a, b]];
+    for (const [t0, t1] of taken) {
+      const next: Array<[number, number]> = [];
+      for (const [x0, x1] of out) {
+        if (t1 <= x0 || t0 >= x1) next.push([x0, x1]);
+        else {
+          if (t0 > x0) next.push([x0, t0]);
+          if (t1 < x1) next.push([t1, x1]);
+        }
+      }
+      out = next;
+    }
+    return out.filter(([x0, x1]) => x1 - x0 > 20);
+  };
+  const put = (a: number, b: number, p: Omit<FacadePart, 'start' | 'end'>) => {
+    for (const [x0, x1] of free(a, b)) parts.push({ ...p, start: x0, end: x1 });
+    taken.push([a, b]);
+  };
+  const span = (nodeId: string): [number, number] => {
+    const sp = opts.elementSpan?.(nodeId);
+    if (sp) return [Math.max(0, sp[0] - module.y[0]), Math.min(h, sp[1] - module.y[0])];
+    const eh = opts.elementHeight?.(nodeId);
+    return [0, Math.min(h, eh ?? h)];
+  };
+  const els = side.elements.map((e) => ({ e, i: clampI(e.start, e.end) })).filter((x) => x.i[1] - x.i[0] > 20);
+  const walls = els.filter((x) => x.e.kind === 'mur');
+  const onWall = (i: [number, number]) => walls.some((w) => Math.min(w.i[1], i[1]) - Math.max(w.i[0], i[0]) > 0.5 * (i[1] - i[0]));
+  // portes
+  for (const { e, i } of els.filter((x) => x.e.kind === 'porte')) {
+    const sp = opts.elementSpan?.(e.nodeId);
+    const z1 = sp ? Math.min(h, sp[1] - module.y[0]) : Math.min(h, opts.elementHeight?.(e.nodeId) ?? opts.defaultDoorHeight ?? DOOR_H);
+    put(i[0], i[1], { kind: 'porte', z0: 0, z1, nodeId: e.nodeId });
+  }
+  // vitrages : toute hauteur, ou fenêtre dans un mur
+  for (const { e, i } of els.filter((x) => x.e.kind === 'vitre')) {
+    const [z0, z1] = span(e.nodeId);
+    const full = z1 - z0 >= FULL_GLAZING * h && !onWall(i);
+    put(i[0], i[1], full ? { kind: 'vitre', z0: 0, z1: h, nodeId: e.nodeId } : { kind: 'fenetre', z0, z1, nodeId: e.nodeId });
+  }
+  for (const { e, i } of walls) put(i[0], i[1], { kind: 'mur', z0: 0, z1: h, nodeId: e.nodeId });
+  // contre une box (après les éléments : un élément dessiné sur la jonction reste visible)
+  for (const jid of side.junctionIds) {
+    const j = junctions.get(jid);
+    if (!j) continue;
+    const other = j.modules[0] === side.moduleId ? j.modules[1] : j.modules[0];
+    const [a, b] = clampI(along(j.segment[0]), along(j.segment[1]));
+    if (b - a > 20) put(a, b, { kind: 'box', z0: 0, z1: h, other, ...(opts.unheated?.has(other) ? { unheated: true } : {}) });
+  }
+  put(0, L, { kind: 'ouvert', z0: 0, z1: h });
+  // fusion des voisins identiques (murs ou ouverts découpés), dans l'ordre du côté
+  parts.sort((p, q) => p.start - q.start);
+  const merged: FacadePart[] = [];
+  for (const p of parts) {
+    const last = merged[merged.length - 1];
+    if (last && last.kind === p.kind && (p.kind === 'ouvert' || (p.kind === 'box' && last.other === p.other)) && Math.abs(last.end - p.start) < 1) last.end = p.end;
+    else merged.push({ ...p });
+  }
+  return merged;
+}
+
 export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'junctions'>, opts: EnvelopeOptions = {}): Envelope {
   const warnings: string[] = [];
   const surfaces: EnvelopeSurface[] = [];
@@ -214,6 +341,16 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
     return m ? m.y[1] - m.y[0] : 0;
   };
   let doors = 0;
+  // ─── façades (dessin) : côtés des box chauffées qui donnent au moins en partie dehors ───
+  const facades: Facade[] = [];
+  for (const s of topo.sides) {
+    const m = mod.get(s.moduleId);
+    if (!m || unheated.has(s.moduleId)) continue;
+    const parts = facadeParts(s, m, junction, opts);
+    // côté tout contre des box chauffées : pas de façade (contre une box non chauffée : oui, la paroi perd avec b)
+    if (!parts.some((p) => p.kind !== 'box' || p.unheated)) continue;
+    facades.push({ id: s.id, moduleId: s.moduleId, level: m.level, kind: s.kind, label: s.label, a: s.a, b: s.b, normal: s.normal, length: s.length, height: m.y[1] - m.y[0], y: [m.y[0], m.y[1]], parts });
+  }
   /** longueur de chaque côté de box qui donne dehors (mm) : rives et murs */
   const openLen = new Map<string, number>();
 
@@ -361,6 +498,7 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
   const lengths: Envelope['lengths'] = {};
   for (const b of bridges) lengths[b.cls] = (lengths[b.cls] ?? 0) + b.length;
   return {
+    facades,
     surfaces,
     bridges,
     loops,

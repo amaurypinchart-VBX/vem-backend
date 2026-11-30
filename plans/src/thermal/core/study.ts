@@ -8,8 +8,8 @@ import type { Construction } from './types';
 import type { DetailResult, DetailSpec, MaterialLookup } from './detail';
 import { computeDetail } from './detail';
 import type { BridgeClass, Envelope, EnvelopeElement } from './envelope';
-import type { Cap, JunctionClass, ViewboxBuild } from './presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, capLabel, floorPeriod, roofPeriod, wallPeriod } from './presets';
+import type { Cap, JunctionClass, ViewboxBuild, WallPose } from './presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, capLabel, floorPeriod, roofPeriod, wallPeriod } from './presets';
 import type { ThermalLibrary } from '../library/merge';
 import { materialLookup } from '../library/merge';
 import { computeConstruction } from './layers';
@@ -47,6 +47,13 @@ export interface ThermalStudySettings {
   points3d?: boolean;
   /** doublage intérieur des murs (isolant ajouté sur toute la face intérieure, poteaux compris) */
   lining?: Lining;
+  /**
+   * pose d'une paroi dessinée (couches, montants) : absent = à fleur de la box, rien par l'extérieur (poteaux et
+   * rives réisolés par l'intérieur) ; sinon débord vers l'extérieur, devant les poteaux / les rives ou non
+   */
+  wallPose?: WallPose;
+  /** capots posés aussi par l'extérieur (autour des poteaux, sur les rives) — absent = seulement par l'intérieur */
+  capsOutside?: boolean;
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
   caps: Partial<Record<JunctionClass, Cap | null>>;
   /**
@@ -250,7 +257,7 @@ const WALL_CACHE: DetailCache = new Map();
  */
 export function studyBuild(settings: ThermalStudySettings, lib0: ThermalLibrary, cache?: DetailCache): { build: ViewboxBuild; wall: { spec: DetailSpec; d: DetailResult } } {
   const lib = studyLibrary(settings, lib0);
-  let build = withLining(buildWithWall(settings.build, lib.constructions.get(settings.wall), lib), settings.lining);
+  let build = withLining(withPose(buildWithWall(settings.build, lib.constructions.get(settings.wall), lib), settings.wallPose), settings.lining);
   const spec = wallPeriod(build);
   if (WALL_CACHE.size > 40) WALL_CACHE.clear();
   const d = runDetail(spec, materialLookup(lib), cache ?? WALL_CACHE, true);
@@ -278,6 +285,14 @@ export function periodDetails(
   return { roof: { spec: roof, d: runDetail(roof, lookup, cache, true) }, floor: { spec: floor, d: runDetail(floor, lookup, cache, true) }, wall: sb.wall };
 }
 
+/** Pose de la paroi dessinée (défaut : à fleur de la box). Sans effet sur un panneau sandwich (déjà au nu des poteaux). */
+export function withPose(b: ViewboxBuild, pose?: WallPose): ViewboxBuild {
+  if (!b.wall.draw) return b;
+  const p: WallPose = pose && pose.out > 0 ? { out: Math.round(pose.out), overPosts: !!pose.overPosts, overRims: !!pose.overRims } : POSE_FLUSH;
+  const key = p.out > 0 ? `${b.key}+pose${p.out}${p.overPosts ? 'P' : ''}${p.overRims ? 'R' : ''}` : b.key;
+  return { ...b, key, wall: { ...b.wall, draw: { ...b.wall.draw, pose: p } } };
+}
+
 /** Construction Viewbox avec un doublage intérieur des murs (dessiné sur toute la face intérieure, poteaux compris). */
 export function withLining(b: ViewboxBuild, lining?: Lining): ViewboxBuild {
   if (!lining || !(lining.t > 0)) return b;
@@ -301,7 +316,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.wallPose ?? null, s.capsOutside ?? false, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);

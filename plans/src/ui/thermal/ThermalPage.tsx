@@ -12,6 +12,8 @@ import { SEED_CATALOGUE } from '../../loading/library/catalogue';
 import { buildTopology } from '../../loading/topology/build';
 import type { Envelope, EnvelopeElement, BridgeClass } from '../../thermal/core/envelope';
 import { buildEnvelope } from '../../thermal/core/envelope';
+import type { FacadePartKind } from '../../thermal/core/envelope';
+import { FACADE_COLORS, FACADE_LABELS, facadeRuns, facadeStrips, facadesSvg } from '../../thermal/report/facades';
 import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study';
 import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, studyBuild, studyLibrary } from '../../thermal/core/study';
 import type { Construction } from '../../thermal/core/types';
@@ -22,7 +24,7 @@ import { applyLever } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
 import { BUILD_VIEWBOX, JUNCTION_PRESET } from '../../thermal/core/presets';
 import type { AutoCapsResult } from '../../thermal/core/caps';
-import { CAP_VARIANTS, capText, setClassCap } from '../../thermal/core/caps';
+import { capAllowed, capText, capVariants, setClassCap } from '../../thermal/core/caps';
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
 import { capsForSketchup } from '../../thermal/core/capsExport';
@@ -70,7 +72,11 @@ const BRIDGE_COLOR: Record<BridgeClass, string> = {
   'stack-edge': '#f43f5e',
   'door-install': '#22c55e',
 };
-const CAP_OPTIONS = Object.fromEntries(Object.entries(CAP_VARIANTS).map(([k, v]) => [k, [null, ...v]])) as Record<JunctionClass, Array<Cap | null>>;
+/** Capots proposés pour un type : les permis (intérieur seulement par défaut) + celui déjà choisi pour le type. */
+const capOptions = (cls: JunctionClass, s: ThermalStudySettings): Array<Cap | null> => {
+  const cur = s.caps[cls];
+  return [null, ...capVariants(cls, s), ...(cur && !capAllowed(s, cur) ? [cur] : [])];
+};
 const capId = (c: Cap | null) => (c ? `${c.side}:${c.t}` : '');
 const n2 = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
 
@@ -147,6 +153,11 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
     for (const n of scene.index.nodes) if (n.bboxMm) m.set(n.id, n.bboxMm[4] - n.bboxMm[1]);
     return m;
   }, [scene]);
+  const nodeSpan = useMemo(() => {
+    const m = new Map<string, [number, number]>();
+    for (const n of scene.index.nodes) if (n.bboxMm) m.set(n.id, [n.bboxMm[1], n.bboxMm[4]]);
+    return m;
+  }, [scene]);
   // clé stable : des réglages copiés (Worker, solutions appliquées) ne recalculent pas l'enveloppe
   const unheatedKey = Object.entries(settings.zones)
     .filter(([, z]) => z.heated === false)
@@ -154,7 +165,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
     .sort()
     .join('|');
   const unheated = useMemo(() => new Set(unheatedKey ? unheatedKey.split('|') : []), [unheatedKey]);
-  const env: Envelope = useMemo(() => buildEnvelope(topology, { elementHeight: (id) => nodeHeight.get(id), unheated }), [topology, nodeHeight, unheated]);
+  const env: Envelope = useMemo(() => buildEnvelope(topology, { elementHeight: (id) => nodeHeight.get(id), elementSpan: (id) => nodeSpan.get(id), unheated }), [topology, nodeHeight, nodeSpan, unheated]);
 
   // bilan recalculé 0,5 s après un changement
   useEffect(() => {
@@ -318,6 +329,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
             </div>
             <div className="card-body">
               <EnvelopePlan env={env} topology={topology} zones={settings.zones} />
+              <FacadesView env={env} />
               <div className="hint" style={{ marginTop: 6 }}>
                 {env.counts.modules} box chauffées · {env.counts.levels} niveau(x) · {env.counts.facadeJunctions} jonctions de box en façade · {env.counts.outerCorners} angles sortants ·{' '}
                 {env.counts.innerCorners} angles rentrants · {env.counts.doors} portes dessinées. Dimensions extérieures.
@@ -498,7 +510,8 @@ function EnvelopePlan({ env, topology, zones }: { env: Envelope; topology: Retur
   const W = x1 - x0;
   const H = y1 - y0;
   const sw = Math.max(W, H) / 400;
-  const side = new Map(topology.sides.map((s) => [s.id, s]));
+  const runs = facadeRuns(env.facades);
+  const kindsUsed = (['mur', 'vitre', 'fenetre', 'porte', 'ouvert'] as FacadePartKind[]).filter((k) => env.facades.some((f) => f.parts.some((p) => p.kind === k)));
   return (
     <svg viewBox={`${x0} ${y0} ${W} ${H}`} style={{ width: '100%', maxHeight: 460, background: '#0c0e12', borderRadius: 6 }} data-testid="thermal-plan">
       {topology.modules.map((m) => {
@@ -514,12 +527,14 @@ function EnvelopePlan({ env, topology, zones }: { env: Envelope; topology: Retur
           </g>
         );
       })}
-      {env.surfaces
-        .filter((s) => s.element === 'wall' && s.sideId && s.b === undefined)
-        .map((s) => {
-          const sd = side.get(s.sideId as string);
-          return sd ? <line key={s.id} x1={sd.a[0]} y1={sd.a[1]} x2={sd.b[0]} y2={sd.b[1]} stroke="#38bdf8" strokeWidth={sw * 4} strokeOpacity={0.7} /> : null;
-        })}
+      {facadeStrips(env.facades, sw * 3).map((st) => (
+        <line key={st.key} x1={st.p0[0]} y1={st.p0[1]} x2={st.p1[0]} y2={st.p1[1]} stroke={st.color} strokeWidth={sw * 4} strokeDasharray={st.kind === 'ouvert' ? `${sw * 5} ${sw * 3}` : undefined} data-facade={st.kind} />
+      ))}
+      {runs.map((r) => (
+        <text key={r.letter} x={r.mid[0] + r.normal[0] * sw * 22} y={r.mid[1] + r.normal[1] * sw * 22} fontSize={Math.max(W, H) / 45} fontWeight={700} fill="#f8fafc" textAnchor="middle" dominantBaseline="middle" data-testid={`facade-letter-${r.letter}`}>
+          {r.letter}
+        </text>
+      ))}
       {env.bridges
         .filter((b) => b.segment)
         .map((b) => (
@@ -539,14 +554,40 @@ function EnvelopePlan({ env, topology, zones }: { env: Envelope; topology: Retur
             </text>
           </g>
         ))}
-        <g transform={`translate(${x0 + W * 0.02}, ${y0 + H * 0.04 + 5 * (Math.max(W, H) / 45)})`}>
-          <rect x={-sw * 8} y={-sw * 3} width={sw * 16} height={sw * 6} fill="#38bdf8" />
-          <text x={sw * 14} dominantBaseline="middle" fill="#cbd5e1">
-            Murs extérieurs
-          </text>
-        </g>
+        {kindsUsed.map((k, i) => (
+          <g key={k} transform={`translate(${x0 + W * 0.02}, ${y0 + H * 0.04 + (5 + i) * (Math.max(W, H) / 45)})`}>
+            <rect x={-sw * 8} y={-sw * 3} width={sw * 16} height={sw * 6} fill={FACADE_COLORS[k].plan} />
+            <text x={sw * 14} dominantBaseline="middle" fill="#cbd5e1">
+              {FACADE_LABELS.fr.kinds[k]}
+            </text>
+          </g>
+        ))}
       </g>
     </svg>
+  );
+}
+
+/** Façades vues de l'extérieur (une par ligne de côtés de box), sur fond clair. */
+function FacadesView({ env }: { env: Envelope }) {
+  const [open, setOpen] = useState(true);
+  const runs = useMemo(() => facadeRuns(env.facades), [env]);
+  const drawn = useMemo(() => facadesSvg(runs, { x: 10, y: 10, w: 980 }, 'fr', { maxScale: 0.1, text: 15 }), [runs]);
+  if (!runs.length) return null;
+  return (
+    <div style={{ marginTop: 10 }} data-testid="facades">
+      <div className="row">
+        <b style={{ flex: 1 }}>Façades ({runs.length}) — vues de l’extérieur</b>
+        <button className="btn small" onClick={() => setOpen(!open)}>
+          {open ? 'Masquer' : 'Afficher'}
+        </button>
+      </div>
+      {open && (
+        <>
+          <svg viewBox={`0 0 1000 ${Math.ceil(drawn.height + 20)}`} style={{ width: '100%', background: '#fff', borderRadius: 6, marginTop: 6 }} data-testid="facades-svg" dangerouslySetInnerHTML={{ __html: drawn.svg }} />
+          <div className="hint">{FACADE_LABELS.fr.note}</div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -641,8 +682,10 @@ function BuildCard({
       return null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.wall, settings.customWalls, settings.lining, settings.build, lib]);
+  }, [settings.wall, settings.customWalls, settings.lining, settings.wallPose, settings.build, lib]);
   const current = wlib.constructions.get(settings.wall);
+  const pose = settings.wallPose && settings.wallPose.out > 0 ? settings.wallPose : null;
+  const setPose = (p: ThermalStudySettings['wallPose'] | undefined) => set((s) => ({ ...s, wallPose: p && p.out > 0 ? p : undefined }));
   const useWall = (c: Construction) => {
     set((s) => ({ ...s, customWalls: [...(s.customWalls ?? []).filter((x) => x.key !== c.key), c], wall: c.key }));
     setCompose(null);
@@ -686,11 +729,50 @@ function BuildCard({
           </div>
           {drawn?.build.wall.draw ? (
             <div className="hint" data-testid="wall-drawn-note">
-              Les coupes des ponts thermiques dessinent cette paroi : couches, montants{drawn.build.wall.draw.framing ? ` ${drawn.build.wall.draw.framing.name} tous les ${drawn.build.wall.draw.framing.spacing} mm` : ''}, membranes, lame d’air ventilée et bardage ; posée au nu extérieur des
-              poteaux.
+              Les coupes des ponts thermiques dessinent cette paroi : couches, montants{drawn.build.wall.draw.framing ? ` ${drawn.build.wall.draw.framing.name} tous les ${drawn.build.wall.draw.framing.spacing} mm` : ''}, membranes, lame d’air ventilée et bardage.
             </div>
           ) : (
             <div className="hint">Les détails des jonctions utilisent un panneau de {drawn?.build.wall.t ?? b.wall.t} mm (âme λ {fmtNumber(drawn?.build.wall.core ?? b.wall.core, 3)}) posé à {b.wall.recess} mm de la face extérieure.</div>
+          )}
+          {drawn?.build.wall.draw && (
+            <div className="wall-pose" data-testid="wall-pose" style={{ marginTop: 8, padding: 8, border: '1px solid var(--line, #e5e7eb)', borderRadius: 6 }}>
+              <b>Pose de la paroi</b>
+              <label className="row" style={{ marginTop: 4, gap: 6 }}>
+                <input type="radio" name="wall-pose" checked={!pose} onChange={() => setPose(undefined)} data-testid="wall-pose-flush" />À fleur de la box — rien par l’extérieur
+              </label>
+              <label className="row" style={{ marginTop: 2, gap: 6 }}>
+                <input type="radio" name="wall-pose" checked={!!pose} onChange={() => setPose({ out: 40, overPosts: false, overRims: false })} data-testid="wall-pose-out" />
+                Dépasse vers l’extérieur de
+                <input
+                  type="number"
+                  min={0}
+                  step={5}
+                  style={{ width: 70 }}
+                  value={pose?.out ?? 0}
+                  disabled={!pose}
+                  onChange={(e) => setPose({ out: Math.max(0, Number(e.target.value) || 0), overPosts: pose?.overPosts ?? false, overRims: pose?.overRims ?? false })}
+                  data-testid="wall-pose-mm"
+                />
+                mm
+              </label>
+              {pose && (
+                <div style={{ marginLeft: 22 }}>
+                  <label className="row" style={{ gap: 6 }}>
+                    <input type="checkbox" checked={pose.overPosts} onChange={(e) => setPose({ ...pose, overPosts: e.target.checked })} data-testid="wall-pose-posts" />
+                    passe aussi devant les poteaux
+                  </label>
+                  <label className="row" style={{ gap: 6 }}>
+                    <input type="checkbox" checked={pose.overRims} onChange={(e) => setPose({ ...pose, overRims: e.target.checked })} data-testid="wall-pose-rims" />
+                    remonte / descend devant les rives (toiture, plancher)
+                  </label>
+                </div>
+              )}
+              <div className="hint">
+                {!pose
+                  ? 'Le mur reste dans l’épaisseur de la box : les poteaux et les rives ne sont pas couverts par l’extérieur, ils se réisolent par l’intérieur (capots intérieurs, étape 3).'
+                  : `Le mur sort de ${pose.out} mm ${pose.overPosts ? 'et couvre les poteaux' : 'entre les poteaux (les poteaux restent à nu dehors)'}, ${pose.overRims ? 'et couvre les rives' : 'sans remonter sur la toiture ni descendre sur le plancher (rives réisolées par l’intérieur)'}.`}
+              </div>
+            </div>
           )}
           {drawn && (
             <div style={{ marginTop: 8 }}>
@@ -874,14 +956,14 @@ function BridgesCard({
                     value={Object.keys(settings.capsAt?.[b.cls] ?? {}).length ? 'mixed' : capId(settings.caps[b.cls] ?? null)}
                     onChange={(e) => {
                       if (e.target.value === 'mixed') return;
-                      const c = CAP_OPTIONS[b.cls].find((x) => capId(x) === e.target.value) ?? null;
+                      const c = capOptions(b.cls, settings).find((x) => capId(x) === e.target.value) ?? null;
                       set((s) => setClassCap(s, b.cls, c));
                     }}
                     data-testid={`cap-${b.cls}`}
                     title="Le même capot à tous les endroits de ce type (les réglages endroit par endroit de l’étape 3 sont remplacés)"
                   >
                     {Object.keys(settings.capsAt?.[b.cls] ?? {}).length > 0 && <option value="mixed">endroit par endroit (étape 3)</option>}
-                    {CAP_OPTIONS[b.cls].map((c) => (
+                    {capOptions(b.cls, settings).map((c) => (
                       <option key={capId(c)} value={capId(c)}>
                         {capText(b.cls, c)}
                       </option>

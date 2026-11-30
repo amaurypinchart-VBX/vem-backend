@@ -32,6 +32,14 @@ export const CAP_VARIANTS: Record<JunctionClass, Cap[]> = {
   'floor-junction': [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both'), pirCap(60, 'both')],
 };
 
+/**
+ * Capots qu'on s'autorise pour l'étude : par défaut seulement par l'intérieur (A. Pinchart 30.11.2026 : « on ne vient
+ * pas par l'extérieur mettre de l'isolant sur les poteaux … c'est via l'intérieur qu'on réisole ») ; `capsOutside` =
+ * aussi les capots extérieurs / des deux côtés (autour des poteaux, sur et sous les rives).
+ */
+export const capAllowed = (s: Pick<ThermalStudySettings, 'capsOutside'>, cap: Cap | null | undefined) => !cap || cap.side === 'inside' || !!s.capsOutside;
+export const capVariants = (cls: JunctionClass, s: Pick<ThermalStudySettings, 'capsOutside'>): Cap[] => CAP_VARIANTS[cls].filter((c) => capAllowed(s, c));
+
 /** Que faire quand aucun capot ne suffit (proposé dans Solutions). */
 export const UNRESOLVED_HINT: Record<JunctionClass, string> = {
   'box-junction': 'doublage intérieur des murs, ou baisser l’humidité du local (ventilation)',
@@ -99,7 +107,7 @@ export interface AutoCapsResult {
 
 /**
  * Capote automatiquement :
- * 1. là où il y a un risque de moisissure ou de condensation, le premier capot de CAP_VARIANTS qui suffit (le plus
+ * 1. là où il y a un risque de moisissure ou de condensation, le premier capot permis (`capVariants`) qui suffit (le plus
  *    fort s'il n'y en a pas) — les autres endroits ne changent pas ; un capot déjà posé n'est jamais affaibli ;
  * 2. avec `toTarget`, endroit par endroit, le capot qui gagne le plus par mètre posé (par prix quand tous les prix sont
  *    saisis) jusqu'à U moyen ≤ objectif ou plus rien qui gagne au moins MIN_DPSI. Le reste de l'étude (portes, parois) ne change pas.
@@ -129,7 +137,7 @@ export function autoCaps(env: Envelope, s0: ThermalStudySettings, lib: ThermalLi
     for (const l of before.locations.filter((x) => x.mould && !x.mould.ok)) {
       let chosen: Cap | undefined;
       let best: { cap: Cap; f: number } | undefined;
-      for (const cap of CAP_VARIANTS[l.cls]) {
+      for (const cap of capVariants(l.cls, s0)) {
         if (l.cap && capStrength(cap) < capStrength(l.cap)) continue;
         const f = of(l.cls, cap).fRsi;
         if (f !== undefined && (!best || f > best.f)) best = { cap, f };
@@ -142,7 +150,7 @@ export function autoCaps(env: Envelope, s0: ThermalStudySettings, lib: ThermalLi
       if (!pick) continue;
       fixes.push({ cls: l.cls, id: l.id, cap: pick });
       if (chosen) mould.push({ id: l.id, label: l.label, cap: pick });
-      else unresolved.push({ id: l.id, cls: l.cls, label: l.label, fRsi: best?.f, fMin: Math.max(l.mould!.fMin, l.mould!.fDew), hint: UNRESOLVED_HINT[l.cls] });
+      else unresolved.push({ id: l.id, cls: l.cls, label: l.label, fRsi: best?.f, fMin: Math.max(l.mould!.fMin, l.mould!.fDew), hint: `${UNRESOLVED_HINT[l.cls]}${!s0.capsOutside && CAP_VARIANTS[l.cls].some((c) => c.side !== 'inside') ? ', ou autoriser les capots par l’extérieur' : ''}` });
     }
   let s = setCapsAt(s0, fixes);
   let cur = fixes.length ? run(s) : before;
@@ -152,7 +160,7 @@ export function autoCaps(env: Envelope, s0: ThermalStudySettings, lib: ThermalLi
   const goal = s.target.value;
   if (opts.toTarget && !s.locks.bridges && cur.H !== undefined && cur.area > 0) {
     const prices = s.prices;
-    const allPriced = Object.values(CAP_VARIANTS).flat().every((c) => prices[capPriceKey(c)] !== undefined);
+    const allPriced = (Object.keys(CAP_VARIANTS) as JunctionClass[]).flatMap((c) => capVariants(c, s)).every((c) => prices[capPriceKey(c)] !== undefined);
     let H = cur.H;
     const state = new Map(cur.locations.map((l) => [l.id, { l, cap: l.cap, psi: l.psi }]));
     const entries: Array<{ cls: JunctionClass; id: string; cap: Cap }> = [];
@@ -160,7 +168,7 @@ export function autoCaps(env: Envelope, s0: ThermalStudySettings, lib: ThermalLi
       let best: { id: string; cap: Cap; psi: number; dH: number; score: number } | undefined;
       for (const [id, st] of state) {
         if (st.psi === undefined) continue;
-        for (const cap of CAP_VARIANTS[st.l.cls]) {
+        for (const cap of capVariants(st.l.cls, s)) {
           if (st.cap && capStrength(cap) <= capStrength(st.cap)) continue;
           const p = of(st.l.cls, cap).psi;
           if (p === undefined) continue;

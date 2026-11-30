@@ -15,7 +15,7 @@ import type { Envelope, EnvelopeElement } from '../core/envelope';
 import type { Cap, JunctionClass } from '../core/presets';
 import type { DetailResult, DetailSpec } from '../core/detail';
 import type { LocationResult, StudyResult, ThermalStudySettings } from '../core/study';
-import { DOOR_CLASSES, studyLibrary, wallConstruction, withLining } from '../core/study';
+import { DOOR_CLASSES, studyLibrary, wallConstruction, withLining, withPose } from '../core/study';
 import { buildWithWall } from '../core/wallDraw';
 import type { WallRecipe } from '../core/wallRecipe';
 import { recipeName } from '../core/wallRecipe';
@@ -30,8 +30,10 @@ import { CAP_LABELS } from './capPlan';
 import type { Lang, ThermalLabels } from './i18n';
 import { THERMAL_LABELS, defaultTextIn, nb, warningIn } from './i18n';
 import { detailFigureHeight, detailSvg, envelopePlanSvg, layeredSectionSvg, postesBarsSvg } from './figures';
+import type { FacadeRun } from './facades';
+import { FACADE_LABELS, facadeRuns, facadesLayout, facadesSvg } from './facades';
 import { FAMILY_COLOR } from '../core/detail';
-import { wallBands } from '../core/presets';
+import { placedBands } from '../core/presets';
 
 
 type P2 = [number, number];
@@ -203,7 +205,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const wlib = studyLibrary(s, lib);
   const wr = wc ? computeConstruction(wc, wlib) : null;
   // paroi dessinée couche par couche dans les détails (montants, membranes, bardage) : pas pour le panneau Viewbox
-  const drawn = withLining(buildWithWall(s.build, wlib.constructions.get(s.wall), wlib), s.lining).wall.draw;
+  const drawn = withLining(withPose(buildWithWall(s.build, wlib.constructions.get(s.wall), wlib), s.wallPose), s.lining).wall.draw;
   const framingIn = (t: string) => L.t.framingWords.reduce((a, [fr, x]) => a.replace(new RegExp(`(^|\\s)${fr}(\\s|$)`, 'g'), `$1${x}$2`), t);
   const displayLegend = L.t.displayLegend;
   // paroi composée sans nom saisi : son nom refait dans la langue du rapport
@@ -301,8 +303,27 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   para(L.t.envelopeIntro);
   h2('3.1', L.s.envelopePlan);
   const sidesMap = new Map(inp.sides.map((x) => [x.id, { a: x.a, b: x.b }]));
-  blocks.push({ t: 'figure', h: 85, svg: (x, y, w, h) => envelopePlanSvg(inp.modules, env, sidesMap, s.zones, { x, y, w, h }, { uses: L.uses, walls: lang === 'fr' ? 'murs extérieurs' : lang === 'en' ? 'external walls' : 'Außenwände', unheated: L.t.unheated }) });
-  h2('3.2', L.s.surfaces);
+  blocks.push({ t: 'figure', h: 90, svg: (x, y, w, h) => envelopePlanSvg(inp.modules, env, sidesMap, s.zones, { x, y, w, h }, { uses: L.uses, kinds: FACADE_LABELS[lang].kinds, unheated: L.t.unheated }) });
+  // façades vues de l'extérieur (une figure par groupe de façades, même échelle partout)
+  const runs = facadeRuns(env.facades);
+  if (runs.length) {
+    h2('3.2', L.s.facades);
+    para(FACADE_LABELS[lang].note, { size: SIZE.small, color: GREY });
+    const FW = A4.w - PAGE.left - PAGE.right;
+    const FT = 2.3;
+    const scale = facadesLayout(runs, FW, { maxScale: 1 / 75, text: FT, lang }).s;
+    const chunks: FacadeRun[][] = [];
+    for (const r of runs) {
+      const last = chunks[chunks.length - 1];
+      if (last && facadesSvg([...last, r], { x: 0, y: 0, w: FW }, lang, { maxScale: scale, text: FT }).height <= 120) last.push(r);
+      else chunks.push([r]);
+    }
+    for (const c of chunks) {
+      const h = facadesSvg(c, { x: 0, y: 0, w: FW }, lang, { maxScale: scale, text: FT }).height + 2;
+      blocks.push({ t: 'figure', h, svg: (x, y, w) => facadesSvg(c, { x, y, w }, lang, { maxScale: scale, text: FT }).svg });
+    }
+  }
+  h2(runs.length ? '3.3' : '3.2', L.s.surfaces);
   const els: EnvelopeElement[] = ['wall', 'roof', 'floor', 'door', 'glazing'];
   table(
     L.t.surfacesCols.map((t, k) => ({ title: t, w: k === 0 ? 2 : 1.2, align: k ? ('end' as const) : undefined })),
@@ -311,7 +332,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       .map((e) => [elementLabel(e), N(s.overrides.areas?.[e] ?? env.totals[e], 2), N(env.surfaces.filter((x) => x.element === e && x.b !== undefined).reduce((a, x) => a + x.area, 0), 2)]),
   );
   if (env.surfaces.some((x) => x.b !== undefined)) para(L.t.unheatedNote, { size: SIZE.small, color: GREY });
-  h2('3.3', L.s.lengths);
+  h2(runs.length ? '3.4' : '3.3', L.s.lengths);
   const classes = Object.keys(L.classes) as Array<keyof typeof L.classes>;
   table(
     L.t.lengthsCols.map((t, k) => ({ title: t, w: k === 0 ? 2.6 : 1, align: k ? ('end' as const) : undefined })),
@@ -348,7 +369,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       const short = (t: string) => t.replace(/\s*\((générique|generisch|generic)[^)]*\)/i, '');
       const callouts: Array<{ y: number; text: string }> = [];
       if (drawn) {
-        const { bands } = wallBands(drawn);
+        const bands = placedBands(drawn);
         const warm = bands.filter((b) => b.index >= 0).sort((a, b) => a.index - b.index);
         for (const b of warm) {
           const l = drawn.layers[b.index];
@@ -356,7 +377,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
           const studs = drawn.framing?.layer === b.index ? ` ${L.t.studsIn(framingIn(drawn.framing.name), N(drawn.framing.spacing, 0))}` : '';
           callouts.push({ y: -(b.d0 + b.d1) / 2, text: `${nm}${studs}` });
         }
-        if (drawn.vented) callouts.push({ y: drawn.vented / 2, text: L.t.ventedLayer(N(drawn.vented, 0)) });
+        const vb = bands.find((x) => x.kind === 'vented');
+        if (vb && drawn.vented) callouts.push({ y: -(vb.d0 + vb.d1) / 2, text: L.t.ventedLayer(N(drawn.vented, 0)) });
         for (const b of bands.filter((x) => x.index <= -2)) {
           const l = b.l;
           if (l) callouts.push({ y: -(b.d0 + b.d1) / 2, text: `${short(nameOf(wlib, l.material, lang))} ${N(l.t, l.t < 1 ? 2 : 0)} mm — ${L.t.notCalculated}` });
@@ -373,7 +395,10 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         caption: L.t.wallSectionCaption(wallName),
       });
     }
-    if (drawn) para(L.t.wallDrawnNote, { size: SIZE.small, color: GREY });
+    if (drawn) {
+      const po = drawn.pose && drawn.pose.out > 0 ? drawn.pose : null;
+      para(`${L.t.wallDrawnNote} ${L.t.wallPose(po ? N(po.out, 0) : null, !!po?.overPosts, !!po?.overRims)}`, { size: SIZE.small, color: GREY });
+    }
   }
   if (wr && wc && drawn?.framing && inp.periods.wall?.res.Ueq !== undefined) {
     const wp = inp.periods.wall;
