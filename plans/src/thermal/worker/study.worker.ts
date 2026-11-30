@@ -5,6 +5,7 @@ import type { DetailCache } from '../core/study';
 import { runThermalStudy } from '../core/study';
 import { evaluateLevers, planToTarget } from '../core/levers';
 import { autoCaps } from '../core/caps';
+import { thermalReportData } from '../report/data';
 
 const cache: DetailCache = new Map();
 
@@ -16,6 +17,10 @@ self.onmessage = (ev: MessageEvent<StudyRequest>) => {
     if (q.kind === 'caps') {
       const a = autoCaps(q.env, q.settings, q.lib, { toTarget: q.toTarget, cache });
       return post({ id: q.id, result: a.after, caps: a });
+    }
+    if (q.kind === 'report') {
+      const d = thermalReportData(q.env, q.settings, q.lib, cache);
+      return post({ id: q.id, result: d.result, report: d });
     }
     const base = runThermalStudy(q.env, q.settings, q.lib, { cache });
     if (q.kind === 'run') return post({ id: q.id, result: base });

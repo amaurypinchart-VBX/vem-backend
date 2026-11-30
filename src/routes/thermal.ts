@@ -6,6 +6,7 @@ import { Router, Response, NextFunction } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../config/database';
 import { AppError } from '../utils/AppError';
+import { upload, uploadToCloudinary, deleteFromCloudinary, FILE_MAX_BYTES } from '../services/cloudinaryService';
 
 const router = Router();
 const db = prisma as any; // modèle ajouté au schéma ; client typé régénéré au build Docker
@@ -158,7 +159,71 @@ router.put('/studies/:id', async (req: AuthRequest, res: Response, next: NextFun
 
 router.delete('/studies/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    const reports = await db.thermalReport.findMany({ where: { studyId: req.params.id } });
     await db.thermalStudy.delete({ where: { id: req.params.id } });
+    for (const r of reports) await dropReportFiles(r);
+    res.json({ success: true, data: null });
+  } catch (err) { next(err); }
+});
+
+// ─── rapports (PDF / Excel générés dans le navigateur, enregistrés dans le projet) ───
+
+const REPORT_TYPES: Record<string, { kind: 'pdf' | 'xlsx'; mime: string }> = {
+  pdf: { kind: 'pdf', mime: 'application/pdf' },
+  xlsx: { kind: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+};
+
+async function dropReportFiles(r: { publicId?: string | null; projectFileId?: string | null }) {
+  if (r.projectFileId) await prisma.projectFile.deleteMany({ where: { id: r.projectFileId } }).catch(() => undefined);
+  if (r.publicId) await deleteFromCloudinary(r.publicId, 'raw').catch(() => undefined);
+}
+
+// GET /thermal/studies/:id/reports — rapports enregistrés (les plus récents d'abord)
+router.get('/studies/:id/reports', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const reports = await db.thermalReport.findMany({ where: { studyId: req.params.id }, orderBy: { createdAt: 'desc' } });
+    res.json({ success: true, data: reports });
+  } catch (err) { next(err); }
+});
+
+// POST /thermal/studies/:id/reports — fichier (multipart « file », PDF ou .xlsx) + langue, version, verdict, pages
+router.post('/studies/:id/reports', upload.single('file'), async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const study = await db.thermalStudy.findUnique({ where: { id: req.params.id }, select: { id: true, projectId: true } });
+    if (!study) throw new AppError('Étude introuvable', 404);
+    if (!req.file) throw new AppError('Fichier manquant', 400);
+    const raw = (typeof req.body?.fileName === 'string' && req.body.fileName.trim() ? req.body.fileName : req.file.originalname || 'rapport.pdf').slice(0, 200).replace(/[\\/:*?"<>|]+/g, '-');
+    const ext = (raw.split('.').pop() || '').toLowerCase();
+    const type = REPORT_TYPES[ext];
+    if (!type) throw new AppError('Seuls le PDF du rapport et le tableau .xlsx sont acceptés', 400);
+    if (req.file.size > FILE_MAX_BYTES) throw new AppError('Fichier trop lourd', 413);
+    const lang = ['fr', 'de', 'en'].includes(req.body?.lang) ? req.body.lang : 'fr';
+    const variant = req.body?.variant === 'detailed' ? 'detailed' : 'compact';
+    const verdict = ['ok', 'limit', 'fail', 'incomplete'].includes(req.body?.verdict) ? req.body.verdict : null;
+    const pages = Number.isFinite(Number(req.body?.pages)) ? Math.max(0, Math.round(Number(req.body.pages))) : null;
+    const { url, publicId } = await uploadToCloudinary(
+      req.file.buffer,
+      `projects/${study.projectId}/thermique`,
+      { resource_type: 'raw', public_id: `${raw.replace(/\.[^.]+$/, '')}-${Date.now()}.${ext}` },
+      { name: raw, mime: type.mime },
+    );
+    const file = await prisma.projectFile.create({
+      data: { projectId: study.projectId, uploadedBy: req.user?.id ?? null, fileName: raw, fileUrl: url, publicId, fileType: type.mime, fileSize: req.file.size, category: 'thermique' },
+    });
+    const report = await db.thermalReport.create({
+      data: { studyId: study.id, projectId: study.projectId, kind: type.kind, lang, variant, verdict, pages, fileName: raw, url, publicId, sizeBytes: req.file.size, projectFileId: file.id, createdBy: req.user?.id ?? null },
+    });
+    res.status(201).json({ success: true, data: report });
+  } catch (err) { next(err); }
+});
+
+// DELETE /thermal/reports/:id — rapport enregistré (son fichier et sa ligne dans les Fichiers du projet)
+router.delete('/reports/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const report = await db.thermalReport.findUnique({ where: { id: req.params.id } });
+    if (!report) throw new AppError('Rapport introuvable', 404);
+    await db.thermalReport.delete({ where: { id: report.id } });
+    await dropReportFiles(report);
     res.json({ success: true, data: null });
   } catch (err) { next(err); }
 });

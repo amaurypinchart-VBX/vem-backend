@@ -1,0 +1,236 @@
+// Figures du rapport thermique (SVG en mm, dans un cadre x, y, w, h de la page) : coupe d'un détail 2D avec son champ
+// de températures (bandes de couleur fusionnées par ligne de cellules, contours des matériaux, point le plus froid,
+// échelle), plan de l'installation (box par usage, murs extérieurs), barres des postes de H_T. Pur.
+import type { DetailRegion, DetailResult, DetailSpec } from '../core/detail';
+import type { Envelope } from '../core/envelope';
+import type { ZoneSetting } from '../core/zones';
+import { zoneConditions } from '../core/zones';
+import type { Poste } from '../core/study';
+import { FONT, esc, r2 } from '../../structure/report/doc';
+
+type P2 = [number, number];
+const txt = (x: number, y: number, s: string, size: number, o: { bold?: boolean; color?: string; anchor?: 'start' | 'middle' | 'end' } = {}) =>
+  `<text x="${r2(x)}" y="${r2(y)}" font-family="${FONT}" font-size="${r2(size)}"${o.bold ? ' font-weight="700"' : ''} fill="${o.color ?? '#111827'}"${o.anchor && o.anchor !== 'start' ? ` text-anchor="${o.anchor}"` : ''}>${esc(s)}</text>`;
+
+/** Couleur d'une fraction 0 (extérieur) → 1 (intérieur), même échelle que l'éditeur de détail. */
+export function tempColor(f: number): string {
+  const stops: Array<[number, number, number]> = [
+    [37, 52, 148],
+    [44, 127, 184],
+    [65, 182, 196],
+    [127, 205, 187],
+    [254, 224, 139],
+    [244, 109, 67],
+    [165, 0, 38],
+  ];
+  const t = Math.min(1, Math.max(0, f)) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(t));
+  const u = t - i;
+  const c = [0, 1, 2].map((k) => Math.round(stops[i][k] + (stops[i + 1][k] - stops[i][k]) * u));
+  return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function regionBox(r: DetailRegion): [number, number, number, number] {
+  if (r.rect) return [Math.min(r.rect.x, r.rect.x + r.rect.w), Math.min(r.rect.y, r.rect.y + r.rect.h), Math.max(r.rect.x, r.rect.x + r.rect.w), Math.max(r.rect.y, r.rect.y + r.rect.h)];
+  const xs = (r.poly ?? []).map((p) => p[0]);
+  const ys = (r.poly ?? []).map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+/** Fenêtre à montrer d'un détail : sa zone « focus », sinon tout le dessin. */
+export function detailWindow(spec: DetailSpec): [number, number, number, number] {
+  if (spec.focus) return spec.focus;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const r of spec.regions) {
+    const b = regionBox(r);
+    x0 = Math.min(x0, b[0]);
+    y0 = Math.min(y0, b[1]);
+    x1 = Math.max(x1, b[2]);
+    y1 = Math.max(y1, b[3]);
+  }
+  return [x0, y0, x1, y1];
+}
+
+let clipSeq = 0;
+
+/** Bandes de température : 12 classes de fraction. */
+const BANDS = 12;
+
+/**
+ * Coupe calculée : champ de températures en bandes (à la fraction (θ − θe) / (θi − θe)), contours des régions,
+ * point le plus froid. `legend` = texte de l'échelle ; les températures affichées sont θe + f (θi − θe).
+ */
+export function detailSvg(spec: DetailSpec, res: DetailResult, box: { x: number; y: number; w: number; h: number }, o: { legend: string; cold: string; thetaE: number; thetaI: number; fmt: (v: number) => string }): string {
+  const [wx0, wy0, wx1, wy1] = detailWindow(spec);
+  const legendH = 7;
+  const s = Math.min(box.w / Math.max(1, wx1 - wx0), (box.h - legendH) / Math.max(1, wy1 - wy0));
+  const dw = (wx1 - wx0) * s;
+  const dh = (wy1 - wy0) * s;
+  const ox = box.x + (box.w - dw) / 2;
+  const oy = box.y;
+  const X = (x: number) => ox + (x - wx0) * s;
+  const Y = (y: number) => oy + dh - (y - wy0) * s;
+  const id = `thclip${++clipSeq}`;
+  const out: string[] = [`<defs><clipPath id="${id}"><rect x="${r2(ox)}" y="${r2(oy)}" width="${r2(dw)}" height="${r2(dh)}"/></clipPath></defs>`, `<g clip-path="url(#${id})">`];
+  out.push(`<rect x="${r2(ox)}" y="${r2(oy)}" width="${r2(dw)}" height="${r2(dh)}" fill="#f8fafc"/>`);
+  const theta = spec.theta ?? { in: 20, out: -10 };
+  const dT = theta.in - theta.out || 1;
+  const { xs, ys } = res.grid;
+  const nx = xs.length - 1;
+  for (let j = 0; j < ys.length - 1; j++) {
+    if (ys[j + 1] < wy0 || ys[j] > wy1) continue;
+    let run: { i0: number; i1: number; band: number } | null = null;
+    const flush = () => {
+      if (!run) return;
+      const x0 = Math.max(wx0, xs[run.i0]);
+      const x1 = Math.min(wx1, xs[run.i1 + 1]);
+      const y0 = Math.max(wy0, ys[j]);
+      const y1 = Math.min(wy1, ys[j + 1]);
+      if (x1 > x0 && y1 > y0)
+        out.push(`<rect x="${r2(X(x0))}" y="${r2(Y(y1))}" width="${r2((x1 - x0) * s + 0.05)}" height="${r2((y1 - y0) * s + 0.05)}" fill="${tempColor((run.band + 0.5) / BANDS)}"/>`);
+      run = null;
+    };
+    for (let i = 0; i < nx; i++) {
+      if (xs[i + 1] < wx0 || xs[i] > wx1) {
+        flush();
+        continue;
+      }
+      const t = res.temps[j * nx + i];
+      if (Number.isNaN(t)) {
+        flush();
+        continue;
+      }
+      const band = Math.min(BANDS - 1, Math.max(0, Math.floor(((t - theta.out) / dT) * BANDS)));
+      if (run && run.band === band && run.i1 === i - 1) run.i1 = i;
+      else {
+        flush();
+        run = { i0: i, i1: i, band };
+      }
+    }
+    flush();
+  }
+  // contours des régions (sans les vides)
+  for (const r of spec.regions) {
+    if (r.material === 'VOID') continue;
+    if (r.rect) {
+      const b = regionBox(r);
+      if (b[2] < wx0 || b[0] > wx1 || b[3] < wy0 || b[1] > wy1) continue;
+      out.push(`<rect x="${r2(X(b[0]))}" y="${r2(Y(b[3]))}" width="${r2((b[2] - b[0]) * s)}" height="${r2((b[3] - b[1]) * s)}" fill="none" stroke="#1f2937" stroke-width="0.12"/>`);
+    } else if (r.poly?.length)
+      out.push(`<polygon points="${r.poly.map((p) => `${r2(X(p[0]))},${r2(Y(p[1]))}`).join(' ')}" fill="none" stroke="#1f2937" stroke-width="0.12"/>`);
+  }
+  out.push('</g>');
+  out.push(`<rect x="${r2(ox)}" y="${r2(oy)}" width="${r2(dw)}" height="${r2(dh)}" fill="none" stroke="#9ca3af" stroke-width="0.2"/>`);
+  // point le plus froid
+  if (res.coldPoint) {
+    const [cx, cy] = res.coldPoint;
+    if (cx >= wx0 && cx <= wx1 && cy >= wy0 && cy <= wy1) {
+      out.push(`<circle cx="${r2(X(cx))}" cy="${r2(Y(cy))}" r="1.2" fill="none" stroke="#111827" stroke-width="0.35"/><circle cx="${r2(X(cx))}" cy="${r2(Y(cy))}" r="0.35" fill="#111827"/>`);
+      const right = X(cx) < ox + dw * 0.6;
+      out.push(txt(X(cx) + (right ? 2 : -2), Y(cy) - 1.6, o.cold, 2.2, { anchor: right ? 'start' : 'end', bold: true }));
+    }
+  }
+  // échelle
+  const ly = oy + dh + 2.2;
+  const lw = Math.min(90, box.w);
+  const lx = box.x + (box.w - lw) / 2;
+  for (let k = 0; k < BANDS; k++) out.push(`<rect x="${r2(lx + (k * lw) / BANDS)}" y="${r2(ly)}" width="${r2(lw / BANDS + 0.05)}" height="2" fill="${tempColor((k + 0.5) / BANDS)}"/>`);
+  out.push(txt(lx - 1, ly + 1.7, `${o.fmt(o.thetaE)} °C`, 2.1, { anchor: 'end' }));
+  out.push(txt(lx + lw + 1, ly + 1.7, `${o.fmt(o.thetaI)} °C`, 2.1));
+  out.push(txt(box.x + box.w / 2, ly + 4.6, o.legend, 2.1, { anchor: 'middle', color: '#6b7280' }));
+  return out.join('');
+}
+
+/** Hauteur de figure d'une coupe pour une largeur donnée (proportions de sa fenêtre, bornées). */
+export function detailFigureHeight(spec: DetailSpec, w: number): number {
+  const [x0, y0, x1, y1] = detailWindow(spec);
+  const h = (w * (y1 - y0)) / Math.max(1, x1 - x0);
+  return Math.min(95, Math.max(45, h + 8));
+}
+
+export const USE_HEX: Record<string, string> = {
+  bureau: '#3b82f6',
+  reunion: '#6366f1',
+  vestiaire: '#14b8a6',
+  douche: '#06b6d4',
+  sport: '#f59e0b',
+  stockage: '#64748b',
+  technique: '#94a3b8',
+  autre: '#a855f7',
+};
+
+/** Plan de l'installation : box colorées par usage (les non chauffées grisées), murs extérieurs en bleu, légende. */
+export function envelopePlanSvg(
+  modules: Array<{ id: string; outline: P2[]; level: number }>,
+  env: Envelope,
+  sides: Map<string, { a: P2; b: P2 }>,
+  zones: Record<string, ZoneSetting>,
+  box: { x: number; y: number; w: number; h: number },
+  legend: { uses: Record<string, string>; walls: string; unheated: string },
+): string {
+  const pts = modules.flatMap((m) => m.outline);
+  if (!pts.length) return '';
+  const legendH = 8;
+  const minX = Math.min(...pts.map((p) => p[0]));
+  const maxX = Math.max(...pts.map((p) => p[0]));
+  const minY = Math.min(...pts.map((p) => p[1]));
+  const maxY = Math.max(...pts.map((p) => p[1]));
+  const s = Math.min((box.w - 6) / Math.max(1, maxX - minX), (box.h - legendH - 6) / Math.max(1, maxY - minY));
+  const ox = box.x + (box.w - (maxX - minX) * s) / 2;
+  const oy = box.y + 3;
+  const X = (x: number) => ox + (x - minX) * s;
+  const Y = (y: number) => oy + (y - minY) * s;
+  const out: string[] = [];
+  const used = new Set<string>();
+  const levels = [...new Set(modules.map((m) => m.level))].sort((a, b) => a - b);
+  for (const m of [...modules].sort((a, b) => a.level - b.level)) {
+    const z = zoneConditions(zones[m.id]);
+    const heated = zones[m.id]?.heated !== false;
+    if (heated) used.add(z.use);
+    const upper = m.level !== levels[0];
+    out.push(
+      `<polygon points="${m.outline.map((p) => `${r2(X(p[0]))},${r2(Y(p[1]))}`).join(' ')}" fill="${heated ? USE_HEX[z.use] : '#cbd5e1'}" fill-opacity="${heated ? 0.28 : 0.5}" stroke="#475569" stroke-width="0.2"${upper ? ' stroke-dasharray="1 0.7"' : ''}/>`,
+    );
+    const c = m.outline.reduce<P2>((a, p) => [a[0] + p[0] / m.outline.length, a[1] + p[1] / m.outline.length], [0, 0]);
+    out.push(txt(X(c[0]), Y(c[1]) + 0.8 + (upper ? 2.6 : 0), m.id, 2.2, { anchor: 'middle', color: '#374151' }));
+  }
+  for (const sf of env.surfaces) {
+    if (sf.element !== 'wall' || !sf.sideId || sf.b !== undefined) continue;
+    const sd = sides.get(sf.sideId);
+    if (sd) out.push(`<line x1="${r2(X(sd.a[0]))}" y1="${r2(Y(sd.a[1]))}" x2="${r2(X(sd.b[0]))}" y2="${r2(Y(sd.b[1]))}" stroke="#0284c7" stroke-width="0.7" stroke-opacity="0.85"/>`);
+  }
+  // légende
+  let lx = box.x;
+  const ly = box.y + box.h - 3;
+  const item = (swatch: string, label: string) => {
+    out.push(swatch.replace('{x}', r2(lx)).replace('{y}', r2(ly - 2)));
+    out.push(txt(lx + 4.5, ly, label, 2.2, { color: '#374151' }));
+    lx += 7 + label.length * 1.05;
+  };
+  for (const u of used) item(`<rect x="{x}" y="{y}" width="3.5" height="2.4" fill="${USE_HEX[u]}" fill-opacity="0.5" stroke="#475569" stroke-width="0.15"/>`, legend.uses[u] ?? u);
+  if (modules.some((m) => zones[m.id]?.heated === false)) item(`<rect x="{x}" y="{y}" width="3.5" height="2.4" fill="#cbd5e1" stroke="#475569" stroke-width="0.15"/>`, legend.unheated);
+  item(`<rect x="{x}" y="{y}" width="3.5" height="0.8" fill="#0284c7"/>`, legend.walls);
+  return out.join('');
+}
+
+/** Barres horizontales des postes de H_T (les plus lourds d'abord). */
+export function postesBarsSvg(postes: Array<Poste & { label: string }>, box: { x: number; y: number; w: number; h: number }, fmt: (v: number, d: number) => string): string {
+  const rows = postes.filter((p) => p.H !== undefined && p.H > 0).slice(0, 10);
+  if (!rows.length) return '';
+  const max = Math.max(...rows.map((p) => p.H as number));
+  const rowH = Math.min(5.2, box.h / rows.length);
+  const labelW = box.w * 0.45;
+  const out: string[] = [];
+  rows.forEach((p, k) => {
+    const y = box.y + k * rowH;
+    const w = ((box.w - labelW - 22) * (p.H as number)) / max;
+    const label = p.label.length > 58 ? `${p.label.slice(0, 56)}…` : p.label;
+    out.push(txt(box.x + labelW - 1.5, y + rowH * 0.62, label, 2.3, { anchor: 'end' }));
+    out.push(`<rect x="${r2(box.x + labelW)}" y="${r2(y + rowH * 0.18)}" width="${r2(Math.max(0.3, w))}" height="${r2(rowH * 0.62)}" fill="${p.kind === 'bridge' ? '#f97316' : '#3b82f6'}"/>`);
+    out.push(txt(box.x + labelW + w + 1.5, y + rowH * 0.62, `${fmt(p.H as number, 1)} W/K${p.share !== undefined ? ` · ${fmt(p.share * 100, 0)} %` : ''}`, 2.2, { color: '#374151' }));
+  });
+  return out.join('');
+}

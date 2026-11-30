@@ -195,6 +195,22 @@ export interface ThermalStudyRecord {
   updatedAt: string;
 }
 
+/** Rapport (PDF ou Excel) d'une étude thermique enregistré dans le projet (table thermal_reports + Fichiers). */
+export interface ThermalReportRecord {
+  id: string;
+  studyId: string;
+  projectId: string;
+  kind: 'pdf' | 'xlsx';
+  lang: string;
+  variant: string;
+  verdict: string | null;
+  pages: number | null;
+  fileName: string;
+  url: string;
+  sizeBytes: number | null;
+  createdAt: string;
+}
+
 /** Rapport PDF d'une étude structure enregistré dans le projet (table struct_reports). */
 export interface StructReportRecord {
   id: string;
@@ -438,6 +454,14 @@ export const vem = {
   thermalStudies: (projectId: string) => api<ThermalStudyRecord[]>('GET', `/thermal/project/${projectId}/studies`),
   createThermalStudy: (projectId: string, body: Partial<ThermalStudyRecord>) => api<ThermalStudyRecord>('POST', `/thermal/project/${projectId}/studies`, body),
   saveThermalStudy: (id: string, body: Partial<ThermalStudyRecord>) => api<ThermalStudyRecord>('PUT', `/thermal/studies/${id}`, body),
+  thermalReports: (studyId: string) => api<ThermalReportRecord[]>('GET', `/thermal/studies/${studyId}/reports`),
+  uploadThermalReport: (studyId: string, file: Blob, meta: { fileName: string; lang: string; variant: string; verdict: string; pages: number }) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(meta)) fd.append(k, String(v));
+    fd.append('file', file, meta.fileName);
+    return api<ThermalReportRecord>('POST', `/thermal/studies/${studyId}/reports`, fd);
+  },
+  deleteThermalReport: (id: string) => api<null>('DELETE', `/thermal/reports/${id}`),
   getSetting: <T>(key: string) => api<T | null>('GET', `/settings/${key}`),
   saveSetting: <T>(key: string, value: T) => api<T>('PUT', `/settings/${key}`, { value }),
   getRules: () => api<Partial<ClassificationRules> | null>('GET', `/settings/${RULES_SETTING_KEY}`),

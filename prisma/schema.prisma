@@ -1244,9 +1244,35 @@ model ThermalStudy {
   updatedAt      DateTime @updatedAt @map("updated_at")
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  reports ThermalReport[]
 
   @@index([projectId])
   @@map("thermal_studies")
+}
+
+// Rapport de l'étude thermique (PDF ou tableau Excel) enregistré dans le projet : fichier sur Cloudinary, aussi listé
+// dans les Fichiers du projet (catégorie « thermique », project_file_id).
+model ThermalReport {
+  id            String   @id @default(uuid())
+  studyId       String   @map("study_id")
+  projectId     String   @map("project_id")
+  kind          String   @default("pdf")
+  lang          String   @default("fr")
+  variant       String   @default("compact")
+  verdict       String?
+  pages         Int?
+  fileName      String   @map("file_name")
+  url           String
+  publicId      String?  @map("public_id")
+  sizeBytes     Int?     @map("size_bytes")
+  projectFileId String?  @map("project_file_id")
+  createdBy     String?  @map("created_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  study ThermalStudy @relation(fields: [studyId], references: [id], onDelete: Cascade)
+
+  @@index([studyId])
+  @@map("thermal_reports")
 }
 
 // Rapport PDF d'une étude structure enregistré dans le projet (fichier sur Cloudinary, < 10 Mo).

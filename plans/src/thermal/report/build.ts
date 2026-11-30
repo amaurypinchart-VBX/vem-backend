@@ -1,0 +1,728 @@
+// Rapport PDF de l'étude thermique (T8), français / anglais / allemand, avec le moteur de mise en page du rapport
+// structure (structure/report/doc.ts : pages A4, titres numérotés, tableaux coupés avec en-tête répété, formules,
+// encadrés, figures, sommaire). Contenu : couverture (verdict, sommaire), 1 Synthèse, 2 Bases et hypothèses,
+// 3 Enveloppe, 4 Parois, 5 Ponts thermiques (une coupe calculée par type avec son champ de températures),
+// 6 Humidité de surface, 7 Capots (plan par vue), 8 Bilan, 9 Solutions, 10 Non vérifié ; annexe (version détaillée) :
+// formules, endroits, matériaux et sources ; plan des capots A3 joint au besoin. Aucun nombre n'est écrit ici qui ne
+// vienne du calcul. Pur (React seulement pour rendre le plan des capots en SVG).
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { Block, Cell, LaidPage, TableCol } from '../../structure/report/doc';
+import { A4, BRAND, GREY, INK, PAGE, RULE, SIZE, VERDICT_COLORS, paginate, r2, renderPage, svgLine, svgRect, svgText, tocEntries, verdictIcon, watermarkSvg, wordmark } from '../../structure/report/doc';
+import { textWidth, wrapText } from '../../structure/report/metrics';
+import type { CalcRecord, Verdict } from '../core/records';
+import type { Envelope, EnvelopeElement } from '../core/envelope';
+import type { Cap, JunctionClass } from '../core/presets';
+import type { DetailResult, DetailSpec } from '../core/detail';
+import type { LocationResult, StudyResult, ThermalStudySettings } from '../core/study';
+import { DOOR_CLASSES, wallConstruction, withLining } from '../core/study';
+import type { LeverResult, Plan } from '../core/levers';
+import type { ThermalLibrary } from '../library/merge';
+import { computeConstruction } from '../core/layers';
+import { ZONE_USES, fRsiMin, thetaSiMould, zoneConditions } from '../core/zones';
+import { capCodes } from '../core/caps';
+import { CAP_VIEWS, CapPlanDrawing, capPlanPages, capTextIn, capViewsUsed, locationLabelIn, viewLevels } from './capPlan';
+import type { PlanModule } from './capPlan';
+import { CAP_LABELS } from './capPlan';
+import type { Lang, ThermalLabels } from './i18n';
+import { THERMAL_LABELS, defaultTextIn, nb, warningIn } from './i18n';
+import { detailFigureHeight, detailSvg, envelopePlanSvg, postesBarsSvg } from './figures';
+
+
+type P2 = [number, number];
+
+export interface ThermalReportDetail {
+  cls: JunctionClass;
+  cap: Cap | null;
+  spec: DetailSpec;
+  res: DetailResult;
+}
+
+export interface ThermalReportInput {
+  lang: Lang;
+  variant: 'compact' | 'detailed';
+  project: { name: string; number: string; client: string; address: string };
+  author: string;
+  date: Date;
+  model: { fileName: string; date: string };
+  version: string;
+  env: Envelope;
+  /** côtés de box (topologie) : murs extérieurs sur le plan */
+  sides: Array<{ id: string; a: P2; b: P2 }>;
+  modules: PlanModule[];
+  settings: ThermalStudySettings;
+  result: StudyResult;
+  lib: ThermalLibrary;
+  /** coupes calculées de chaque type de jonction et de chaque capot utilisé */
+  details: ThermalReportDetail[];
+  periods: { roof?: { spec: DetailSpec; res: DetailResult }; floor?: { spec: DetailSpec; res: DetailResult } };
+  levers?: LeverResult[] | null;
+  plan?: Plan | null;
+  /** joindre le plan des capots A3 */
+  capPlan?: boolean;
+}
+
+export interface ThermalReportPage {
+  svg: string;
+  size: { w: number; h: number };
+}
+
+export interface ThermalReportOutput {
+  pages: ThermalReportPage[];
+  mainPages: number;
+  annexPages: number;
+  a3Pages: number;
+  verdict: Verdict;
+  toc: Array<{ level: number; num: string; text: string; page: string }>;
+}
+
+/** Noms des parois types de la base dans les trois langues (les parois ajoutées gardent leur nom). */
+const CONSTRUCTION_NAMES: Record<string, { en: string; de: string }> = {
+  'MUR-QUADCORE-100': { en: 'Kingspan QuadCore 100 mm wall', de: 'Wand Kingspan QuadCore 100 mm' },
+  'MUR-OSSATURE-KVH-120': { en: 'Timber frame wall KVH 60 × 120 @ 625, rock wool 120, ventilated cavity, cladding', de: 'Holzständerwand KVH 60 × 120 a = 625, Steinwolle 120, hinterlüftet, Bekleidung' },
+};
+
+const HUM: Record<Lang, { ok: string; mould: string; dew: string }> = {
+  fr: { ok: 'pas de risque', mould: 'moisissure', dew: 'condensation' },
+  en: { ok: 'no risk', mould: 'mould', dew: 'condensation' },
+  de: { ok: 'kein Risiko', mould: 'Schimmel', dew: 'Tauwasser' },
+};
+
+const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel: (t: number, from: number) => string; door: (u: string) => string; glazing: (u: string) => string; under: (t: number) => string; lining: (t: number) => string }> = {
+  fr: {
+    everywhere: 'partout',
+    wall: (n) => `Murs en « ${n} »`,
+    panel: (t, f) => `Panneau de toiture de ${t} mm au lieu de ${f} mm`,
+    door: (u) => `Portes U ≤ ${u} W/m²K`,
+    glazing: (u) => `Vitrages Uw ≤ ${u} W/m²K`,
+    under: (t) => `Isolant continu sous le plancher : PIR ${t} mm`,
+    lining: (t) => `Doublage intérieur des murs en PIR ${t} mm`,
+  },
+  en: {
+    everywhere: 'everywhere',
+    wall: (n) => `Walls in “${n}”`,
+    panel: (t, f) => `Roof panel ${t} mm instead of ${f} mm`,
+    door: (u) => `Doors U ≤ ${u} W/m²K`,
+    glazing: (u) => `Glazing Uw ≤ ${u} W/m²K`,
+    under: (t) => `Continuous insulation under the floor: PIR ${t} mm`,
+    lining: (t) => `Internal PIR wall lining ${t} mm`,
+  },
+  de: {
+    everywhere: 'überall',
+    wall: (n) => `Wände aus „${n}“`,
+    panel: (t, f) => `Dachpaneel ${t} mm statt ${f} mm`,
+    door: (u) => `Türen U ≤ ${u} W/m²K`,
+    glazing: (u) => `Verglasungen Uw ≤ ${u} W/m²K`,
+    under: (t) => `Durchgehende Dämmung unter dem Boden: PIR ${t} mm`,
+    lining: (t) => `Innendämmung der Wände PIR ${t} mm`,
+  },
+};
+
+const BUILD_WORDS: Record<Lang, { panel: string; tube: string; channel: string; joistC: string }> = {
+  fr: { panel: 'panneau sandwich', tube: 'tube', channel: 'C', joistC: 'acier' },
+  en: { panel: 'sandwich panel', tube: 'tube', channel: 'C', joistC: 'steel' },
+  de: { panel: 'Sandwichpaneel', tube: 'Rohr', channel: 'C', joistC: 'Stahl' },
+};
+
+function fmtDate(d: Date): string {
+  const z = (n: number) => String(n).padStart(2, '0');
+  return `${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}`;
+}
+
+/** Nom d'un matériau / produit de la bibliothèque dans la langue du rapport. */
+function nameOf(lib: ThermalLibrary, ref: { material?: string; product?: string } | string, lang: Lang): string {
+  const key = typeof ref === 'string' ? ref : (ref.product ?? ref.material ?? '');
+  const m = lib.materials.get(key);
+  if (m) return m.name[lang] || m.name.fr;
+  const p = lib.products.get(key);
+  if (p) return `${p.brand ? `${p.brand} ` : ''}${p.name}`.trim();
+  return key;
+}
+
+/** Libellé d'un levier dans la langue (reconstruit depuis son id). */
+export function leverLabelIn(lang: Lang, l: Pick<LeverResult['lever'], 'id' | 'label'>, lib: ThermalLibrary, s: ThermalStudySettings): string {
+  if (lang === 'fr') return l.label;
+  const V = LEV[lang];
+  const p = l.id.split(':');
+  const L = THERMAL_LABELS[lang];
+  if (p[0] === 'cap') {
+    const cls = p[1] as JunctionClass;
+    const cap: Cap = { side: p[2] as Cap['side'], t: Number(p[3]), lambda: 0.022, overlap: 50 };
+    return `${L.classes[cls]}: ${capTextIn(lang, cls, cap)} (${V.everywhere})`;
+  }
+  if (p[0] === 'lining') return V.lining(Number(p[1]));
+  if (p[0] === 'under') return V.under(Number(p[1]));
+  if (p[0] === 'roof-panel') return V.panel(Number(p[1]), s.build.roof.panel.t);
+  if (p[0] === 'door') return V.door(nb(lang, Number(p[1]), 1));
+  if (p[0] === 'glazing') return V.glazing(nb(lang, Number(p[1]), 1));
+  if (p[0] === 'wall') {
+    const key = p.slice(1).join(':');
+    const c = lib.constructions.get(key);
+    return V.wall(CONSTRUCTION_NAMES[key]?.[lang] ?? c?.name ?? key);
+  }
+  return l.label;
+}
+
+/** Local le plus exigeant des box d'un endroit (pour l'afficher dans la langue). */
+function worstRoom(modules: string[], s: ThermalStudySettings): { id: string; use: string; f: number } | null {
+  let best: { id: string; use: string; f: number } | null = null;
+  for (const id of modules) {
+    if (s.zones[id]?.heated === false) continue;
+    const z = zoneConditions(s.zones[id]);
+    const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
+    const v = Math.max(f.fMould, f.fDew);
+    if (!best || v > best.f) best = { id, use: z.use, f: v };
+  }
+  return best;
+}
+
+export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput {
+  const { lang, settings: s, result: r, env, lib } = inp;
+  const L = THERMAL_LABELS[lang];
+  const C = CAP_LABELS[lang];
+  const N = (v: number | undefined, d = 2) => nb(lang, v, d);
+  const blocks: Block[] = [];
+  const recLabels = L.record;
+  const h1 = (num: string, text: string) => blocks.push({ t: 'heading', level: 1, num, text });
+  const h2 = (num: string, text: string) => blocks.push({ t: 'heading', level: 2, num, text });
+  const para = (text: string, o: Partial<{ size: number; bold: boolean; italic: boolean; color: string; after: number }> = {}) => blocks.push({ t: 'para', text, ...o });
+  const table = (cols: TableCol[], rows: Cell[][], note?: string) => blocks.push({ t: 'table', cols, rows, note });
+  const record = (rec: CalcRecord) => blocks.push({ t: 'record', rec, labels: recLabels });
+  const elementLabel = (e: EnvelopeElement) => L.elements[e];
+  const verdict = r.verdict;
+  const target = s.target.value;
+  const records: CalcRecord[] = [];
+
+  // ─── données ───
+  const wc = wallConstruction(s, lib);
+  const wr = wc ? computeConstruction(wc, lib) : null;
+  const wallName = wc ? (CONSTRUCTION_NAMES[s.wall]?.[lang as 'en' | 'de'] ?? wc.name) : s.wall;
+  const capped = r.locations.filter((l) => l.cap).length;
+  const risky = r.locations.filter((l) => l.mould && !l.mould.ok);
+  const codes = capCodes(r.locations);
+  const heated = inp.modules.filter((m) => s.zones[m.id]?.heated !== false);
+  const levels = [...new Set(inp.modules.map((m) => m.level))].length;
+  const bridgesH = r.postes.filter((p) => p.kind === 'bridge').reduce((a, p) => a + (p.H ?? 0), 0);
+  const posteLabel = (key: string, kind: 'surface' | 'bridge'): string => {
+    if (kind === 'surface') return elementLabel(key as EnvelopeElement);
+    const b = r.bridges.find((x) => x.cls === key);
+    const base = L.classes[key as JunctionClass] ?? key;
+    if (!b) return base;
+    if (b.variants.length === 1) return b.variants[0].cap ? `${base} (${capTextIn(lang, b.cls, b.variants[0].cap)})` : base;
+    return `${base} (${L.t.capsCount(b.capped, b.count)})`;
+  };
+  const postes = r.postes.map((p) => ({ ...p, label: posteLabel(p.key, p.kind) }));
+  const reasons: string[] = [];
+  if (r.Umean !== undefined) reasons.push(verdict === 'fail' ? L.t.reasonFail(N(r.Umean, 3), N(target, 2)) : L.t.reasonOk(N(r.Umean, 3), N(target, 2)));
+  if (r.quality === 'incomplete') reasons.push(L.t.reasonIncomplete);
+  else if (r.quality === 'suggested') reasons.push(L.t.reasonSuggested);
+  if (verdict === 'limit' && r.eta !== undefined && r.eta > 0.95) reasons.push(L.t.reasonLimit);
+  if (risky.length) reasons.push(L.t.riskLeft(risky.length));
+
+  // ─── 1 synthèse ───
+  h1('1', L.s.summary);
+  para(L.t.intro(heated.length, levels, defaultTextIn(lang, s.climate.place)));
+  blocks.push({ t: 'callout', verdict, title: L.verdictSentence[verdict], lines: reasons.length ? reasons : [L.t.comparedQuantity(N(target, 2))] });
+  h2('1.1', L.t.keyFigures);
+  const kv: Array<[string, string]> = [
+    [L.t.Umean, `${N(r.Umean, 3)} W/m²K`],
+    [L.t.target, `≤ ${N(target, 2)} W/m²K`],
+    [L.t.eta, N(r.eta, 2)],
+    [L.t.Req, r.Umean ? `${N(1 / r.Umean, 2)} m²K/W` : '—'],
+    [L.t.HT, `${N(r.H, 1)} W/K`],
+    [L.t.area, `${N(r.area, 1)} m²`],
+    [L.t.bridgesShare, r.H ? `${N((bridgesH / r.H) * 100, 0)} %` : '—'],
+  ];
+  if (r.doorNeeded !== undefined) kv.push([L.t.doorNeeded, r.doorNeeded > 0 ? `≤ ${N(r.doorNeeded, 2)} W/m²K` : L.t.doorNeededNone]);
+  if (r.doorRecommended !== undefined && env.totals.door > 0) kv.push([L.t.doorRecommended, `U ≤ ${N(r.doorRecommended, 1)} W/m²K`]);
+  blocks.push({ t: 'kv', rows: kv, labelWidth: 95 });
+  para(L.t.comparedQuantity(N(target, 2)), { size: SIZE.small, color: GREY });
+  h2('1.2', L.t.weighsMost);
+  blocks.push({ t: 'figure', h: Math.min(10, postes.filter((p) => (p.H ?? 0) > 0).length) * 5.2 + 2, svg: (x, y, w, h) => postesBarsSvg(postes, { x, y, w, h }, (v, d) => N(v, d)) });
+  para(r.locations.length ? L.t.mouldSummary(risky.length, capped, r.locations.length) : L.t.mouldNone);
+
+  // ─── 2 bases ───
+  h1('2', L.s.basis);
+  h2('2.1', L.s.norms);
+  blocks.push({ t: 'bullets', items: L.t.normsList });
+  h2('2.2', L.s.conventions);
+  blocks.push({ t: 'bullets', items: L.t.conventionsList });
+  table(
+    [
+      { title: L.t.rsTable.face, w: 1.2 },
+      { title: L.t.rsTable.flow, w: 2.5 },
+      { title: L.t.rsTable.value, w: 1, align: 'end' },
+    ],
+    L.t.rsTable.rows,
+  );
+  h2('2.3', L.s.climate);
+  blocks.push({
+    t: 'kv',
+    rows: [
+      [L.t.climateRows.place, defaultTextIn(lang, s.climate.place)],
+      [L.t.climateRows.thetaE, `${N(s.climate.thetaE, 1)} °C`],
+      [L.t.climateRows.thetaEMould, `${N(s.climate.thetaEMould ?? s.climate.thetaE, 1)} °C`],
+      [L.t.climateRows.source, defaultTextIn(lang, s.climate.source)],
+    ],
+    labelWidth: 80,
+  });
+  h2('2.4', L.s.rooms);
+  table(
+    L.t.roomsCols.map((t, k) => ({ title: t, w: k === 1 ? 2.4 : 1, align: k >= 3 ? ('end' as const) : undefined })),
+    inp.modules.map((m) => {
+      const z = zoneConditions(s.zones[m.id]);
+      const on = s.zones[m.id]?.heated !== false;
+      const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
+      return [m.id, L.uses[z.use], on ? L.t.heated : L.t.unheated, N(z.theta, 0), N(z.rh * 100, 0), on ? N(Math.max(f.fMould, f.fDew), 2) : '—'];
+    }),
+  );
+  h2('2.5', L.s.target);
+  para(L.t.comparedQuantity(N(target, 2)));
+  if (s.target.source) para(`${L.t.targetSource} : ${defaultTextIn(lang, s.target.source)}`.replace(' : ', lang === 'fr' ? ' : ' : ': '), { size: SIZE.small, color: GREY });
+
+  // ─── 3 enveloppe ───
+  h1('3', L.s.envelope);
+  para(L.t.envelopeIntro);
+  h2('3.1', L.s.envelopePlan);
+  const sidesMap = new Map(inp.sides.map((x) => [x.id, { a: x.a, b: x.b }]));
+  blocks.push({ t: 'figure', h: 85, svg: (x, y, w, h) => envelopePlanSvg(inp.modules, env, sidesMap, s.zones, { x, y, w, h }, { uses: L.uses, walls: lang === 'fr' ? 'murs extérieurs' : lang === 'en' ? 'external walls' : 'Außenwände', unheated: L.t.unheated }) });
+  h2('3.2', L.s.surfaces);
+  const els: EnvelopeElement[] = ['wall', 'roof', 'floor', 'door', 'glazing'];
+  table(
+    L.t.surfacesCols.map((t, k) => ({ title: t, w: k === 0 ? 2 : 1.2, align: k ? ('end' as const) : undefined })),
+    els
+      .filter((e) => (s.overrides.areas?.[e] ?? env.totals[e]) > 0)
+      .map((e) => [elementLabel(e), N(s.overrides.areas?.[e] ?? env.totals[e], 2), N(env.surfaces.filter((x) => x.element === e && x.b !== undefined).reduce((a, x) => a + x.area, 0), 2)]),
+  );
+  if (env.surfaces.some((x) => x.b !== undefined)) para(L.t.unheatedNote, { size: SIZE.small, color: GREY });
+  h2('3.3', L.s.lengths);
+  const classes = Object.keys(L.classes) as Array<keyof typeof L.classes>;
+  table(
+    L.t.lengthsCols.map((t, k) => ({ title: t, w: k === 0 ? 2.6 : 1, align: k ? ('end' as const) : undefined })),
+    classes
+      .filter((c) => (s.overrides.lengths?.[c] ?? env.lengths[c] ?? 0) > 0)
+      .map((c) => [L.classes[c], String(env.bridges.filter((b) => b.cls === c).length), N(s.overrides.lengths?.[c] ?? env.lengths[c] ?? 0, 1)]),
+  );
+
+  // ─── 4 parois ───
+  h1('4', L.s.parts);
+  h2('4.1', L.s.walls);
+  para(L.t.wallIntro(wallName));
+  if (wr && wc) {
+    table(
+      L.t.layersCols.map((t, k) => ({ title: t, w: k === 0 ? 3 : 1, align: k && k < 4 ? ('end' as const) : undefined })),
+      wr.layers.map((l, k) => {
+        const ref = wc.layers[k]?.ref ?? {};
+        const nm = l.role === 'air' ? L.t.layerAir : nameOf(lib, ref, lang) || l.name;
+        const st = l.status === 'known' ? L.t.statusKnown : l.status === 'suggested' ? L.t.statusSuggested : L.t.statusMissing;
+        return [nm, N(l.thickness, l.thickness < 1 ? 1 : 0), N(l.lambda, 3), N(l.R, 3), { text: st, color: l.status === 'known' ? VERDICT_COLORS.ok : l.status === 'suggested' ? VERDICT_COLORS.limit : VERDICT_COLORS.fail }];
+      }),
+    );
+    if (s.lining?.t) para(L.t.lining(s.lining.t));
+    const recW: CalcRecord = {
+      key: 'thermal.U',
+      title: L.rec.U(wallName),
+      clause: L.rec.clauseU,
+      formula: 'R_T = Rsi + Σ R + Rse ; U = 1 / R_T',
+      withValues: `R_T = ${N(wr.rsi, 2)} + ${wr.layers.filter((l) => l.R !== undefined && !l.excluded).map((l) => N(l.R as number, 3)).join(' + ')} + ${N(wr.rse, 2)} = ${N(wr.RT, 3)} m²K/W ; U = ${N(wr.Uc ?? wr.U, 3)} W/m²K`,
+      result: wr.Uc ?? wr.U,
+    };
+    if (lang === 'en') recW.formula = recW.formula.replace(' ; ', '; ');
+    if (lang === 'en') recW.withValues = recW.withValues.replace(' ; ', '; ');
+    record(recW);
+    records.push(recW);
+  }
+  const bw = withLining(s.build, s.lining);
+  const W = BUILD_WORDS[lang];
+  const periodRecord = (name: string, p: { spec: DetailSpec; res: DetailResult }): CalcRecord => ({
+    key: 'thermal.Ueq',
+    title: L.rec.Ueq(name),
+    clause: L.rec.clauseUeq,
+    formula: 'U = L2D / b',
+    withValues: `U = ${N(p.res.L2D, 4)} / ${N((p.res.periodWidth ?? 1000) / 1000, 3)} = ${N(p.res.Ueq, 3)} W/m²K`,
+    result: p.res.Ueq,
+  });
+  h2('4.2', L.s.roof);
+  para(L.t.roofIntro);
+  para(
+    L.t.roofBuild(
+      `${nameOf(lib, bw.roof.ins.material, lang)} ${bw.roof.ins.t} mm`,
+      `${W.channel} ${bw.roof.joist.b} × ${bw.roof.joist.h} × ${bw.roof.joist.t} @ ${N(bw.roof.joist.spacing, 0)} mm`,
+      `${W.panel} ${bw.roof.panel.t} mm`,
+      bw.roof.membrane ? `${nameOf(lib, bw.roof.membrane.material, lang)} ${bw.roof.membrane.t} mm` : '',
+    ),
+  );
+  if (inp.periods.roof) {
+    para(L.t.periodLine(N(inp.periods.roof.res.Ueq, 3), N(inp.periods.roof.res.periodWidth ?? 0, 0)));
+    const rec = periodRecord(L.s.roof, inp.periods.roof);
+    record(rec);
+    records.push(rec);
+  }
+  h2('4.3', L.s.floor);
+  para(L.t.floorIntro);
+  para(
+    L.t.floorBuild(
+      `${nameOf(lib, bw.floor.board.material, lang)} ${bw.floor.board.t} mm`,
+      `${nameOf(lib, bw.floor.ins.material, lang)} ${bw.floor.ins.t} mm`,
+      `${W.tube} ${bw.floor.joist.b} × ${bw.floor.joist.h} × ${bw.floor.joist.t} @ ${N(bw.floor.joist.spacing, 0)} mm`,
+      bw.floor.under ? L.t.under(bw.floor.under.t) : '',
+      bw.floor.channel === 'filled' ? L.t.floorChannel.filled : L.t.floorChannel.underFlange,
+    ),
+  );
+  if (inp.periods.floor) {
+    para(L.t.periodLine(N(inp.periods.floor.res.Ueq, 3), N(inp.periods.floor.res.periodWidth ?? 0, 0)));
+    const rec = periodRecord(L.s.floor, inp.periods.floor);
+    record(rec);
+    records.push(rec);
+  }
+  h2('4.4', L.s.openings);
+  const doorFrom =
+    s.door.mode === 'custom' && s.door.U ? L.t.doorFrom.custom : s.door.mode === 'class' && s.door.U ? L.t.doorFrom.class : r.doorRecommended === undefined ? L.t.doorFrom.default : (r.doorNeeded ?? 0) < DOOR_CLASSES[DOOR_CLASSES.length - 1] ? L.t.doorFrom.best : L.t.doorFrom.recommended;
+  const openRows: Cell[][] = [];
+  if (env.totals.door > 0 || (s.overrides.areas?.door ?? 0) > 0) openRows.push([L.elements.door, N(s.overrides.areas?.door ?? env.totals.door, 2), N(r.U.door, 2), doorFrom]);
+  if (r.U.glazing !== undefined) openRows.push([L.elements.glazing, N(s.overrides.areas?.glazing ?? env.totals.glazing, 2), N(r.U.glazing, 2), s.glazingU ? L.t.glazingFrom.typed : L.t.glazingFrom.single]);
+  if (openRows.length)
+    table(
+      L.t.openingsCols.map((t, k) => ({ title: t, w: k === 3 ? 3 : 1, align: k && k < 3 ? ('end' as const) : undefined })),
+      openRows,
+    );
+  if ((env.lengths['door-install'] ?? 0) > 0) para(L.t.doorPsi(N(s.door.psi, 2)), { size: SIZE.small, color: GREY });
+
+  // ─── 5 ponts thermiques ───
+  h1('5', L.s.bridges);
+  para(L.t.bridgesIntro);
+  h2('5.1', L.s.bridgeOverview);
+  const hum = HUM[lang];
+  table(
+    L.t.bridgesCols.map((t, k) => ({ title: t, w: k === 0 ? 2.8 : k === 6 ? 1.5 : 1, align: k && k < 6 ? ('end' as const) : undefined })),
+    r.bridges.map((b) => {
+      const st: Cell = b.mould ? { text: b.mould.ok ? hum.ok : b.mould.dew ? hum.dew : hum.mould, icon: b.mould.ok ? 'ok' : 'fail' } : '—';
+      return [L.classes[b.cls], N(b.length, 1), N(b.psi, 3), N(b.psi !== undefined ? b.psi * b.length : undefined, 1), L.t.capsCount(b.capped, b.count), N(b.fRsi, 2), st];
+    }),
+  );
+  const stackL = s.overrides.lengths?.['stack-edge'] ?? env.lengths['stack-edge'] ?? 0;
+  if (stackL > 0) para(L.t.stackMissing(N(stackL, 1)), { color: VERDICT_COLORS.incomplete });
+  let n5 = 1;
+  for (const b of r.bridges) {
+    n5++;
+    h2(`5.${n5}`, L.classes[b.cls]);
+    const variants = inp.variant === 'detailed' ? b.variants : b.variants.slice(0, 1);
+    if (b.variants.length > 1)
+      para(`${L.t.capVariants} : ${b.variants.map((v) => `${capTextIn(lang, b.cls, v.cap)} — ${v.count} × (${N(v.length, 1)} m), ψ ${N(v.psi, 3)}`).join(' ; ')}`.replace(' : ', lang === 'fr' ? ' : ' : ': '), { size: SIZE.small });
+    for (const v of variants) {
+      const d = inp.details.find((x) => x.cls === b.cls && JSON.stringify(x.cap) === JSON.stringify(v.cap));
+      if (!d) continue;
+      const name = `${L.classes[b.cls]} — ${capTextIn(lang, b.cls, v.cap)}`;
+      const theta = d.spec.theta ?? { in: 20, out: -10 };
+      blocks.push({
+        t: 'figure',
+        h: detailFigureHeight(d.spec, 150),
+        svg: (x, y, w, h) =>
+          detailSvg(d.spec, d.res, { x: x + (w - 150) / 2, y, w: 150, h }, { legend: L.t.tempLegend(N(theta.out, 0), N(theta.in, 0)), cold: L.t.coldPoint, thetaE: theta.out, thetaI: theta.in, fmt: (t) => N(t, 0) }),
+        caption: L.t.detailCaption(name),
+      });
+      para(L.t.detailFacts(N(d.res.psiE, 3), N(d.res.fRsi, 2), N(d.res.thetaSiMin, 1)), { size: SIZE.small });
+      const flanks = d.res.flanks.filter((f) => f.Uused !== undefined);
+      const recPsi: CalcRecord = {
+        key: 'thermal.psi',
+        title: L.rec.psi(name),
+        clause: L.rec.clausePsi,
+        formula: 'ψ = L2D − Σ Uj · lj',
+        withValues: `ψ = ${N(d.res.L2D, 4)} − (${flanks.map((f) => `${N(f.Uused as number, 3)} × ${N(f.lengthExt / 1000, 3)}`).join(' + ')}) = ${N(d.res.psiE, 3)} W/mK (${L.rec.dimsExt})`,
+        result: d.res.psiE,
+      };
+      records.push(recPsi);
+      if (inp.variant === 'detailed') record(recPsi);
+      if (d.res.fRsi !== undefined) {
+        const recF: CalcRecord = {
+          key: 'thermal.fRsi',
+          title: L.rec.fRsi(name),
+          clause: L.rec.clauseFRsi,
+          formula: 'fRsi = (θsi,min − θe) / (θi − θe)',
+          withValues: `fRsi = ${N(d.res.fRsi, 3)} ; θsi,min = ${N(theta.out, 1)} + ${N(d.res.fRsi, 3)} × ${N(theta.in - theta.out, 1)} = ${N(d.res.thetaSiMin, 1)} °C`.replace(' ; ', lang === 'en' ? '; ' : ' ; '),
+          result: d.res.fRsi,
+        };
+        records.push(recF);
+      }
+    }
+  }
+
+  // ─── 6 humidité ───
+  h1('6', L.s.moisture);
+  para(L.t.moistureIntro);
+  const usesHere = [...new Set(heated.map((m) => zoneConditions(s.zones[m.id]).use))];
+  table(
+    L.t.roomsMouldCols.map((t, k) => ({ title: t, w: k === 0 ? 2.2 : 1, align: k ? ('end' as const) : undefined })),
+    usesHere.map((u) => {
+      const id = heated.find((m) => zoneConditions(s.zones[m.id]).use === u)!.id;
+      const z = zoneConditions(s.zones[id]);
+      const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
+      return [L.uses[u as keyof typeof L.uses], N(z.theta, 0), N(z.rh * 100, 0), N(thetaSiMould(z.theta, z.rh), 1), N(f.fMould, 2), N(f.fDew, 2)];
+    }),
+  );
+  if (!risky.length) para(L.t.noRisk, { bold: true, color: VERDICT_COLORS.ok });
+  else {
+    para(L.t.riskLeft(risky.length), { bold: true, color: VERDICT_COLORS.fail });
+    table(
+      L.t.riskCols.map((t, k) => ({ title: t, w: k === 0 ? 3 : k === 1 ? 2.2 : k === 4 ? 1.8 : 0.8, align: k === 2 || k === 3 ? ('end' as const) : undefined })),
+      risky.slice(0, 60).map((l) => {
+        const room = worstRoom(l.modules, s);
+        return [locationLabelIn(lang, l), capTextIn(lang, l.cls, l.cap), N(l.fRsi, 2), N(l.mould ? Math.max(l.mould.fMin, l.mould.fDew) : undefined, 2), room ? `${L.uses[room.use as keyof typeof L.uses]} (${room.id})` : '—'];
+      }),
+    );
+  }
+
+  // ─── 7 capots ───
+  h1('7', L.s.caps);
+  para(L.t.capsIntro);
+  if (!codes.length) para(L.t.noCaps);
+  else {
+    table(
+      L.t.capsCols.map((t, k) => ({ title: t, w: k === 1 ? 4 : 0.8, align: k >= 2 ? ('end' as const) : undefined })),
+      codes.map((c) => [{ text: c.code, bold: true, color: '#16a34a' }, `${L.classes[c.cls]} — ${capTextIn(lang, c.cls, c.cap)}`, String(c.count), N(c.length, 1)]),
+    );
+    let k7 = 0;
+    for (const view of capViewsUsed(r.locations)) {
+      for (const level of viewLevels(view, inp.modules)) {
+        const cls = CAP_VIEWS.find((v) => v.key === view)!.classes;
+        if (!r.locations.some((l) => cls.includes(l.cls) && (l.cap || (l.mould && !l.mould.ok)))) continue;
+        k7++;
+        blocks.push({
+          t: 'figure',
+          h: 80,
+          svg: (x, y, w, h) =>
+            renderToStaticMarkup(createElement(CapPlanDrawing, { modules: inp.modules, locations: r.locations, codes, view, level, frame: { x, y, w, h }, text: 2.3 })),
+          caption: `${C.views[view]}${level !== undefined ? ` — ${C.level(level)}` : ''}`,
+        });
+      }
+    }
+    void k7;
+    if (inp.capPlan) para(L.t.capsNote, { size: SIZE.small, color: GREY });
+  }
+
+  // ─── 8 bilan ───
+  h1('8', L.s.balance);
+  para(L.t.balanceIntro);
+  table(
+    L.t.balanceCols.map((t, k) => ({ title: t, w: k === 0 ? 3.2 : 1, align: k ? ('end' as const) : undefined })),
+    [
+      ...postes.map((p) => [p.label, `${N(p.qty, p.kind === 'surface' ? 2 : 1)} ${p.kind === 'surface' ? 'm²' : 'm'}`, N(p.value, p.kind === 'surface' ? 3 : 3), N(p.H, 1), p.share !== undefined ? `${N(p.share * 100, 0)} %` : '—'] as Cell[]),
+      [{ text: L.t.total, bold: true }, { text: `${N(r.area, 1)} m²`, bold: true }, { text: N(r.Umean, 3), bold: true }, { text: N(r.H, 1), bold: true }, { text: '100 %', bold: true }],
+    ],
+  );
+  const recHT: CalcRecord = {
+    key: 'thermal.HT',
+    title: L.rec.HT,
+    clause: L.rec.clauseHT,
+    formula: 'H_T = Σ b·U·A + Σ ψ·l',
+    withValues: `H_T = ${postes.filter((p) => p.H !== undefined).map((p) => N(p.H as number, 1)).join(' + ')} = ${N(r.H, 1)} W/K`,
+    result: r.H,
+  };
+  const recU: CalcRecord = {
+    key: 'thermal.Umean',
+    title: L.rec.Umean,
+    clause: L.rec.clauseHT,
+    formula: 'U = H_T / A',
+    withValues: `U = ${N(r.H, 1)} / ${N(r.area, 1)} = ${N(r.Umean, 3)} W/m²K ≤ ${N(target, 2)} ?`,
+    result: r.Umean,
+  };
+  record(recHT);
+  record(recU);
+  records.push(recHT, recU);
+  blocks.push({ t: 'eta', eta: r.eta, label: L.t.eta, verdict });
+
+  // ─── 9 solutions ───
+  h1('9', L.s.solutions);
+  para(L.t.solutionsIntro);
+  const money = (v: number | undefined) => (v === undefined ? '—' : `${N(v, 0)} ${s.currency}`);
+  const unit = (u: string) => (u === 'm' ? L.t.perUnit.m : u === 'm²' ? L.t.perUnit.m2 : L.t.perUnit.piece);
+  if (inp.plan && inp.plan.steps.length) {
+    h2('9.1', L.s.plan);
+    table(
+      L.t.planCols.map((t, k) => ({ title: t, w: k === 1 ? 4 : 1, align: k !== 1 ? ('end' as const) : undefined })),
+      inp.plan.steps.map((st, k) => [String(k + 1), leverLabelIn(lang, st.lever, lib, s), N(st.Umean, 3), money(st.cost)]),
+    );
+    para(inp.plan.reached ? L.t.planReached : L.t.planNotReached, { bold: true, color: inp.plan.reached ? VERDICT_COLORS.ok : VERDICT_COLORS.fail });
+  }
+  // seulement les solutions qui gagnent quelque chose (≥ 0,05 W/K)
+  const useful = (inp.levers ?? []).filter((l) => l.dH >= 0.05);
+  if (useful.length) {
+    h2(inp.plan?.steps.length ? '9.2' : '9.1', L.s.levers);
+    table(
+      L.t.leversCols.map((t, k) => ({ title: t, w: k === 0 ? 4 : 1, align: k ? ('end' as const) : undefined })),
+      useful.slice(0, inp.variant === 'detailed' ? 40 : 12).map((l) => [leverLabelIn(lang, l.lever, lib, s), `${N(l.lever.qty, 1)} ${unit(l.lever.unit)}`, N(l.dH, 1), N(l.Umean, 3), money(l.cost)]),
+    );
+  }
+  if (!(inp.plan && inp.plan.steps.length) && !useful.length) para(L.t.noSolutions, { color: GREY });
+
+  // ─── 10 non vérifié ───
+  h1('10', L.s.notVerified);
+  blocks.push({ t: 'bullets', items: L.t.notVerifiedList });
+  // à vérifier : matériaux et produits « suggested » utilisés, portes, vitrages
+  const verify = new Set<string>();
+  if (wr && wc) wr.layers.forEach((l, k) => l.status === 'suggested' && verify.add(L.t.verifyMaterial(nameOf(lib, wc.layers[k]?.ref ?? {}, lang) || l.name)));
+  for (const d of [...inp.details, ...(inp.periods.roof ? [{ res: inp.periods.roof.res }] : []), ...(inp.periods.floor ? [{ res: inp.periods.floor.res }] : [])])
+    for (const m of d.res.materials) {
+      const st = lib.materials.get(m.key)?.status ?? lib.products.get(m.key)?.status;
+      if (st === 'suggested') verify.add(L.t.verifyMaterial(nameOf(lib, m.key, lang)));
+    }
+  if (r.U.glazing !== undefined) verify.add(s.glazingU ? L.t.verifyGlazingTyped(N(s.glazingU, 2)) : L.t.verifyGlazingSingle);
+  if (env.totals.door > 0 && !(s.door.mode === 'custom' && s.door.U)) verify.add(L.t.verifyDoorClass(N(r.U.door, 1)));
+  if ((env.lengths['door-install'] ?? 0) > 0) verify.add(L.t.verifyDoorPsi(N(s.door.psi, 2)));
+  if (verify.size) {
+    h2('10.1', L.s.toVerify);
+    blocks.push({ t: 'bullets', items: [...verify], size: SIZE.small });
+  }
+  const missing: string[] = [];
+  if (lang === 'fr') missing.push(...r.missing);
+  else {
+    if (!wc) missing.push(L.t.missingWall);
+    if (inp.periods.roof?.res.missing.length) missing.push(L.t.missingPeriod(L.s.roof));
+    if (inp.periods.floor?.res.missing.length) missing.push(L.t.missingPeriod(L.s.floor));
+    for (const b of r.bridges) if (b.missing.length) missing.push(L.t.missingDetail(L.classes[b.cls]));
+    if (stackL > 0) missing.push(L.t.stackMissing(N(stackL, 1)));
+  }
+  if (missing.length) {
+    h2(verify.size ? '10.2' : '10.1', L.s.missing);
+    blocks.push({ t: 'bullets', items: [...new Set(missing)], size: SIZE.small, color: VERDICT_COLORS.incomplete });
+  }
+  if (env.warnings.length) {
+    h2(`10.${(verify.size ? 1 : 0) + (missing.length ? 1 : 0) + 1}`, L.s.warnings);
+    blocks.push({ t: 'bullets', items: env.warnings.map((w) => warningIn(lang, w)), size: SIZE.small, color: GREY });
+  }
+  blocks.push({ t: 'callout', verdict: 'incomplete', title: L.watermark, lines: [L.t.reserve] });
+
+  // ─── annexe ───
+  if (inp.variant === 'detailed') {
+    blocks.push({ t: 'series', prefix: 'B', title: L.s.annex });
+    h1('B', L.s.annex);
+    h2('B.1', L.s.allRecords);
+    for (const rec of records.filter((x) => x.key !== 'thermal.psi' && x.key !== 'thermal.HT' && x.key !== 'thermal.Umean' && x.key !== 'thermal.U')) record(rec);
+    h2('B.2', L.s.allLocations);
+    table(
+      L.t.locationsCols.map((t, k) => ({ title: t, w: k === 0 ? 3.4 : k === 2 ? 2.4 : 0.9, align: k && k !== 2 ? ('end' as const) : undefined })),
+      [...r.locations]
+        .sort((a, b) => a.cls.localeCompare(b.cls) || a.label.localeCompare(b.label))
+        .map((l: LocationResult) => [locationLabelIn(lang, l), N(l.length, 2), capTextIn(lang, l.cls, l.cap), N(l.psi, 3), N(l.H, 2), { text: N(l.fRsi, 2), color: l.mould && !l.mould.ok ? VERDICT_COLORS.fail : INK }]),
+    );
+    h2('B.3', L.s.sources);
+    const used = new Map<string, { name: string; lambda?: number; status: string; source: string }>();
+    const addKey = (key: string) => {
+      const m = lib.materials.get(key);
+      const p = lib.products.get(key);
+      if (m) used.set(key, { name: m.name[lang] || m.name.fr, lambda: m.lambda, status: m.status, source: m.source.ref });
+      else if (p) used.set(key, { name: nameOf(lib, key, lang), lambda: p.lambdaDesign ?? p.lambdaD, status: p.status, source: p.source.ref });
+    };
+    if (wc) for (const l of wc.layers) addKey(l.ref.product ?? l.ref.material ?? '');
+    for (const d of [...inp.details, ...(inp.periods.roof ? [{ res: inp.periods.roof.res }] : []), ...(inp.periods.floor ? [{ res: inp.periods.floor.res }] : [])]) for (const m of d.res.materials) addKey(m.key);
+    table(
+      L.t.sourcesCols.map((t, k) => ({ title: t, w: k === 0 ? 2.4 : k === 3 ? 3.2 : 0.9, align: k === 1 ? ('end' as const) : undefined })),
+      [...used.values()].map((u) => [u.name, N(u.lambda, 3), u.status === 'known' ? L.t.statusKnown : u.status === 'suggested' ? L.t.statusSuggested : L.t.statusMissing, u.source]),
+    );
+  }
+
+  // ─── pages ───
+  const laid = paginate(blocks, (v, d) => N(v, d));
+  const mainPages = laid.filter((p) => p.prefix === 'A').length;
+  const annexPages = laid.filter((p) => p.prefix === 'B').length;
+  const a3 = inp.capPlan && codes.length ? capPlanPages(inp.modules, r.locations, { project: inp.project.name || '—', date: fmtDate(inp.date), basis: `${defaultTextIn(lang, s.climate.place)} · θe ${N(s.climate.thetaE, 0)} °C · U ≤ ${N(target, 2)} W/m²K` }, lang).map((p) => renderToStaticMarkup(p)) : [];
+  const toc = tocEntries(laid);
+  const template = {
+    header: [
+      [L.header.number, inp.project.number || '—'],
+      [L.header.client, inp.project.client || '—'],
+      [L.header.project, inp.project.name || '—'],
+    ] as Array<[string, string]>,
+    footer: L.footer,
+    watermark: L.watermark,
+  };
+  const pages: ThermalReportPage[] = [{ svg: renderCover(inp, L, verdict, reasons, toc, { main: mainPages, annex: annexPages, a3: a3.length }), size: A4 }];
+  const pushLaid = (p: LaidPage) => pages.push({ svg: renderPage(p, template), size: A4 });
+  laid.filter((p) => p.prefix === 'A').forEach(pushLaid);
+  laid.filter((p) => p.prefix !== 'A').forEach(pushLaid);
+  for (const svg of a3) pages.push({ svg, size: { w: 420, h: 297 } });
+  return { pages, mainPages, annexPages, a3Pages: a3.length, verdict, toc };
+}
+
+function renderCover(inp: ThermalReportInput, L: ThermalLabels, verdict: Verdict, reasons: string[], toc: ThermalReportOutput['toc'], counts: { main: number; annex: number; a3: number }): string {
+  const W = A4.w;
+  const x = PAGE.left;
+  const right = W - PAGE.right;
+  const p: string[] = [];
+  const s = inp.settings;
+  const N = (v: number | undefined, d = 2) => nb(inp.lang, v, d);
+  p.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${A4.h}mm" viewBox="0 0 ${W} ${A4.h}">`);
+  p.push(svgRect(0, 0, W, A4.h, '#ffffff'));
+  p.push(watermarkSvg(L.watermark));
+  p.push(wordmark(x - 1, 12, 62));
+  ['Viewbox International SA', 'Avenue Robert Schuman 112', '1480 Tubize', 'Belgium'].forEach((l, k) => p.push(svgText(right, 16 + k * 3.6, l, { size: 2.6, color: GREY, anchor: 'end' })));
+  p.push(svgLine(x, 38, right, 38, BRAND, 0.4));
+  p.push(svgText(x, 54, L.coverTitle, { size: 9, bold: true, color: BRAND }));
+  wrapText(L.coverSubtitle, right - x, 4).forEach((l, k) => p.push(svgText(x, 62 + k * 5, l, { size: 4, color: INK })));
+  const wy = 62 + wrapText(L.coverSubtitle, right - x, 4).length * 5;
+  p.push(svgRect(x, wy, right - x, 8, '#ffffff', VERDICT_COLORS.fail, 0.4, 1));
+  p.push(svgText((x + right) / 2, wy + 5.4, L.coverWarning, { size: 3.4, bold: true, color: VERDICT_COLORS.fail, anchor: 'middle' }));
+  const f = L.coverFields;
+  const rows: Array<[string, string]> = [
+    [f.client, inp.project.client || '—'],
+    [f.project, inp.project.name || '—'],
+    [f.number, inp.project.number || '—'],
+    [f.address, inp.project.address || '—'],
+    [f.place, `${defaultTextIn(inp.lang, s.climate.place)} · θe ${N(s.climate.thetaE, 0)} °C`],
+    [f.model, `${inp.model.fileName} (${inp.model.date})`],
+    [f.variant, inp.variant === 'detailed' ? L.variant.detailed : L.variant.compact],
+    [f.author, inp.author || '—'],
+    [f.date, fmtDate(inp.date)],
+    [f.software, `VEM · Plans Viewbox · ${L.coverTitle} ${inp.version}`],
+  ];
+  let y = wy + 17;
+  for (const [k, v] of rows) {
+    p.push(svgText(x, y, k, { size: 3, color: GREY }));
+    const lines = wrapText(v, right - x - 42, 3).slice(0, 2);
+    lines.forEach((l, j) => p.push(svgText(x + 42, y + j * 3.8, l, { size: 3, color: INK })));
+    y += 4.6 + (lines.length - 1) * 3.8;
+  }
+  y += 2;
+  const c = VERDICT_COLORS[verdict];
+  const head = `${L.verdictSentence[verdict]} — U ${N(inp.result.Umean, 3)} / ${N(s.target.value, 2)} W/m²K`;
+  const lines = reasons.slice(0, 4).flatMap((r) => wrapText(r, right - x - 20, 2.6)).slice(0, 6);
+  const boxH = 13 + lines.length * 3.5;
+  p.push(svgRect(x, y, right - x, boxH, '#ffffff', c, 0.5, 1.5));
+  p.push(`<rect x="${r2(x)}" y="${r2(y)}" width="${r2(right - x)}" height="${r2(boxH)}" rx="1.5" fill="${c}" fill-opacity="0.07"/>`);
+  p.push(verdictIcon(verdict, x + 8, y + 7, 8));
+  p.push(svgText(x + 15, y + 8.6, head, { size: textWidth(head, 5, true) > right - x - 20 ? 4 : 5, bold: true, color: c }));
+  lines.forEach((l, k) => p.push(svgText(x + 15, y + 13.5 + k * 3.5, l, { size: 2.6, color: INK })));
+  y += boxH + 6;
+  p.push(svgText(x, y, L.coverPages(counts.main, counts.annex, counts.a3), { size: 2.8, color: GREY }));
+  y += 8;
+  p.push(svgText(x, y, L.toc, { size: 4.2, bold: true, color: BRAND }));
+  y += 3;
+  // sommaire : niveaux 1 et 2 s'ils tiennent sur la couverture, sinon niveau 1 seulement
+  let entries = toc.filter((e) => e.level <= 2);
+  let size = entries.length > 30 ? 2.4 : 2.8;
+  if (y + entries.length * size * 1.5 > 284) {
+    entries = toc.filter((e) => e.level === 1);
+    size = 2.8;
+  }
+  const step = size * 1.5;
+  for (const e of entries) {
+    y += step;
+    if (y > 284) break;
+    const ix = x + (e.level - 1) * 4;
+    const label = e.num ? `${e.num}   ${e.text}` : e.text;
+    p.push(svgText(ix, y, label, { size, bold: e.level === 1, color: INK }));
+    const tw = textWidth(label, size, e.level === 1);
+    const pw = textWidth(e.page, size);
+    const x0 = ix + tw + 2;
+    const x1 = right - pw - 2;
+    if (x1 > x0) p.push(`<line x1="${r2(x0)}" y1="${r2(y)}" x2="${r2(x1)}" y2="${r2(y)}" stroke="${GREY}" stroke-width="0.25" stroke-dasharray="0.25 1.1" stroke-linecap="round"/>`);
+    p.push(svgText(right, y, e.page, { size, color: INK, anchor: 'end' }));
+  }
+  p.push(svgLine(x, 286, right, 286, RULE, 0.2));
+  p.push(svgText(x, 290.5, L.footer, { size: SIZE.header, color: GREY }));
+  p.push('</svg>');
+  return p.join('');
+}
+
+/** Libellés des usages (réexport pratique pour l'interface). */
+export const REPORT_USES = ZONE_USES.map((u) => u.key);

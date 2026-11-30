@@ -22,6 +22,7 @@ import type { AutoCapsResult } from '../../thermal/core/caps';
 import { CAP_VARIANTS, capText, setClassCap } from '../../thermal/core/caps';
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
+import { ReportStep } from './ReportStep';
 import { downloadBlob } from '../common';
 import { freshImport } from '../newVersion';
 import type { UseKey, ZoneSetting } from '../../thermal/core/zones';
@@ -35,13 +36,14 @@ import type { ThermalLibrary } from '../../thermal/library/merge';
 import { DetailEditor } from './DetailEditor';
 import { Records } from './ConstructionsPanel';
 
-type Step = 'envelope' | 'parts' | 'caps' | 'bilan' | 'solutions';
+type Step = 'envelope' | 'parts' | 'caps' | 'bilan' | 'solutions' | 'report';
 const STEPS: Array<[Step, string]> = [
   ['envelope', '1 Enveloppe & locaux'],
   ['parts', '2 Parois, portes & ponts'],
   ['caps', '3 Capots'],
   ['bilan', '4 Bilan'],
   ['solutions', '5 Solutions'],
+  ['report', '6 Rapport'],
 ];
 const USE_COLOR: Record<UseKey, string> = {
   bureau: '#3b82f6',
@@ -426,6 +428,22 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
           onSearch={search}
           onApply={(change) => set((s) => applyLever(s, { change }))}
           onApplyPlan={(p) => set(() => ({ ...p.settings }))}
+        />
+      )}
+
+      {step === 'report' && (
+        <ReportStep
+          env={env}
+          modules={planModules}
+          sides={topology.sides.map((x) => ({ id: x.id, a: x.a as [number, number], b: x.b as [number, number] }))}
+          settings={settings}
+          result={result}
+          lib={lib}
+          levers={levers}
+          plan={plan}
+          studyId={studyId}
+          model={model}
+          sourceFile={scene.index.source.fileName}
         />
       )}
 

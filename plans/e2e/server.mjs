@@ -33,6 +33,7 @@ let failUploads = Number(process.env.FAIL_UPLOADS || 0);
 const library = new Map();
 const thermalLib = new Map();
 const thermalStudies = new Map();
+const thermalReports = new Map();
 let seqThermal = 0;
 const studies = new Map();
 const reports = new Map();
@@ -300,6 +301,21 @@ http.createServer(async (req, res) => {
       Object.assign(st, JSON.parse((await body(req)).toString()), { updatedAt: new Date().toISOString() });
       return json(res, st);
     }
+    // rapports de l'étude thermique (PDF / Excel)
+    const trs = a.match(/^\/thermal\/studies\/(\w+)\/reports$/);
+    if (trs && req.method === 'GET') return json(res, [...thermalReports.values()].filter((r) => r.studyId === trs[1]).reverse());
+    if (trs && req.method === 'POST') {
+      const { fields, file } = multipart(req, await body(req));
+      const xlsx = /\.xlsx$/i.test(fields.fileName || '');
+      const key = 'thermal-' + blobs.size;
+      blobs.set(key, { buf: file, type: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf' });
+      const r = { id: `TR${++seqThermal}`, studyId: trs[1], projectId: 'p1', kind: xlsx ? 'xlsx' : 'pdf', lang: fields.lang, variant: fields.variant, verdict: fields.verdict, pages: Number(fields.pages), fileName: fields.fileName, url: '/blob/' + key, sizeBytes: file.length, createdAt: new Date().toISOString() };
+      thermalReports.set(r.id, r);
+      console.log(`[server] rapport thermique ${r.id} : ${r.fileName}, ${r.pages} pages, ${file.length} octets`);
+      return json(res, r);
+    }
+    const trd = a.match(/^\/thermal\/reports\/(\w+)$/);
+    if (trd && req.method === 'DELETE') { thermalReports.delete(trd[1]); return json(res, null); }
     const tl = a.match(/^\/thermal\/library\/(\w+)$/);
     if (tl && req.method === 'DELETE') { for (const [k, v] of thermalLib) if (v.id === tl[1]) thermalLib.delete(k); return json(res, null); }
     if (a === '/structure/library' && req.method === 'GET') return json(res, [...library.values()]);

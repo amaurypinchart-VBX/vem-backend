@@ -1,0 +1,122 @@
+// « ⬇ Tableau Excel » de l'étude thermique (T8) : synthèse, parois, ponts thermiques par type, chaque endroit (capot,
+// ψ, H, fRsi, risque), capots à fabriquer, locaux — dans la langue du rapport. Écrivain .xlsx de la loading liste. Pur.
+import type { XCell, XSheet, XStyle } from '../../loading/xlsx/write';
+import { writeXlsx } from '../../loading/xlsx/write';
+import type { Envelope, EnvelopeElement } from '../core/envelope';
+import type { StudyResult, ThermalStudySettings } from '../core/study';
+import { capCodes } from '../core/caps';
+import { fRsiMin, zoneConditions } from '../core/zones';
+import { capTextIn, locationLabelIn } from './capPlan';
+import type { Lang } from './i18n';
+import { THERMAL_LABELS } from './i18n';
+
+const STYLES: Record<string, XStyle> = {
+  title: { bold: true, size: 14 },
+  head: { bold: true, fill: 'DDEBF7', border: true },
+  cell: { border: true },
+  num: { border: true, number: 'dec', align: 'right' },
+  bold: { bold: true, border: true },
+  total: { bold: true, border: true, number: 'dec', align: 'right' },
+  risk: { border: true, color: 'B91C1C', bold: true },
+  ok: { border: true, color: '15803D' },
+};
+
+const SHEETS: Record<Lang, { summary: string; parts: string; bridges: string; locations: string; caps: string; rooms: string; risk: string; ok: string; value: string; item: string }> = {
+  fr: { summary: 'Synthèse', parts: 'Parois', bridges: 'Ponts thermiques', locations: 'Endroits', caps: 'Capots', rooms: 'Locaux', risk: 'risque', ok: 'ok', value: 'Valeur', item: 'Grandeur' },
+  en: { summary: 'Summary', parts: 'Elements', bridges: 'Thermal bridges', locations: 'Locations', caps: 'Caps', rooms: 'Rooms', risk: 'risk', ok: 'ok', value: 'Value', item: 'Quantity' },
+  de: { summary: 'Zusammenfassung', parts: 'Bauteile', bridges: 'Wärmebrücken', locations: 'Stellen', caps: 'Kappen', rooms: 'Räume', risk: 'Risiko', ok: 'ok', value: 'Wert', item: 'Größe' },
+};
+
+const r = (v: number | undefined, d = 3) => (v === undefined || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d);
+
+export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: ThermalStudySettings, res: StudyResult): Uint8Array {
+  const L = THERMAL_LABELS[lang];
+  const S = SHEETS[lang];
+  const h = (v: string): XCell => ({ v, s: 'head' });
+  const c = (v: string | number | null): XCell => ({ v, s: typeof v === 'number' ? 'num' : 'cell' });
+  const area = (e: EnvelopeElement) => s.overrides.areas?.[e] ?? env.totals[e];
+  const summary: XSheet = {
+    name: S.summary,
+    columns: [60, 18],
+    rows: [
+      [{ v: `${L.coverTitle} — ${title}`, s: 'title' }],
+      [],
+      [h(S.item), h(S.value)],
+      [c(`${L.t.Umean} (W/m²K)`), c(r(res.Umean))],
+      [c(`${L.t.target} (W/m²K)`), c(s.target.value)],
+      [c(L.t.eta), c(r(res.eta, 2))],
+      [c(`${L.t.HT}`), c(r(res.H, 1))],
+      [c(`${L.t.area} (m²)`), c(r(res.area, 1))],
+      [c(L.coverFields.place), c(s.climate.place)],
+      [c(L.verdictSentence[res.verdict]), c(L.verdict[res.verdict])],
+    ],
+  };
+  const parts: XSheet = {
+    name: S.parts,
+    columns: [30, 14, 14, 14],
+    freezeRows: 1,
+    rows: [
+      [h(L.t.openingsCols[0]), h(L.t.openingsCols[1]), h(L.t.openingsCols[2]), h('H (W/K)')],
+      ...(['wall', 'roof', 'floor', 'door', 'glazing'] as EnvelopeElement[])
+        .filter((e) => area(e) > 0)
+        .map((e) => {
+          const p = res.postes.find((x) => x.key === e);
+          return [c(L.elements[e]), c(r(area(e), 2)), c(r(p?.value)), c(r(p?.H, 2))];
+        }),
+    ],
+  };
+  const bridges: XSheet = {
+    name: S.bridges,
+    columns: [40, 12, 12, 12, 12, 12],
+    freezeRows: 1,
+    rows: [
+      [h(L.t.bridgesCols[0]), h(L.t.bridgesCols[1]), h(L.t.bridgesCols[2]), h(L.t.bridgesCols[3]), h(L.t.bridgesCols[4]), h(L.t.bridgesCols[5])],
+      ...res.bridges.map((b) => [c(L.classes[b.cls]), c(r(b.length, 2)), c(r(b.psi)), c(r(b.psi !== undefined ? b.psi * b.length : undefined, 2)), c(`${b.capped} / ${b.count}`), c(r(b.fRsi, 2))]),
+    ],
+  };
+  const codes = capCodes(res.locations);
+  const codeOf = new Map<string, string>();
+  for (const k of codes) for (const id of k.ids) codeOf.set(id, k.code);
+  const locations: XSheet = {
+    name: S.locations,
+    columns: [46, 10, 12, 40, 12, 12, 12, 12, 10],
+    freezeRows: 1,
+    rows: [
+      [h(L.t.locationsCols[0]), h('Code'), h(L.t.locationsCols[1]), h(L.t.locationsCols[2]), h('ψ (W/mK)'), h('H (W/K)'), h('fRsi'), h('fRsi,min'), h(L.t.bridgesCols[6])],
+      ...res.locations.map((l) => {
+        const risk = l.mould && !l.mould.ok;
+        return [
+          c(locationLabelIn(lang, l)),
+          c(codeOf.get(l.id) ?? ''),
+          c(r(l.length, 2)),
+          c(capTextIn(lang, l.cls, l.cap)),
+          c(r(l.psi)),
+          c(r(l.H, 2)),
+          c(r(l.fRsi, 2)),
+          c(l.mould ? r(Math.max(l.mould.fMin, l.mould.fDew), 2) : null),
+          { v: l.mould ? (risk ? S.risk : S.ok) : '', s: risk ? 'risk' : 'ok' } as XCell,
+        ];
+      }),
+    ],
+  };
+  const caps: XSheet = {
+    name: S.caps,
+    columns: [8, 70, 10, 14],
+    freezeRows: 1,
+    rows: [[h(L.t.capsCols[0]), h(L.t.capsCols[1]), h(L.t.capsCols[2]), h(L.t.capsCols[3])], ...codes.map((k) => [{ v: k.code, s: 'bold' } as XCell, c(`${L.classes[k.cls]} — ${capTextIn(lang, k.cls, k.cap)}`), c(k.count), c(r(k.length, 2))])],
+  };
+  const rooms: XSheet = {
+    name: S.rooms,
+    columns: [12, 28, 10, 10, 10, 12],
+    freezeRows: 1,
+    rows: [
+      L.t.roomsCols.map(h),
+      ...[...new Set(env.surfaces.map((x) => x.moduleId))].sort().map((id) => {
+        const z = zoneConditions(s.zones[id]);
+        const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
+        return [c(id), c(L.uses[z.use]), c(s.zones[id]?.heated === false ? L.t.unheated : L.t.heated), c(z.theta), c(r(z.rh * 100, 0)), c(r(Math.max(f.fMould, f.fDew), 2))];
+      }),
+    ],
+  };
+  return writeXlsx([summary, parts, bridges, locations, caps, rooms], STYLES);
+}

@@ -206,6 +206,15 @@ export function bridgeDetail(settings: ThermalStudySettings, lib: ThermalLibrary
   return { spec, d: runDetail(spec, materialLookup(lib), cache, fast) };
 }
 
+/** Périodes 2D de la toiture et du plancher (U équivalent) pour la construction de l'étude (rapport, figures). */
+export function periodDetails(settings: ThermalStudySettings, lib: ThermalLibrary, cache?: DetailCache): { roof: { spec: DetailSpec; d: DetailResult }; floor: { spec: DetailSpec; d: DetailResult } } {
+  const build = withLining(settings.build, settings.lining);
+  const lookup = materialLookup(lib);
+  const roof = roofPeriod(build);
+  const floor = floorPeriod(build);
+  return { roof: { spec: roof, d: runDetail(roof, lookup, cache, true) }, floor: { spec: floor, d: runDetail(floor, lookup, cache, true) } };
+}
+
 /** Construction Viewbox avec un doublage intérieur des murs (dessiné sur toute la face intérieure, poteaux compris). */
 export function withLining(b: ViewboxBuild, lining?: Lining): ViewboxBuild {
   if (!lining || !(lining.t > 0)) return b;

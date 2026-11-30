@@ -7,11 +7,13 @@ import type { LeverResult, Plan } from '../core/levers';
 import { evaluateLevers, planToTarget } from '../core/levers';
 import type { AutoCapsResult } from '../core/caps';
 import { autoCaps } from '../core/caps';
+import type { ThermalReportData } from '../report/data';
+import { thermalReportData } from '../report/data';
 import type { ThermalLibrary } from '../library/merge';
 
 export interface StudyRequest {
   id: number;
-  kind: 'run' | 'levers' | 'plan' | 'caps';
+  kind: 'run' | 'levers' | 'plan' | 'caps' | 'report';
   env: Envelope;
   settings: ThermalStudySettings;
   lib: ThermalLibrary;
@@ -25,6 +27,7 @@ export interface StudyResponse {
   levers?: LeverResult[];
   plan?: Plan;
   caps?: AutoCapsResult;
+  report?: ThermalReportData;
   progress?: number;
   error?: string;
 }
@@ -33,6 +36,7 @@ export interface StudyAnswer {
   levers?: LeverResult[];
   plan?: Plan;
   caps?: AutoCapsResult;
+  report?: ThermalReportData;
 }
 
 let worker: Worker | null = null;
@@ -49,7 +53,7 @@ function getWorker(): Worker | null {
       if (!p) return;
       if (ev.data.progress !== undefined && !ev.data.result) return p.progress?.(ev.data.progress);
       pending.delete(ev.data.id);
-      if (ev.data.result) p.resolve({ result: ev.data.result, levers: ev.data.levers, plan: ev.data.plan, caps: ev.data.caps });
+      if (ev.data.result) p.resolve({ result: ev.data.result, levers: ev.data.levers, plan: ev.data.plan, caps: ev.data.caps, report: ev.data.report });
       else p.reject(new Error(ev.data.error ?? 'calcul impossible'));
     };
   }
@@ -68,6 +72,10 @@ export function studyAsync(
     if (kind === 'caps') {
       const a = autoCaps(env, settings, lib, { toTarget: opts.toTarget, cache: inlineCache });
       return Promise.resolve({ result: a.after, caps: a });
+    }
+    if (kind === 'report') {
+      const d = thermalReportData(env, settings, lib, inlineCache);
+      return Promise.resolve({ result: d.result, report: d });
     }
     const result = runThermalStudy(env, settings, lib, { cache: inlineCache });
     if (kind === 'run') return Promise.resolve({ result });

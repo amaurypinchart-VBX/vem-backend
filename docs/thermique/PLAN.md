@@ -16,7 +16,7 @@ Spec : `docs/thermique/PROMPT_Etude_Thermique.md` (A. Pinchart, 30.11.2026). Cod
 | T6 | Moisissure / condensation par local (fRsi vs fRsi,min, mois froid / θe de calcul) | ✅ en partie (Glaser mensuel à faire) |
 | T7 | Solutions (capots PIR, doublage, isolant sous plancher, panneau de toiture, portes, vitrages, autres parois), verrous, prix, classement importance / prix, plan pour atteindre l'objectif, « Appliquer » | ✅ 30.11.2026 |
 | T7b | **Capots endroit par endroit, décidés et dessinés par l'étude** : chaque poteau, angle, côté de rive, jonction de toit / plancher a son capot ; « 🪄 Capoter là où il y a un risque » (le plus petit capot qui suffit, seulement là) ; « 🎯 … et jusqu'à l'objectif U » ; plan cliquable (étape 3 « Capots ») ; quantités à fabriquer (C1, C2…) ; plan des capots PDF A3 FR / EN / DE | ✅ 30.11.2026 |
-| T8 | Rapport PDF FR / DE / EN + Excel | à faire |
+| T8 | Rapport PDF FR / EN / DE (couverture + verdict + sommaire, synthèse, bases, enveloppe, parois, une coupe calculée par pont thermique avec son champ de températures, humidité, capots, bilan, solutions, non vérifié ; annexe détaillée ; plan des capots A3), tableau Excel, enregistrement dans les fichiers du projet (table `thermal_reports`) | ✅ 30.11.2026 |
 | T9 | IA (identification, fiches), 3D χ, extension SketchUp | à faire |
 
 ## Réponses d'A. Pinchart (30.11.2026) et ce qui en a été fait
