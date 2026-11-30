@@ -39,6 +39,7 @@ import plan2dRoutes from './routes/plan2d';
 import plansRoutes from './routes/plans';
 import publicFileRoutes from './routes/publicFiles';
 import structureRoutes from './routes/structure';
+import thermalRoutes from './routes/thermal';
 import loadingRoutes from './routes/loading';
 import settingsRoutes from './routes/settings';
 import teamBookingsRoutes from './routes/teamBookings';
@@ -170,6 +171,7 @@ app.use(`${API}/briefings`,      authMiddleware, scopeGuard('briefings'), briefi
 app.use(`${API}/plan2d`,         authMiddleware, requirePlansAccess, plan2dRoutes);
 app.use(`${API}/plans`,          authMiddleware, requirePlansAccess, plansRoutes);
 app.use(`${API}/structure`,      authMiddleware, requirePlansAccess, structureRoutes);
+app.use(`${API}/thermal`,        authMiddleware, requirePlansAccess, thermalRoutes);
 app.use(`${API}/loading`,        authMiddleware, requirePlansAccess, loadingRoutes);
 // Assistant — lit les données de TOUS les projets : réservé aux rôles qui voient tous les projets et les pilotent
 // (plus le site manager, limité à ses projets).

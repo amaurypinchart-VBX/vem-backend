@@ -1,0 +1,147 @@
+// Étude thermique T2 — moteur 2D (volumes finis, EN ISO 10211) : exactitude 1D, bilan, rotation, symétrie, convergence,
+// cavités, erreurs de dessin, détails Viewbox comparés au pré-calcul de Berne (spec § 3.4).
+import { describe, expect, it } from 'vitest';
+import type { DetailSpec } from '../../src/thermal/core/detail';
+import { VOID, computeDetail } from '../../src/thermal/core/detail';
+import { axisLines } from '../../src/thermal/core/fv2d';
+import { BERNE, boxJunction, floorEdge, floorPeriod, floorU, outerCorner, roofEdge, roofPeriod, viewboxPresets, wallPanelU } from '../../src/thermal/core/presets';
+import { seedLibrary } from '../../src/thermal/library/seed';
+import { materialLookup } from '../../src/thermal/library/merge';
+
+const look = materialLookup(seedLibrary());
+
+const slab = (layers: Array<[number, number]>, section: 'plan' | 'vertical' = 'plan'): DetailSpec => {
+  let y = 0;
+  const regions = layers.map(([t, lambda], i) => {
+    const r = { id: `s${i}`, rect: { x: 0, y, w: 500, h: t }, material: 'X', lambda };
+    y += t;
+    return r;
+  });
+  return { key: 'S', name: 'S', kind: 'period', section, regions, seeds: { in: [250, -100], out: [250, y + 100] }, flanks: [], convention: 'external' };
+};
+
+/** Rotation d'un quart de tour (x, y) → (−y, x). */
+function rotate(d: DetailSpec): DetailSpec {
+  const r = (p: [number, number]): [number, number] => [-p[1], p[0]];
+  return {
+    ...d,
+    regions: d.regions.map((g) => ({ ...g, rect: g.rect ? { x: -(g.rect.y + g.rect.h), y: g.rect.x, w: g.rect.h, h: g.rect.w } : undefined })),
+    seeds: { in: r(d.seeds.in), out: r(d.seeds.out) },
+  };
+}
+const mirror = (d: DetailSpec): DetailSpec => ({
+  ...d,
+  regions: d.regions.map((g) => ({ ...g, rect: g.rect ? { ...g.rect, x: -(g.rect.x + g.rect.w) } : undefined })),
+  seeds: { in: [-d.seeds.in[0], d.seeds.in[1]], out: [-d.seeds.out[0], d.seeds.out[1]] },
+});
+
+describe('maillage', () => {
+  it('passe par toutes les ruptures (même 0,5 mm) et reste gradué', () => {
+    const lines = axisLines([0, 0.5, 100, 100.5, 1100], { near: 2, max: 20, ratio: 1.3 });
+    for (const b of [0, 0.5, 100, 100.5, 1100]) expect(lines).toContain(b);
+    const w = lines.slice(1).map((v, i) => v - lines[i]);
+    expect(Math.max(...w)).toBeLessThanOrEqual(20.01);
+    for (let i = 1; i < w.length; i++) expect(Math.max(w[i] / w[i - 1], w[i - 1] / w[i])).toBeLessThan(2.05);
+  });
+});
+
+describe('moteur 2D', () => {
+  it('paroi multicouche : U = 1 / R_T exactement (le volume fini est exact en 1D)', () => {
+    const r = computeDetail(slab([[18, 0.13], [100, 0.035], [0.5, 50]]), look);
+    const RT = 0.13 + 0.018 / 0.13 + 0.1 / 0.035 + 0.0005 / 50 + 0.04;
+    expect(r.Ueq).toBeCloseTo(1 / RT, 9);
+    expect(r.balance).toBeLessThan(1e-9);
+  });
+  it('coupe verticale : Rsi selon l’orientation (plafond 0,10, sol 0,17)', () => {
+    const roof = computeDetail(slab([[100, 0.035]], 'vertical'), look);
+    expect(roof.Ueq).toBeCloseTo(1 / (0.1 + 0.1 / 0.035 + 0.04), 9);
+    const floor = slab([[100, 0.035]], 'vertical');
+    floor.seeds = { in: [250, 200], out: [250, -100] };
+    expect(computeDetail(floor, look).Ueq).toBeCloseTo(1 / (0.17 + 0.1 / 0.035 + 0.04), 9);
+  });
+  it('rotation d’un quart de tour et miroir : même L2D', () => {
+    const j = boxJunction();
+    const a = computeDetail(j, look, { skipCondensation: true });
+    const b = computeDetail(rotate(j), look, { skipCondensation: true });
+    expect(Math.abs(a.L2D - b.L2D) / a.L2D).toBeLessThan(1e-6);
+    const c = outerCorner();
+    const ca = computeDetail(c, look, { skipCondensation: true });
+    const cb = computeDetail(mirror(c), look, { skipCondensation: true });
+    expect(Math.abs(ca.L2D - cb.L2D) / ca.L2D).toBeLessThan(1e-6);
+  });
+  it('convergence : maillage deux fois plus fin ⇒ ψ change de moins de 1 %', () => {
+    for (const d of [boxJunction(), roofEdge(), roofEdge({ channel: 'insulated' })]) {
+      const a = computeDetail(d, look, { skipCondensation: true }).psiE as number;
+      const b = computeDetail(d, look, { skipCondensation: true, grid: { near: 1, max: 10 } }).psiE as number;
+      expect(Math.abs(a - b) / Math.abs(b)).toBeLessThan(0.01);
+    }
+  });
+  it('bilan d’énergie < 1e-6 et cavités fermées détectées', () => {
+    for (const d of viewboxPresets()) {
+      const r = computeDetail(d, look, { skipCondensation: true });
+      expect(r.missing).toEqual([]);
+      expect(r.balance).toBeLessThan(1e-6);
+    }
+    expect(computeDetail(boxJunction(), look, { skipCondensation: true }).cavities.length).toBe(2);
+  });
+  it('erreurs de dessin : air qui communique, point dans un matériau', () => {
+    const open: DetailSpec = { ...slab([[100, 0.035]]), regions: [{ id: 'a', rect: { x: 0, y: 0, w: 100, h: 100 }, material: 'X', lambda: 0.035 }], seeds: { in: [-50, 150], out: [150, 150] } };
+    expect(computeDetail(open, look).missing.join(' ')).toMatch(/communiquent/);
+    const inMat = { ...slab([[100, 0.035]]), seeds: { in: [250, 50] as [number, number], out: [250, 200] as [number, number] } };
+    expect(computeDetail(inMat, look).missing.join(' ')).toMatch(/placé dans un matériau/);
+  });
+  it('vide dessiné dans un tube : cavité fermée (λ équivalent), pas de l’air intérieur', () => {
+    const d: DetailSpec = {
+      ...slab([[100, 0.035]]),
+      regions: [
+        { id: 'a', rect: { x: 0, y: 0, w: 500, h: 100 }, material: 'X', lambda: 0.035 },
+        { id: 't', rect: { x: 200, y: 0, w: 100, h: 100 }, material: 'ACIER' },
+        { id: 'v', rect: { x: 205, y: 5, w: 90, h: 90 }, material: VOID },
+      ],
+    };
+    const r = computeDetail(d, look, { skipCondensation: true });
+    expect(r.cavities.length).toBe(1);
+    expect(r.cavities[0].lambda).toBeGreaterThan(0.3);
+  });
+  it('ψ négatif possible en dimensions extérieures (angle) et ψi > ψe', () => {
+    const r = computeDetail(outerCorner(), look);
+    expect((r.psiI as number) - (r.psiE as number)).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * Détails Viewbox (géométrie mesurée, matériaux de l'annexe A) comparés au pré-calcul Python de Berne (spec § 3.4).
+ * Les scripts du pré-calcul ne sont pas encore dans le repo : la géométrie fine (contact des peaux, position des
+ * panneaux) est supposée ; écarts connus notés dans docs/thermique/PLAN.md. Seuls les cas alignés sont exigés à ± 10 %.
+ */
+describe('Berne — comparaison au pré-calcul', () => {
+  const within = (v: number, ref: number, tol = 0.1) => Math.abs(v - ref) / Math.abs(ref) <= tol;
+  it('parois : mur 0,175, plancher 0,291 / 0,430 avec solives', () => {
+    expect(within(wallPanelU(), 0.175, 0.02)).toBe(true);
+    expect(within(floorU(), 0.291, 0.01)).toBe(true);
+    expect(within(computeDetail(floorPeriod(), look).Ueq as number, 0.43)).toBe(true);
+  });
+  it('rive haute, canal sous isolant : ψe ≈ 0,27, fRsi ≈ 0,10', () => {
+    const r = computeDetail(roofEdge({ channel: 'insulated' }), look);
+    expect(within(r.psiE as number, 0.27)).toBe(true);
+    expect(Math.abs((r.fRsiCalc as number) - 0.1)).toBeLessThan(0.03);
+  });
+  it('rive haute ouverte sur le plénum : pont majeur, condensation (fRsi < 0,3)', () => {
+    const r = computeDetail(roofEdge(), look);
+    expect(r.psiE as number).toBeGreaterThan(1.0); // pré-calcul 1,06
+    expect(r.fRsiCalc as number).toBeLessThan(0.3); // pré-calcul 0,23
+    // −8 °C dehors : surface sous le point de rosée de 20 °C / 60 % (12 °C)
+    expect(r.thetaSiMin as number).toBeLessThan(12);
+  });
+  it('écarts connus, en attente des scripts du pré-calcul', () => {
+    const out: Record<string, number | undefined> = {};
+    out.jonction = computeDetail(boxJunction(), look, { skipCondensation: true }).psiE; // pré-calcul 0,73
+    out.bande = computeDetail(boxJunction({ strip: { thickness: 40, overlap: 50, lambda: BERNE.pir } }), look, { skipCondensation: true }).psiE; // 0,21
+    out.rivebasse = computeDetail(floorEdge(), look, { skipCondensation: true }).psiE; // 0,06
+    out.angle = computeDetail(outerCorner(), look, { skipCondensation: true }).psiE; // 0,05
+    out.toiture = computeDetail(roofPeriod(), look, { skipCondensation: true }).Ueq; // 0,228
+    // la bande isolante divise le pont de la jonction, comme dans le pré-calcul (0,73 → 0,21)
+    expect((out.bande as number) / (out.jonction as number)).toBeLessThan(0.75);
+    for (const v of Object.values(out)) expect(Number.isFinite(v)).toBe(true);
+  });
+});

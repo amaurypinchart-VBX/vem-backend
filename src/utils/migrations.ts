@@ -1737,6 +1737,34 @@ console.log('[migration] briefings.studio_slides OK (+ migration v2 → studio_s
     logger.warn(`[migration] plan_approvals : ${e.message}`);
   }
   await migrateBriefingNext();
+  await migrateThermal();
+}
+
+/** Plans Viewbox › Étude thermique : bibliothèque partagée (matériaux, produits, parois types, détails). Additif, rejouable. */
+export async function migrateThermal() {
+  try {
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "thermal_library_items" (
+        "id"           TEXT         NOT NULL,
+        "kind"         TEXT         NOT NULL,
+        "key"          TEXT         NOT NULL,
+        "name"         TEXT         NOT NULL,
+        "data"         JSONB        NOT NULL DEFAULT '{}'::jsonb,
+        "status"       TEXT         NOT NULL DEFAULT 'suggested',
+        "disabled"     BOOLEAN      NOT NULL DEFAULT false,
+        "confirmed_by" TEXT,
+        "confirmed_at" TIMESTAMP(3),
+        "history"      JSONB        NOT NULL DEFAULT '[]'::jsonb,
+        "created_at"   TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at"   TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "thermal_library_items_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "thermal_library_items_kind_key_key" ON "thermal_library_items" ("kind", "key")`);
+    logger.info('[migration] table thermal_library_items créée si absente');
+  } catch (e: any) {
+    logger.warn(`[migration] thermal_library_items : ${e.message}`);
+  }
 }
 
 /** VEM Chantier (application des installateurs) : colonnes et tables, toutes additives et rejouables. */

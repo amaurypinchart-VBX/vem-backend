@@ -8,12 +8,13 @@ import { SettingsPage } from './ui/SettingsPage';
 import { LibraryPage } from './ui/structure/LibraryPage';
 import { RuleLibrary } from './ui/loading/RuleLibrary';
 import { ViewSettings } from './ui/customViews/ViewSettings';
+import { ThermalLibraryPage } from './ui/thermal/ThermalLibraryPage';
 import { setDisplayRules } from './ui/common';
 import { installCrashLog, takeLastCrash } from './ui/crashLog';
 
 export function App() {
   const [tab, setTab] = useState<'models' | 'settings'>('models');
-  const [settingsTab, setSettingsTab] = useState<'rules' | 'library' | 'loading' | 'views'>('rules');
+  const [settingsTab, setSettingsTab] = useState<'rules' | 'library' | 'loading' | 'views' | 'thermal'>('rules');
   const [project, setProject] = useState<Project | null>(null);
   const [rules, setRules] = useState<ClassificationRules>(DEFAULT_RULES);
   const [rulesKey, setRulesKey] = useState(0);
@@ -107,9 +108,13 @@ export function App() {
                 <button className={`tab ${settingsTab === 'views' ? 'active' : ''}`} onClick={() => setSettingsTab('views')} data-testid="settings-views">
                   Vues spéciales
                 </button>
+                <button className={`tab ${settingsTab === 'thermal' ? 'active' : ''}`} onClick={() => setSettingsTab('thermal')} data-testid="settings-thermal">
+                  🌡 Bibliothèque thermique
+                </button>
               </nav>
               {settingsTab === 'views' && tab === 'settings' && <ViewSettings />}
               {settingsTab === 'library' && <LibraryPage />}
+              {settingsTab === 'thermal' && <ThermalLibraryPage />}
               {/* rechargée à chaque ouverture : une règle validée depuis une loading liste doit y apparaître */}
               {settingsTab === 'loading' && tab === 'settings' && <RuleLibrary />}
               <div style={{ display: settingsTab === 'rules' ? 'block' : 'none' }}>

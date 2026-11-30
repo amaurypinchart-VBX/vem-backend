@@ -6,6 +6,7 @@ import type { CatalogueItem, LoadingRule } from '../loading/core/types';
 import type { ObservationRow } from '../loading/learning/calibration';
 import type { ExtractResult, GroupProposal, IdentifySuggestion } from '../structure/core/ai';
 import type { MaterialSearchResult } from '../structure/core/composite';
+import type { ThermalLibraryPayload, ThermalLibraryRow } from '../thermal/library/merge';
 import type { SceneIndex, Warning, IngestStats, ClassificationRules } from '../core/types';
 import type { FrontSide, Vec3 } from '../core/views';
 import { unpackPackage } from '../ingest/package';
@@ -416,6 +417,11 @@ export const vem = {
   aiAdvisor: (messages: AdvisorMessage[], studyId: string | null) => api<AdvisorTurn>('POST', '/structure/ai/advisor', { messages, studyId }),
   advisorThread: (studyId: string) => api<AdvisorThread>('GET', `/structure/studies/${studyId}/advisor`),
   saveAdvisorThread: (studyId: string, body: { messages: AdvisorMessage[]; variants: unknown[] }) => api<{ updatedAt: string }>('PUT', `/structure/studies/${studyId}/advisor`, body),
+  thermalLibrary: () => api<ThermalLibraryRow[]>('GET', '/thermal/library'),
+  saveThermalEntry: (p: ThermalLibraryPayload) => api<ThermalLibraryRow>('POST', '/thermal/library', p),
+  deleteThermalEntry: (id: string) => api<null>('DELETE', `/thermal/library/${id}`),
+  importThermal: (entries: ThermalLibraryPayload[]) => api<{ imported: number }>('POST', '/thermal/library/import', { entries }),
+  thermalHistory: (id: string) => api<Array<Record<string, unknown>>>('GET', `/thermal/library/${id}/history`),
   getSetting: <T>(key: string) => api<T | null>('GET', `/settings/${key}`),
   saveSetting: <T>(key: string, value: T) => api<T>('PUT', `/settings/${key}`, { value }),
   getRules: () => api<Partial<ClassificationRules> | null>('GET', `/settings/${RULES_SETTING_KEY}`),

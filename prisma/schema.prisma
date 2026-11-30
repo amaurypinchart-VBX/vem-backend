@@ -1208,6 +1208,27 @@ model StructStudy {
   @@map("struct_studies")
 }
 
+// Plans Viewbox › Étude thermique : bibliothèque partagée entre projets (matériaux, produits de marque, parois types,
+// détails 2D). La base de départ est dans le code du module ; la table garde ce que les utilisateurs ont confirmé,
+// ajouté ou modifié (status known / suggested / missing), avec l'historique des versions.
+model ThermalLibraryItem {
+  id          String    @id @default(uuid())
+  kind        String
+  key         String
+  name        String
+  data        Json      @default("{}")
+  status      String    @default("suggested")
+  disabled    Boolean   @default(false)
+  confirmedBy String?   @map("confirmed_by")
+  confirmedAt DateTime? @map("confirmed_at")
+  history     Json      @default("[]")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@unique([kind, key])
+  @@map("thermal_library_items")
+}
+
 // Rapport PDF d'une étude structure enregistré dans le projet (fichier sur Cloudinary, < 10 Mo).
 model StructReport {
   id        String   @id @default(uuid())

@@ -1,0 +1,77 @@
+# Étude thermique Viewbox — plan, état et questions
+
+Spec : `docs/thermique/PROMPT_Etude_Thermique.md` (A. Pinchart, 30.11.2026). Code : `plans/src/thermal/` (calcul pur),
+`plans/src/ui/thermal/` (interface), `src/routes/thermal.ts` (bibliothèque partagée).
+
+## État des phases
+
+| Phase | Contenu | État |
+|---|---|---|
+| T0 | Cadrage : spec dans le repo, plan, questions, baselines VS1 / S12 vérifiées vertes | ✅ 30.11.2026 |
+| T1 | Physique 1D (EN ISO 6946), bibliothèque (matériaux, produits, parois types), table `thermal_library_items`, Réglages › 🌡 Bibliothèque thermique | ✅ 30.11.2026 |
+| T2 | Moteur 2D volumes finis (EN ISO 10211), cavités (EN ISO 6946 annexe D), ψ / U équivalent / fRsi, Worker, éditeur de détail, détails Viewbox (Berne) | ✅ 30.11.2026 (validation EN ISO 10211 annexe C en attente des valeurs de la norme) |
+| T3 | Enveloppe depuis la maquette (zones, surfaces, couches dessinées, identification des matériaux, affectation par clic), onglet « 🌡 Étude thermique », table `thermal_studies` | à faire |
+| T4 | Ponts thermiques automatiques (ossature × plan d'isolation, classes d'équivalence, coupes automatiques) | à faire |
+| T5 | Bilan H_T, objectifs, verdict, 3D colorée, test Berne complet | à faire |
+| T6 | Condensation (fRsi,min, Glaser mensuel, classes d'humidité, climat) | à faire |
+| T7 | Solutions (leviers, verrous, optimiseur, variantes) | à faire |
+| T8 | Rapport PDF FR / DE / EN + Excel | à faire |
+| T9 | IA (identification, fiches), 3D χ, extension SketchUp | à faire |
+
+## Ce qui est fait (T1–T2)
+
+- **1D** (`core/layers.ts`, `core/surface.ts`) : R = d/λ, Rsi / Rse selon le sens du flux (EN ISO 6946 tableau 7), lames d'air par la formule de l'annexe D (non ventilée, faiblement ventilée par interpolation, fortement ventilée = couches extérieures ignorées et Rse = Rsi), petites cavités (annexe D, D.4), panneau sandwich par son U déclaré EN 14509 (joints compris) ou par ses couches, ossature non métallique par la méthode combinée (bornes, erreur, contrôle du rapport ≤ 1,5) **et** calcul 2D comparé, ossature métallique **toujours en 2D** (période dessinée automatiquement, `core/period.ts`), corrections ΔU (vides, fixations), objectif U max / R min / R_T min, verdict (η ≤ 0,95 atteint, ≤ 1 limite ; une valeur « à vérifier » plafonne à limite ; une donnée manquante = incomplet).
+- **2D** (`core/fv2d.ts`, `core/detail.ts`) : grille rectiligne non uniforme (une ligne à chaque sommet, peaux de 0,5 mm comprises, cellules graduées 2 mm → 20 mm, progression 1,3), matériau par cellule (dernière région dessinée), air intérieur / extérieur par remplissage depuis deux points, cavités fermées = λ équivalent (annexe D, sens du flux recalculé d'après le gradient), Rsi par orientation de la face (plafond 0,10, mur 0,13, sol 0,17), Rse 0,04, bords adiabatiques, gradient conjugué préconditionné IC(0), bilan d'énergie ≈ 1e-12. Sorties : L2D, ψ (dimensions extérieures et intérieures), U équivalent d'une période, fRsi avec Rsi 0,25 (EN ISO 13788) et au Rsi du calcul, θsi mini, point le plus froid, champ de températures, formules (CalcRecord). ≈ 0,1–0,2 s par détail dans un Worker.
+- **Tests** : `plans/tests/thermal/layers.test.ts`, `fv2d.test.ts` (1D exact à 1e-9, Rsi selon l'orientation, rotation d'un quart de tour et miroir identiques à 1e-6, maillage deux fois plus fin ⇒ ψ change de < 1 %, bilan < 1e-6, cavités, erreurs de dessin, comparaison Berne) ; e2e `plans/e2e/run-thermal.mjs` (19 contrôles).
+- **Bibliothèque** : seed dans le code (matériaux EN ISO 10456, isolants génériques, produits vus à Berne, 4 parois types, 8 détails Viewbox) + table `thermal_library_items` (genres material, product, construction, detail, opening, psi, requirement ; statut known / suggested / missing ; historique). Écriture : admin, technical_manager, engineer. « ✔ Vérifié sur la source » passe une valeur en `known`.
+
+## Décisions prises par défaut (à confirmer)
+
+1. **Valeurs EN ISO 10456 saisies sans relecture du texte** (pas d'accès à la norme dans la session) ⇒ statut « à vérifier » : le verdict reste « limite » tant qu'un éditeur ne les a pas confirmées.
+2. Isolants génériques (laine 0,035, PIR 0,022…) = valeurs typiques, à remplacer par le λD du produit acheté.
+3. QuadCore 100 : U déclaré 0,18 (résumé des fiches Kingspan de l'annexe B ; le site kingspan.com est bloqué par le réseau de la session) ⇒ « à vérifier ».
+4. Panneaux de toiture 60 / 45 mm : λ 0,022 de l'annexe A, produits à identifier.
+5. fRsi pour la condensation avec **Rsi = 0,25** (EN ISO 13788 / SIA 180 — à confirmer sur le texte) ; le fRsi au Rsi du calcul est affiché à côté (c'est celui du pré-calcul de Berne).
+6. Membranes minces (pare-vapeur, pare-pluie) : résistance négligée (prudent).
+7. Seuil « limite » : moins de 5 % de marge sur l'objectif.
+
+## Berne — comparaison au pré-calcul (mêmes matériaux que l'annexe A)
+
+Le dossier `docs/thermique/precalcul_berne/` (scripts Python, figure) et le modèle `Permabox_installation_BERN.dae` **ne sont pas encore dans le repo** : les détails Viewbox ont été redessinés d'après les mesures et hypothèses de la spec. Valeurs VEM (maillage par défaut) :
+
+| Détail | VEM | Pré-calcul | Écart |
+|---|---|---|---|
+| Mur QuadCore 100 par couches | U 0,176 | 0,175 | ✅ < 1 % |
+| Plancher sans solives | U 0,291 | 0,291 | ✅ |
+| Plancher avec solives tube 100 × 50 × 3 / 1 050 | U 0,428 ; fRsi 0,79 | 0,430 ; 0,79 | ✅ |
+| Rive haute, canal rempli d'isolant | ψe 0,275 ; fRsi 0,105 | 0,27 ; 0,10 | ✅ |
+| Rive haute, canal ouvert sur le plénum | ψe 1,196 ; fRsi 0,26 | 1,06 ; 0,23 | +13 % |
+| Jonction de 2 box (2 poteaux 100 × 100 × 5) | ψ 1,124 ; fRsi 0,28 | 0,73 ; 0,48 | +54 % |
+| … + 40 mm PIR extérieur sur les poteaux | ψ 0,743 | 0,21 | ✗ |
+| Rive basse C 163 × 80 | ψe −0,029 ; fRsi 0,91 | 0,06 ; 0,70 | ✗ |
+| Angle sortant | ψe 0,019 | 0,05 | petit en valeur absolue |
+| Toiture 60 + 45 + EPDM sans / avec traverses | U 0,207 / 0,323 | 0,199 / 0,228 | +4 % / +42 % |
+
+Causes probables (géométrie fine non décrite dans la spec) : contact des peaux acier des panneaux avec les profils (toiture : la peau du panneau de 60 et celle du panneau de 45 touchent l'aile haute des traverses et étalent le flux), panneaux de façade qui touchent ou non les poteaux, ce qu'il y a entre deux poteaux (mousse 11 mm ici), largeur et position de la bande isolante, canal de la rive basse fermé ou non. Une estimation à la main de la jonction (âmes des tubes + Rsi / Rse sur 211 mm) donne ≈ 1,1 W/mK, cohérente avec VEM. **À trancher avec les scripts du pré-calcul** : dès qu'ils sont dans `docs/thermique/precalcul_berne/`, aligner la géométrie des détails (`plans/src/thermal/core/presets.ts`) et durcir le test « Berne » à ± 10 %.
+
+## Ce qu'il manque pour la suite
+
+- Les fichiers `docs/thermique/precalcul_berne/` et le modèle de Berne (`test-models/Permabox_installation_BERN.dae`).
+- Les valeurs de référence d'EN ISO 10211 annexe C (cas 1 et 2 en 2D, 3 et 4 en 3D), saisies depuis la norme (jamais de mémoire).
+- Les fiches techniques / DoP des produits réellement achetés (QuadCore exact, panneaux de toiture, portes, Nidaplast).
+- Le texte de l'exigence de Berne et les tableaux MuKEn / ordonnance bernoise / SIA 380/1 avec leur source.
+
+## Questions à A. Pinchart (spec § 18)
+
+1. Berne : texte exact de l'exigence — R ou U, pour quel élément (murs ? toute l'enveloppe ?), avec ou sans ponts thermiques, qui contrôle, durée d'implantation (bâtiment provisoire ≤ 3 ans ?).
+2. Plancher : qu'y a-t-il dessous (pieds, plinthe ouverte / fermée, sol) ? isolant (produit, épaisseur, entre les solives ?), tôle ou panneau dessous ? vraie section des solives ?
+3. Toiture : produits des panneaux 60 et 45 mm ; que met-on dans le canal de la rive haute ; le plénum est-il chauffé / ventilé ? les peaux des panneaux touchent-elles les traverses ?
+4. Poteaux : 100 × 100 × 5 ? que contient « poteau_avec_pipe » ? qu'y a-t-il entre les deux poteaux d'une jonction (joint, vide, mousse) ?
+5. Portes extérieures : produits, U.
+6. Températures par local, ventilation avec récupération de chaleur, humidité des douches.
+7. Convention de dimensions (extérieures ?), climat de projet (température extérieure, source).
+8. Produits à mettre en premier dans la bibliothèque (achats Spantech, références Odoo).
+9. Qui valide la bibliothèque (admin, responsable technique, ingénieur ?).
+10. Rapport pour l'autorité : allemand obligatoire ? format attendu ?
+11. Extension SketchUp (zones, parois types dans SketchUp) : oui / non ?
+12. Prix des matériaux pour classer les solutions par coût ?

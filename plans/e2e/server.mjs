@@ -1,5 +1,5 @@
 // Faux backend VEM pour tester public/plans dans un vrai navigateur (outil de développement, hors production).
-// Mêmes routes que src/routes/plans.ts, src/routes/structure.ts et src/routes/loading.ts (+ projects, auth/me, settings). Données en mémoire.
+// Mêmes routes que src/routes/plans.ts, src/routes/structure.ts, src/routes/loading.ts et src/routes/thermal.ts (+ projects, auth/me, settings). Données en mémoire.
 //   cd plans && npm run build && E2E_FIXTURE_OUT=e2e/fixture.zip npx vitest run tests/e2e-fixture.test.ts
 //   node e2e/server.mjs            (ZIP=/chemin/vers/un/export.zip pour un vrai modèle)
 //   node e2e/run-sheets.mjs        (autre terminal)
@@ -31,6 +31,8 @@ const project = {
 let failUploads = Number(process.env.FAIL_UPLOADS || 0);
 // étude structure : bibliothèque en ligne et études
 const library = new Map();
+const thermalLib = new Map();
+let seqThermal = 0;
 const studies = new Map();
 const reports = new Map();
 const advisorThreads = new Map();
@@ -270,6 +272,20 @@ http.createServer(async (req, res) => {
       Object.assign(row, JSON.parse((await body(req)).toString()), { updatedAt: new Date().toISOString() });
       return json(res, row);
     }
+    // bibliothèque thermique (src/routes/thermal.ts)
+    if (a === '/thermal/library' && req.method === 'GET') return json(res, [...thermalLib.values()]);
+    if ((a === '/thermal/library' || a === '/thermal/library/import') && req.method === 'POST') {
+      const b = JSON.parse((await body(req)).toString());
+      const list = a.endsWith('/import') ? b.entries : [b];
+      for (const e of list) {
+        const k = `${e.kind}:${e.key}`;
+        const prev = thermalLib.get(k);
+        thermalLib.set(k, { id: prev?.id ?? `T${++seqThermal}`, kind: e.kind, key: e.key, name: e.name, data: e.data ?? {}, status: e.status ?? 'suggested', disabled: !!e.disabled, confirmedBy: 'u1', confirmedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+      }
+      return json(res, a.endsWith('/import') ? { imported: list.length } : thermalLib.get(`${b.kind}:${b.key}`));
+    }
+    const tl = a.match(/^\/thermal\/library\/(\w+)$/);
+    if (tl && req.method === 'DELETE') { for (const [k, v] of thermalLib) if (v.id === tl[1]) thermalLib.delete(k); return json(res, null); }
     if (a === '/structure/library' && req.method === 'GET') return json(res, [...library.values()]);
     if (a === '/structure/library' && req.method === 'POST') {
       const b = JSON.parse((await body(req)).toString());
