@@ -133,6 +133,13 @@ export interface Cap {
 export const capLabel = (c: Cap | undefined | null) =>
   c ? `capot PIR ${c.t ? `${c.t} mm ` : ''}${c.side === 'inside' ? 'intérieur' : c.side === 'outside' ? 'extérieur' : 'intérieur + extérieur'}` : 'sans capot';
 const capKey = (c: Cap | undefined) => (c ? `-CAP-${c.side === 'inside' ? 'IN' : c.side === 'outside' ? 'OUT' : 'BOTH'}-${c.t}` : '');
+/** Capot d'une rive : t = 0 côté intérieur = canal rempli seulement. */
+const rimCapName = (c: Cap) =>
+  c.side === 'outside'
+    ? capLabel(c)
+    : c.t === 0
+      ? 'canal rempli d’isolant'
+      : `canal rempli + capot PIR ${c.t} mm intérieur${c.side === 'both' ? ' et extérieur' : ''}`;
 const isIn = (c?: Cap): c is Cap => c?.side === 'inside' || c?.side === 'both';
 const isOut = (c?: Cap): c is Cap => c?.side === 'outside' || c?.side === 'both';
 
@@ -336,12 +343,19 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
     ...rimRegions(b, 0, 0, 1, `Rive haute ${b.rim.name}`),
   ];
   if (lt(b)) regions.push(liningRegion(b, [inner, cutY, inner + lt(b), 0]));
-  if (isIn(cap)) regions.push(capRegion([tw, tf, w, top - tf - b.roof.ins.t], cap, 'Isolant dans le canal de la rive'));
+  if (isIn(cap)) {
+    regions.push(capRegion([tw, tf, w, top - tf - b.roof.ins.t], cap, 'Isolant dans le canal de la rive'));
+    // capot intérieur en L : contre le bout des ailes de la rive, jusqu'à l'isolant de toiture, et sur le haut du mur
+    if (cap.t > 0) {
+      const xi = inner + lt(b);
+      regions.push(capRegion([w, 0, xi + cap.t, insBottom], cap, 'Capot isolant intérieur sur la rive'), capRegion([xi, -cap.overlap, xi + cap.t, 0], cap, 'Capot isolant intérieur (retour sur le mur)'));
+    }
+  }
   if (isOut(cap)) regions.push(capRegion([-cap.t, -cap.overlap, 0, roofTop], cap, 'Capot isolant extérieur sur la rive'));
   const ct = isOut(cap) ? cap.t : 0;
   return {
     key: `VBX-RIVE-HAUTE-${b.key}${capKey(cap)}`,
-    name: `Rive haute ${b.rim.name}${cap ? ` + ${cap.side === 'inside' ? 'canal rempli d’isolant' : capLabel(cap)}` : ' — canal ouvert sur le plénum'}`,
+    name: `Rive haute ${b.rim.name}${cap ? ` + ${rimCapName(cap)}` : ' — canal ouvert sur le plénum'}`,
     kind: 'linear',
     section: 'vertical',
     junction: 'roof-edge',

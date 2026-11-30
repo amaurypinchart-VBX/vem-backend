@@ -1,0 +1,279 @@
+// Étape « 3 Capots » de l'étude thermique : l'étude pose et dessine les capots endroit par endroit (A. Pinchart
+// 30.11.2026 : « l'étude devrait aussi dessiner automatiquement les endroits où il faut capoter »). Plan cliquable par
+// vue (façades, toiture, plancher), pose automatique là où il y a un risque de moisissure / condensation, puis jusqu'à
+// l'objectif U, capot endroit par endroit, quantités à fabriquer, plan des capots en PDF A3 (FR / EN / DE).
+import { useMemo, useState } from 'react';
+import type { Envelope } from '../../thermal/core/envelope';
+import type { LocationResult, StudyResult, ThermalStudySettings } from '../../thermal/core/study';
+import { BRIDGE_LABEL } from '../../thermal/core/study';
+import type { Cap, JunctionClass } from '../../thermal/core/presets';
+import type { AutoCapsResult } from '../../thermal/core/caps';
+import { CAP_VARIANTS, UNRESOLVED_HINT, capCodes, capText, clearCaps, sameCap, setCapsAt } from '../../thermal/core/caps';
+import type { CapLang, CapView, PlanModule } from '../../thermal/report/capPlan';
+import { CAP_COLORS, CAP_LABELS, CAP_VIEWS, CapPlanDrawing, locState, viewLevels, viewOf } from '../../thermal/report/capPlan';
+import { fmtNumber } from '../../thermal/core/units';
+
+const n2 = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
+const capId = (c: Cap | null) => (c ? `${c.side}:${c.t}` : 'none');
+
+export function CapsCard({
+  env,
+  modules,
+  settings,
+  set,
+  result,
+  busy,
+  auto,
+  onAuto,
+  onDetail,
+  onPdf,
+  pdfBusy,
+}: {
+  env: Envelope;
+  modules: PlanModule[];
+  settings: ThermalStudySettings;
+  set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
+  result: StudyResult | null;
+  busy: string;
+  auto: AutoCapsResult | null;
+  onAuto: (toTarget: boolean) => void;
+  onDetail: (cls: JunctionClass, cap: Cap | null) => void;
+  onPdf: (lang: CapLang) => void;
+  pdfBusy: boolean;
+}) {
+  const locs = useMemo(() => result?.locations ?? [], [result]);
+  const [view, setView] = useState<CapView>(() => {
+    const risky = locs.find((l) => l.mould && !l.mould.ok);
+    return risky ? viewOf(risky.cls) : 'facade';
+  });
+  const [sel, setSel] = useState<string | null>(null);
+  const [level, setLevel] = useState<number | undefined>(undefined);
+  const levels = viewLevels(view, modules);
+  const shownLevel = levels[0] === undefined ? undefined : levels.includes(level) ? level : levels[0];
+  const [lang, setLang] = useState<CapLang>('fr');
+  const codes = useMemo(() => capCodes(locs), [locs]);
+  const selected = locs.find((l) => l.id === sel) ?? null;
+  const counts = (v: CapView) => {
+    const cls = CAP_VIEWS.find((x) => x.key === v)!.classes;
+    const here = locs.filter((l) => cls.includes(l.cls));
+    return { capped: here.filter((l) => l.cap).length, risk: here.filter((l) => l.mould && !l.mould.ok).length, all: here.length };
+  };
+  const risk = locs.filter((l) => l.mould && !l.mould.ok).length;
+  const pts = modules.flatMap((m) => m.outline);
+  const W = pts.length ? Math.max(...pts.map((p) => p[0])) - Math.min(...pts.map((p) => p[0])) + 3000 : 1000;
+  const H = pts.length ? Math.max(...pts.map((p) => p[1])) - Math.min(...pts.map((p) => p[1])) + 3000 : 1000;
+  const text = Math.max(W, H) / 55;
+  const L = CAP_LABELS.fr;
+
+  return (
+    <div className="card" data-testid="caps-card">
+      <div className="card-head">
+        <h2>Capots : où les poser</h2>
+        <div style={{ flex: 1 }} />
+        <span className={`badge ${risk ? 'ko' : 'ok'}`} data-testid="caps-risk">
+          {risk ? `${risk} endroit${risk > 1 ? 's' : ''} à risque (moisissure / condensation)` : 'aucun endroit à risque'}
+        </span>
+      </div>
+      <div className="card-body">
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <button className="btn primary" disabled={!!busy || !result || settings.locks.bridges} onClick={() => onAuto(false)} data-testid="caps-auto" title="Pose le plus petit capot qui suffit à chaque endroit où il y a un risque, et seulement là">
+            🪄 Capoter là où il y a un risque
+          </button>
+          <button className="btn" disabled={!!busy || !result || settings.locks.bridges} onClick={() => onAuto(true)} data-testid="caps-auto-target" title="Puis ajoute des capots endroit par endroit (le plus de gain par mètre posé, ou par prix quand ils sont saisis) jusqu'à l'objectif U">
+            🎯 … et jusqu’à l’objectif U {fmtNumber(settings.target.value, 2)}
+          </button>
+          <button className="btn" disabled={!!busy || !locs.some((l) => l.cap)} onClick={() => set(clearCaps)} data-testid="caps-clear">
+            ✕ Retirer tous les capots
+          </button>
+          <div style={{ flex: 1 }} />
+          <select value={lang} onChange={(e) => setLang(e.target.value as CapLang)} style={{ width: 'auto' }} data-testid="caps-pdf-lang">
+            <option value="fr">FR</option>
+            <option value="en">EN</option>
+            <option value="de">DE</option>
+          </select>
+          <button className="btn" disabled={pdfBusy || !result} onClick={() => onPdf(lang)} data-testid="caps-pdf">
+            {pdfBusy ? 'PDF…' : '⬇ Plan des capots (PDF A3)'}
+          </button>
+        </div>
+        {busy && <div className="hint" style={{ marginTop: 6 }}>{busy}</div>}
+        {settings.locks.bridges && <div className="hint" style={{ marginTop: 6 }}>Les ponts thermiques sont verrouillés (Solutions) : la pose automatique est désactivée.</div>}
+        {auto && <AutoSummary a={auto} />}
+
+        <div className="row" style={{ marginTop: 10, gap: 4 }}>
+          <nav className="tabs">
+            {CAP_VIEWS.map((v) => {
+              const c = counts(v.key);
+              return (
+                <button key={v.key} className={`tab ${view === v.key ? 'active' : ''}`} onClick={() => setView(v.key)} data-testid={`caps-view-${v.key}`}>
+                  {v.key === 'facade' ? 'Façades (poteaux, angles)' : v.key === 'roof' ? 'Toiture (rives hautes)' : 'Plancher (rives basses)'}{' '}
+                  <span style={{ opacity: 0.75 }}>
+                    {c.capped}/{c.all}
+                    {c.risk ? ` · ⚠ ${c.risk}` : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(280px, 2fr)', gap: 12, marginTop: 6 }} className="thermal-split">
+          <div>
+            {levels.length > 1 && (
+              <div className="row" style={{ gap: 4, marginBottom: 4 }}>
+                <span className="hint">Niveau :</span>
+                {levels.map((lv) => (
+                  <button key={lv} className={`btn small ${shownLevel === lv ? 'primary' : ''}`} onClick={() => setLevel(lv)} data-testid={`caps-level-${lv}`}>
+                    {lv === 0 ? 'rez-de-chaussée' : `niveau ${lv}`}
+                  </button>
+                ))}
+              </div>
+            )}
+            {modules.length ? (
+              <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', maxHeight: 480, background: '#0c0e12', borderRadius: 6 }} data-testid="caps-plan">
+                <CapPlanDrawing modules={modules} locations={locs} codes={codes} view={view} level={shownLevel} frame={{ x: 0, y: 0, w: W, h: H }} text={text} dark selected={sel} onPick={setSel} />
+              </svg>
+            ) : (
+              <div className="hint">Aucune Viewbox dans le modèle.</div>
+            )}
+            <div className="row hint" style={{ gap: 12, marginTop: 4 }}>
+              {(['capped', 'risk', 'none'] as const).map((k) => (
+                <span key={k}>
+                  <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 5, background: CAP_COLORS[k], marginRight: 4 }} />
+                  {k === 'capped' ? L.capped : k === 'risk' ? L.risk : L.none}
+                </span>
+              ))}
+              <span>Clic sur un endroit = son capot.</span>
+            </div>
+          </div>
+          <div>
+            {selected ? (
+              <LocationPanel l={selected} settings={settings} set={set} onDetail={onDetail} onClose={() => setSel(null)} />
+            ) : (
+              <div className="hint">Cliquer sur un poteau, un angle ou une rive du plan pour voir son calcul et choisir son capot.</div>
+            )}
+            <h3 style={{ marginTop: 12 }}>Capots à fabriquer</h3>
+            <table className="list" data-testid="caps-codes">
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Où / capot</th>
+                  <th style={{ textAlign: 'right' }}>Nb</th>
+                  <th style={{ textAlign: 'right' }}>m</th>
+                </tr>
+              </thead>
+              <tbody>
+                {codes.map((c) => (
+                  <tr key={c.code} data-testid={`caps-code-${c.code}`}>
+                    <td>
+                      <b style={{ color: CAP_COLORS.capped }}>{c.code}</b>
+                    </td>
+                    <td>{c.text}</td>
+                    <td style={{ textAlign: 'right' }}>{c.count}</td>
+                    <td style={{ textAlign: 'right' }}>{fmtNumber(c.length, 1)}</td>
+                  </tr>
+                ))}
+                {!codes.length && (
+                  <tr>
+                    <td colSpan={4} className="hint">
+                      Aucun capot posé.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            <div className="hint" style={{ marginTop: 6 }}>
+              {env.counts.facadeJunctions} jonctions de box en façade · {env.counts.outerCorners + env.counts.innerCorners} angles · rives côté par côté. Capots PIR λ 0,022, débord 50 mm.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AutoSummary({ a }: { a: AutoCapsResult }) {
+  const dU = (a.before.Umean ?? NaN) - (a.after.Umean ?? NaN);
+  return (
+    <div className="card" style={{ marginTop: 8, background: 'rgba(22,163,74,0.08)' }} data-testid="caps-auto-summary">
+      <div className="card-body">
+        <div>
+          {a.mould.length ? `✔ ${a.mould.length} endroit${a.mould.length > 1 ? 's' : ''} capoté${a.mould.length > 1 ? 's' : ''} contre la moisissure / condensation` : 'Aucun endroit à capoter pour la moisissure.'}
+          {a.target.length ? ` · ${a.target.length} de plus pour l’objectif U` : ''}
+          {Number.isFinite(dU) ? ` · U moyen ${n2(a.before.Umean, 3)} → ${n2(a.after.Umean, 3)} W/m²K` : ''}
+          {a.target.length || a.mould.length ? (a.reached ? ' · objectif atteint' : ' · objectif pas atteint avec les capots seuls (voir Solutions)') : ''}
+        </div>
+        {a.unresolved.length > 0 && (
+          <div className="warning" style={{ marginTop: 6 }} data-testid="caps-unresolved">
+            ⚠ {a.unresolved.length} endroit{a.unresolved.length > 1 ? 's' : ''} où même le plus fort capot ne suffit pas (capot le plus fort posé) :{' '}
+            {[...new Set(a.unresolved.map((u) => u.cls))].map((cls) => `${BRIDGE_LABEL[cls]} (${a.unresolved.filter((u) => u.cls === cls).length}) → ${UNRESOLVED_HINT[cls]}`).join(' ; ')}.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function LocationPanel({
+  l,
+  settings,
+  set,
+  onDetail,
+  onClose,
+}: {
+  l: LocationResult;
+  settings: ThermalStudySettings;
+  set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
+  onDetail: (cls: JunctionClass, cap: Cap | null) => void;
+  onClose: () => void;
+}) {
+  const typeCap = settings.caps[l.cls] ?? null;
+  const own = l.capFrom === 'location';
+  const st = locState(l);
+  const options: Array<Cap | null> = [null, ...CAP_VARIANTS[l.cls]];
+  const value = own ? capId(l.cap) : 'type';
+  return (
+    <div className="card" style={{ background: 'rgba(148,163,184,0.08)' }} data-testid="caps-location">
+      <div className="card-body">
+        <div className="row">
+          <b style={{ flex: 1 }}>{l.label}</b>
+          <button className="btn small" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className="hint">
+          {fmtNumber(l.length, 2)} m · ψ {n2(l.psi, 3)} W/mK · H {n2(l.H, 2)} W/K
+        </div>
+        {l.mould && (
+          <div style={{ marginTop: 4 }}>
+            <span className={`badge ${st === 'risk' ? 'ko' : 'ok'}`} data-testid="caps-location-mould">
+              {l.mould.ok ? '✔ pas de risque' : l.mould.dew ? '💧 condensation' : '⚠ moisissure'} · fRsi {n2(l.fRsi, 2)} / minimum {n2(Math.max(l.mould.fMin, l.mould.fDew), 2)} · θsi {n2(l.thetaSi, 1)} °C
+            </span>
+            <div className="hint">Local le plus exigeant : {l.mould.zone}</div>
+          </div>
+        )}
+        <div className="row" style={{ marginTop: 8 }}>
+          <span>Capot ici :</span>
+          <select
+            value={value}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === 'type') set((s) => setCapsAt(s, [{ cls: l.cls, id: l.id, cap: undefined }]));
+              else set((s) => setCapsAt(s, [{ cls: l.cls, id: l.id, cap: options.find((c) => capId(c) === v) ?? null }]));
+            }}
+            data-testid="caps-location-select"
+          >
+            <option value="type">comme le type ({capText(l.cls, typeCap)})</option>
+            {options.map((c) => (
+              <option key={capId(c)} value={capId(c)}>
+                {capText(l.cls, c)}
+              </option>
+            ))}
+          </select>
+          <button className="btn small" onClick={() => onDetail(l.cls, l.cap)} data-testid="caps-location-detail">
+            📐 Détail
+          </button>
+        </div>
+        {own && !sameCap(l.cap, typeCap) && <div className="hint">Réglé à cet endroit (le type est « {capText(l.cls, typeCap)} »).</div>}
+      </div>
+    </div>
+  );
+}

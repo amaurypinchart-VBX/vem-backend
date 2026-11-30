@@ -17,7 +17,13 @@ import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, withLining 
 import type { LeverResult, Plan } from '../../thermal/core/levers';
 import { applyLever } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, capLabel } from '../../thermal/core/presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET } from '../../thermal/core/presets';
+import type { AutoCapsResult } from '../../thermal/core/caps';
+import { CAP_VARIANTS, capText, setClassCap } from '../../thermal/core/caps';
+import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
+import { CapsCard } from './CapsCard';
+import { downloadBlob } from '../common';
+import { freshImport } from '../newVersion';
 import type { UseKey, ZoneSetting } from '../../thermal/core/zones';
 import { USE_SOURCE, ZONE_USES, fRsiMin, useOf, zoneConditions } from '../../thermal/core/zones';
 import { VERDICT_LABEL } from '../../thermal/core/records';
@@ -29,12 +35,13 @@ import type { ThermalLibrary } from '../../thermal/library/merge';
 import { DetailEditor } from './DetailEditor';
 import { Records } from './ConstructionsPanel';
 
-type Step = 'envelope' | 'parts' | 'bilan' | 'solutions';
+type Step = 'envelope' | 'parts' | 'caps' | 'bilan' | 'solutions';
 const STEPS: Array<[Step, string]> = [
   ['envelope', '1 Enveloppe & locaux'],
   ['parts', '2 Parois, portes & ponts'],
-  ['bilan', '3 Bilan'],
-  ['solutions', '4 Solutions'],
+  ['caps', '3 Capots'],
+  ['bilan', '4 Bilan'],
+  ['solutions', '5 Solutions'],
 ];
 const USE_COLOR: Record<UseKey, string> = {
   bureau: '#3b82f6',
@@ -57,20 +64,7 @@ const BRIDGE_COLOR: Record<BridgeClass, string> = {
   'stack-edge': '#f43f5e',
   'door-install': '#22c55e',
 };
-const CAP_OPTIONS: Record<JunctionClass, Array<Cap | null>> = (() => {
-  const c = (t: number, side: Cap['side']): Cap => ({ t, side, lambda: 0.022, overlap: 50 });
-  const posts = [null, c(40, 'inside'), c(60, 'inside'), c(40, 'outside'), c(60, 'outside'), c(40, 'both')];
-  return {
-    'box-junction': posts,
-    'corner-out': posts,
-    'corner-in': [null, c(40, 'inside'), c(60, 'inside')],
-    'roof-edge': [null, c(0, 'inside'), c(40, 'outside'), c(60, 'outside'), c(40, 'both'), c(60, 'both')],
-    'floor-edge': [null, c(0, 'inside'), c(40, 'outside'), c(60, 'outside')],
-    'roof-junction': [null, c(0, 'inside')],
-    'floor-junction': [null, c(0, 'inside'), c(40, 'outside'), c(60, 'outside')],
-  };
-})();
-const capText = (c: Cap | null) => (!c ? 'sans capot' : c.t === 0 ? 'canal rempli de PIR' : capLabel(c));
+const CAP_OPTIONS = Object.fromEntries(Object.entries(CAP_VARIANTS).map(([k, v]) => [k, [null, ...v]])) as Record<JunctionClass, Array<Cap | null>>;
 const capId = (c: Cap | null) => (c ? `${c.side}:${c.t}` : '');
 const n2 = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
 
@@ -86,7 +80,7 @@ function loadSettings(raw: Record<string, unknown> | undefined): ThermalStudySet
   const d = defaultSettings();
   if (!raw || raw.version !== 1) return d;
   const r = raw as unknown as Partial<ThermalStudySettings>;
-  return { ...d, ...r, build: r.build ?? d.build, door: { ...d.door, ...(r.door ?? {}) }, climate: { ...d.climate, ...(r.climate ?? {}) }, target: { ...d.target, ...(r.target ?? {}) }, overrides: r.overrides ?? {}, locks: r.locks ?? {}, prices: r.prices ?? {}, caps: r.caps ?? {}, zones: r.zones ?? {} };
+  return { ...d, ...r, build: r.build ?? d.build, door: { ...d.door, ...(r.door ?? {}) }, climate: { ...d.climate, ...(r.climate ?? {}) }, target: { ...d.target, ...(r.target ?? {}) }, overrides: r.overrides ?? {}, locks: r.locks ?? {}, prices: r.prices ?? {}, caps: r.caps ?? {}, capsAt: r.capsAt ?? {}, zones: r.zones ?? {} };
 }
 
 export function ThermalPage({ scene, model, active, framesVersion }: Props) {
@@ -104,6 +98,9 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [searching, setSearching] = useState<string>('');
   const [detail, setDetail] = useState<DetailSpec | null>(null);
+  const [capsBusy, setCapsBusy] = useState('');
+  const [autoRes, setAutoRes] = useState<AutoCapsResult | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const firstSave = useRef(true);
 
   // étude de cette version du modèle (créée au besoin, réglages repris de la dernière étude du projet)
@@ -117,7 +114,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
         if (!st) {
           const prev = studies[0];
           const base = loadSettings(prev?.settings);
-          st = await vem.createThermalStudy(PROJECT_ID, { modelVersionId: model.id, settings: { ...base, zones: {} } as unknown as Record<string, unknown> });
+          st = await vem.createThermalStudy(PROJECT_ID, { modelVersionId: model.id, settings: { ...base, zones: {}, capsAt: {} } as unknown as Record<string, unknown> });
         }
         if (!alive) return;
         setStudyId(st.id);
@@ -144,7 +141,13 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
     for (const n of scene.index.nodes) if (n.bboxMm) m.set(n.id, n.bboxMm[4] - n.bboxMm[1]);
     return m;
   }, [scene]);
-  const unheated = useMemo(() => new Set(Object.entries(settings.zones).filter(([, z]) => z.heated === false).map(([id]) => id)), [settings.zones]);
+  // clé stable : des réglages copiés (Worker, solutions appliquées) ne recalculent pas l'enveloppe
+  const unheatedKey = Object.entries(settings.zones)
+    .filter(([, z]) => z.heated === false)
+    .map(([id]) => id)
+    .sort()
+    .join('|');
+  const unheated = useMemo(() => new Set(unheatedKey ? unheatedKey.split('|') : []), [unheatedKey]);
   const env: Envelope = useMemo(() => buildEnvelope(topology, { elementHeight: (id) => nodeHeight.get(id), unheated }), [topology, nodeHeight, unheated]);
 
   // bilan recalculé 0,5 s après un changement
@@ -218,10 +221,59 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
     }
   };
 
+  const planModules: PlanModule[] = useMemo(() => topology.modules.map((m) => ({ id: m.id, outline: m.outline, level: m.level })), [topology]);
+  useEffect(() => setAutoRes(null), [env]);
+
+  const autoCaps = async (toTarget: boolean) => {
+    setCapsBusy(toTarget ? 'Pose des capots jusqu’à l’objectif… (calculs 2D)' : 'Recherche des endroits à risque et du plus petit capot qui suffit… (calculs 2D)');
+    try {
+      const a = await studyAsync('caps', env, settings, lib, { toTarget });
+      if (a.caps) {
+        setAutoRes(a.caps);
+        setResult(a.result);
+        set(() => a.caps!.settings);
+      }
+    } catch (e) {
+      if ((e as Error).message !== 'remplacé') setError((e as Error).message);
+    } finally {
+      setCapsBusy('');
+    }
+  };
+
+  const capsPdf = async (lang: CapLang) => {
+    if (!result) return;
+    setPdfBusy(true);
+    try {
+      const [{ renderToStaticMarkup }, { buildPdf, fontsUsed }, { loadFonts }, { capPlanPages, CAP_LABELS }, project] = await Promise.all([
+        freshImport(() => import('react-dom/server')),
+        freshImport(() => import('../../sheets/pdf/pdf')),
+        freshImport(() => import('../../sheets/pdf/assets')),
+        freshImport(() => import('../../thermal/report/capPlan')),
+        PROJECT_ID ? vem.project(PROJECT_ID).catch(() => null) : Promise.resolve(null),
+      ]);
+      const name = project ? `${project.internalNumber ? project.internalNumber + ' · ' : ''}${project.name}` : 'Projet';
+      const locale = lang === 'en' ? 'en-GB' : lang === 'de' ? 'de-DE' : 'fr-FR';
+      const basis = {
+        fr: `${settings.climate.place} · θe ${settings.climate.thetaE} °C · objectif U ≤ ${fmtNumber(settings.target.value, 2)} W/m²K · U moyen ${fmtNumber(result.Umean ?? NaN, 3)}`,
+        en: `${settings.climate.place} · θe ${settings.climate.thetaE} °C · target U ≤ ${settings.target.value.toFixed(2)} W/m²K · mean U ${(result.Umean ?? NaN).toFixed(3)}`,
+        de: `${settings.climate.place} · θe ${settings.climate.thetaE} °C · Ziel U ≤ ${fmtNumber(settings.target.value, 2)} W/m²K · mittleres U ${fmtNumber(result.Umean ?? NaN, 3)}`,
+      }[lang];
+      const svgs = capPlanPages(planModules, result.locations, { project: name, date: new Date().toLocaleDateString(locale), basis }, lang).map((p) => renderToStaticMarkup(p));
+      const fonts = await loadFonts(fontsUsed(svgs));
+      const title = CAP_LABELS[lang].title;
+      const pdf = await buildPdf(svgs.map((svg) => ({ svg, paper: 'A3' as const, size: { w: 420, h: 297 } })), fonts, { title: `${title} — ${name}`, subject: CAP_LABELS[lang].internal });
+      downloadBlob(`${title} ${name.replace(/[\\/:*?"<>|]+/g, '-')}.pdf`, pdf.output('blob'));
+    } catch (e) {
+      setError(`PDF impossible : ${(e as Error).message}`);
+    }
+    setPdfBusy(false);
+  };
+
   const stepState = (k: Step) => {
     if (!result) return '·';
     if (k === 'bilan') return result.verdict === 'ok' ? '✔' : result.verdict === 'limit' ? '⚠' : '✖';
-    if (k === 'parts') return result.missing.length ? '✖' : result.bridges.some((b) => b.mould && !b.mould.ok) ? '⚠' : '✔';
+    if (k === 'parts') return result.missing.length ? '✖' : '✔';
+    if (k === 'caps') return result.locations.some((l) => l.mould && !l.mould.ok) ? '⚠' : '✔';
     if (k === 'envelope') return env.warnings.length ? '⚠' : '✔';
     return '·';
   };
@@ -343,6 +395,22 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
           <DoorsCard settings={settings} set={set} result={result} env={env} />
           <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](withLining(settings.build, settings.lining), cap ?? undefined))} />
         </div>
+      )}
+
+      {step === 'caps' && (
+        <CapsCard
+          env={env}
+          modules={planModules}
+          settings={settings}
+          set={set}
+          result={result}
+          busy={capsBusy}
+          auto={autoRes}
+          onAuto={autoCaps}
+          onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](withLining(settings.build, settings.lining), cap ?? undefined))}
+          onPdf={capsPdf}
+          pdfBusy={pdfBusy}
+        />
       )}
 
       {step === 'bilan' && result && <BilanCard r={result} settings={settings} set={set} env={env} />}
@@ -679,7 +747,8 @@ function BridgesCard({
               <th style={{ textAlign: 'right' }}>ψ (W/mK)</th>
               <th style={{ textAlign: 'right' }}>H (W/K)</th>
               <th>Moisissure / condensation</th>
-              <th>Capot / isolation</th>
+              <th>Capotés</th>
+              <th>Capot partout</th>
               <th />
             </tr>
           </thead>
@@ -692,25 +761,32 @@ function BridgesCard({
                 <td style={{ textAlign: 'right' }}>{b.psi !== undefined ? fmtNumber(b.psi * b.length, 1) : '—'}</td>
                 <td>
                   {b.mould ? (
-                    <span className={`badge ${b.mould.ok ? 'ok' : 'ko'}`} title={`fRsi ${n2(b.fRsi, 2)} ; minimum ${n2(b.mould.fMin, 2)} pour « ${b.mould.zone} » (surface ≤ 80 % HR)`}>
+                    <span className={`badge ${b.mould.ok ? 'ok' : 'ko'}`} title={`Endroit le plus défavorable : fRsi ${n2(b.fRsi, 2)} ; minimum ${n2(b.mould.fMin, 2)} pour « ${b.mould.zone} » (surface ≤ 80 % HR)`}>
                       {b.mould.ok ? '✔' : b.mould.dew ? '💧 condensation' : '⚠ moisissure'} · fRsi {n2(b.fRsi, 2)} / {n2(b.mould.fMin, 2)} · θsi {n2(b.thetaSi, 1)} °C
                     </span>
                   ) : (
                     '—'
                   )}
                 </td>
+                <td data-testid={`bridge-capped-${b.cls}`}>
+                  {b.capped} / {b.count}
+                  {b.risk ? <span className="badge ko" style={{ marginLeft: 4 }}>⚠ {b.risk}</span> : null}
+                </td>
                 <td>
                   <select
-                    value={capId(settings.caps[b.cls] ?? null)}
+                    value={Object.keys(settings.capsAt?.[b.cls] ?? {}).length ? 'mixed' : capId(settings.caps[b.cls] ?? null)}
                     onChange={(e) => {
+                      if (e.target.value === 'mixed') return;
                       const c = CAP_OPTIONS[b.cls].find((x) => capId(x) === e.target.value) ?? null;
-                      set((s) => ({ ...s, caps: { ...s.caps, [b.cls]: c } }));
+                      set((s) => setClassCap(s, b.cls, c));
                     }}
                     data-testid={`cap-${b.cls}`}
+                    title="Le même capot à tous les endroits de ce type (les réglages endroit par endroit de l’étape 3 sont remplacés)"
                   >
+                    {Object.keys(settings.capsAt?.[b.cls] ?? {}).length > 0 && <option value="mixed">endroit par endroit (étape 3)</option>}
                     {CAP_OPTIONS[b.cls].map((c) => (
                       <option key={capId(c)} value={capId(c)}>
-                        {capText(c)}
+                        {capText(b.cls, c)}
                       </option>
                     ))}
                   </select>
@@ -727,7 +803,7 @@ function BridgesCard({
         {!result && <div className="hint">Calcul en cours…</div>}
         <div className="hint" style={{ marginTop: 6 }}>
           Contrôle de moisissure : facteur de température fRsi (Rsi 0,25) comparé au minimum du local le plus exigeant (humidité de surface ≤ 80 %, EN ISO 13788). Les capots PIR (λ 0,022) entourent les poteaux ou
-          les rives ; « canal rempli » = le canal de la rive rempli de PIR. Le détail s’ouvre pour vérifier le dessin et le champ de températures.
+          les rives ; « canal rempli » = le canal de la rive rempli de PIR. ψ = moyenne des endroits du type ; l’étape 3 « Capots » montre et règle chaque endroit. Le détail s’ouvre pour vérifier le dessin et le champ de températures.
         </div>
       </div>
     </div>
@@ -993,7 +1069,7 @@ function LEVER_CHANGE(l: LeverResult, s: ThermalStudySettings): ((x: ThermalStud
   if (parts[0] === 'cap') {
     const cls = parts[1] as JunctionClass;
     const cap: Cap = { side: parts[2] as Cap['side'], t: Number(parts[3]), lambda: 0.022, overlap: 50 };
-    return (x) => ({ ...x, caps: { ...x.caps, [cls]: cap } });
+    return (x) => setClassCap(x, cls, cap);
   }
   if (parts[0] === 'lining') return (x) => ({ ...x, lining: { t: Number(parts[1]), lambda: 0.022 } });
   if (parts[0] === 'wall') return (x) => ({ ...x, wall: parts.slice(1).join(':') });

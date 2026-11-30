@@ -40,7 +40,13 @@ export interface ThermalStudySettings {
   wall: string;
   /** doublage intérieur des murs (isolant ajouté sur toute la face intérieure, poteaux compris) */
   lining?: Lining;
+  /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
   caps: Partial<Record<JunctionClass, Cap | null>>;
+  /**
+   * capot endroit par endroit (poteau, angle, côté de rive, jonction de toiture…) : clé = id de l'endroit dans
+   * l'enveloppe ; null = sans capot à cet endroit ; absent = le capot du type
+   */
+  capsAt?: Partial<Record<JunctionClass, Record<string, Cap | null>>>;
   door: DoorSetting;
   /** U des vitrages (Uw, W/m²K) ; absent = simple vitrage 10 mm calculé */
   glazingU?: number;
@@ -87,19 +93,61 @@ export interface Poste {
   note?: string;
 }
 
+export interface MouldCheck {
+  /** facteur de température minimal du local (moisissure, point de rosée) */
+  fMin: number;
+  fDew: number;
+  ok: boolean;
+  dew: boolean;
+  zone: string;
+}
+
+/** Un endroit de l'enveloppe (un poteau, un angle, un côté de rive…) avec son capot et son contrôle de moisissure. */
+export interface LocationResult {
+  id: string;
+  cls: JunctionClass;
+  label: string;
+  /** m */
+  length: number;
+  modules: string[];
+  at: [number, number];
+  segment?: [[number, number], [number, number]];
+  cap: Cap | null;
+  /** capot réglé à cet endroit, ou celui du type */
+  capFrom: 'location' | 'class';
+  detailKey: string;
+  psi?: number;
+  /** W/K */
+  H?: number;
+  fRsi?: number;
+  thetaSi?: number;
+  /** contrôle par rapport au local le plus exigeant des box de cet endroit */
+  mould?: MouldCheck;
+  quality: DetailResult['quality'];
+}
+
+/** Un type de jonction (tous ses endroits). */
 export interface BridgeResult {
   cls: JunctionClass;
   label: string;
   length: number;
+  /** capot par défaut du type */
   cap: Cap | null;
   detailKey: string;
+  /** ψ moyen = H / longueur (ψ du détail quand tous les endroits ont le même capot) */
   psi?: number;
+  /** endroit le plus froid */
   fRsi?: number;
   thetaSi?: number;
-  /** contrôle par rapport au local le plus exigeant */
-  mould?: { fMin: number; fDew: number; ok: boolean; dew: boolean; zone: string };
+  mould?: MouldCheck;
   quality: DetailResult['quality'];
   missing: string[];
+  /** endroits, endroits capotés, endroits à risque */
+  count: number;
+  capped: number;
+  risk: number;
+  /** répartition par capot */
+  variants: Array<{ cap: Cap | null; count: number; length: number; psi?: number; detailKey: string }>;
 }
 
 export interface StudyResult {
@@ -107,6 +155,8 @@ export interface StudyResult {
   U: { wall?: number; roof?: number; floor?: number; door?: number; doorFrom: string; glazing?: number };
   postes: Poste[];
   bridges: BridgeResult[];
+  /** endroit par endroit (plan des capots) */
+  locations: LocationResult[];
   area: number;
   H?: number;
   Umean?: number;
@@ -150,6 +200,12 @@ function runDetail(spec: DetailSpec, lookup: MaterialLookup, cache?: DetailCache
   return r;
 }
 
+/** Détail 2D d'un type de jonction avec un capot, pour la construction de l'étude (cache partagé). */
+export function bridgeDetail(settings: ThermalStudySettings, lib: ThermalLibrary, cls: JunctionClass, cap: Cap | null, cache?: DetailCache, fast = false): { spec: DetailSpec; d: DetailResult } {
+  const spec = JUNCTION_PRESET[cls](withLining(settings.build, settings.lining), cap ?? undefined);
+  return { spec, d: runDetail(spec, materialLookup(lib), cache, fast) };
+}
+
 /** Construction Viewbox avec un doublage intérieur des murs (dessiné sur toute la face intérieure, poteaux compris). */
 export function withLining(b: ViewboxBuild, lining?: Lining): ViewboxBuild {
   if (!lining || !(lining.t > 0)) return b;
@@ -172,10 +228,54 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.lining, s.caps, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.lining, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
+}
+
+export interface StudyLocation {
+  id: string;
+  cls: JunctionClass;
+  label: string;
+  length: number;
+  modules: string[];
+  at: [number, number];
+  segment?: [[number, number], [number, number]];
+  cap: Cap | null;
+  capFrom: 'location' | 'class';
+}
+
+const JUNCTION_CLASSES = new Set(Object.keys(JUNCTION_PRESET));
+
+/**
+ * Endroits de l'enveloppe qui ont un détail (poteaux, angles, côtés de rive, jonctions de toiture / plancher), avec le
+ * capot de chacun. Une longueur saisie à la main pour un type répartit les endroits au prorata ; sans endroit dans le
+ * modèle, une longueur saisie devient un endroit « saisi ».
+ */
+export function studyLocations(env: Envelope, s: ThermalStudySettings): StudyLocation[] {
+  const out: StudyLocation[] = [];
+  for (const cls of Object.keys(JUNCTION_PRESET) as JunctionClass[]) {
+    const model = env.bridges.filter((b) => b.cls === cls);
+    const modelL = sum(model.map((b) => b.length));
+    const override = s.overrides.lengths?.[cls];
+    const at = s.capsAt?.[cls] ?? {};
+    const capOf = (id: string): [Cap | null, 'location' | 'class'] => (id in at ? [at[id] ?? null, 'location'] : [s.caps[cls] ?? null, 'class']);
+    if (!model.length || !(modelL > 0)) {
+      if (override && override > 0) {
+        const [cap, capFrom] = capOf(`${cls}:saisie`);
+        out.push({ id: `${cls}:saisie`, cls, label: `${BRIDGE_LABEL[cls]} (longueur saisie)`, length: override, modules: [], at: [0, 0], cap, capFrom });
+      }
+      continue;
+    }
+    const f = override !== undefined && override >= 0 ? override / modelL : 1;
+    for (const b of model) {
+      if (!JUNCTION_CLASSES.has(b.cls)) continue;
+      const [cap, capFrom] = capOf(b.id);
+      out.push({ id: b.id, cls, label: b.label, length: b.length * f, modules: b.modules, at: b.at, segment: b.segment, cap, capFrom });
+    }
+  }
+  return out;
 }
 
 export interface RunOptions {
@@ -229,33 +329,75 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   };
   const Atot = (['wall', 'roof', 'floor', 'door', 'glazing'] as EnvelopeElement[]).reduce((s, e) => s + area(e), 0);
 
-  // ─── ponts thermiques ───
-  const ids = [...new Set(env.surfaces.map((x) => x.moduleId))].filter((id) => settings.zones[id]?.heated !== false);
-  const worst = (ids.length ? ids : ['']).map((id) => ({ id, ...zoneConditions(settings.zones[id]) })).map((z) => ({ ...z, ...fRsiMin(z.theta, z.rh, settings.climate.thetaE, settings.climate.thetaEMould ?? settings.climate.thetaE) }));
-  const worstZone = worst.reduce((a, b) => (b.fMould > a.fMould ? b : a), worst[0]);
-  const classes = Object.keys(JUNCTION_PRESET) as JunctionClass[];
+  // ─── ponts thermiques : endroit par endroit ───
+  const heatedIds = [...new Set(env.surfaces.map((x) => x.moduleId))].filter((id) => settings.zones[id]?.heated !== false);
+  const climate = settings.climate;
+  const zoneCheck = (id: string) => {
+    const z = zoneConditions(settings.zones[id]);
+    return { id, ...z, ...fRsiMin(z.theta, z.rh, climate.thetaE, climate.thetaEMould ?? climate.thetaE) };
+  };
+  const zoneChecks = new Map((heatedIds.length ? heatedIds : ['']).map((id) => [id, zoneCheck(id)]));
+  const worstOf = (ids: string[]) => {
+    const list = ids.map((id) => zoneChecks.get(id)).filter((z): z is NonNullable<typeof z> => !!z);
+    const all = list.length ? list : [...zoneChecks.values()];
+    return all.reduce((a, b) => (Math.max(b.fMould, b.fDew) > Math.max(a.fMould, a.fDew) ? b : a), all[0]);
+  };
+  const locations = studyLocations(env, settings);
+  const locResults: LocationResult[] = [];
   const bridges: BridgeResult[] = [];
-  for (const cls of classes) {
-    const L = length(cls);
-    if (!(L > 0)) continue;
-    const cap = settings.caps[cls] ?? null;
-    const spec = JUNCTION_PRESET[cls](build, cap ?? undefined);
-    const d = runDetail(spec, lookup, opts.cache, !!opts.fast);
-    const ok = d.fRsi !== undefined ? d.fRsi >= worstZone.fMould && d.fRsi >= worstZone.fDew : true;
+  for (const cls of Object.keys(JUNCTION_PRESET) as JunctionClass[]) {
+    const locs = locations.filter((l) => l.cls === cls);
+    if (!locs.length) continue;
+    const out: LocationResult[] = [];
+    const missingCls = new Set<string>();
+    for (const l of locs) {
+      const spec = JUNCTION_PRESET[cls](build, l.cap ?? undefined);
+      const d = runDetail(spec, lookup, opts.cache, !!opts.fast);
+      d.missing.forEach((m) => missingCls.add(m));
+      const z = worstOf(l.modules);
+      const mould: MouldCheck | undefined = d.fRsi !== undefined ? { fMin: z.fMould, fDew: z.fDew, ok: d.fRsi >= z.fMould && d.fRsi >= z.fDew, dew: d.fRsi < z.fDew, zone: `${z.label}${z.id ? ` (${z.id})` : ''}` } : undefined;
+      out.push({
+        ...l,
+        detailKey: spec.key,
+        psi: d.psiE,
+        H: d.psiE !== undefined ? d.psiE * l.length : undefined,
+        fRsi: d.fRsi,
+        thetaSi: d.fRsi !== undefined ? climate.thetaE + d.fRsi * (z.theta - climate.thetaE) : undefined,
+        mould,
+        quality: d.quality,
+      });
+    }
+    locResults.push(...out);
+    const L = sum(out.map((l) => l.length));
+    const H = sum(out.map((l) => l.H ?? NaN));
+    const margin = (l: LocationResult) => (l.fRsi ?? 9) - Math.max(l.mould?.fMin ?? 0, l.mould?.fDew ?? 0);
+    const coldest = out.reduce((a, b) => (margin(b) < margin(a) ? b : a), out[0]);
+    const variants = new Map<string, BridgeResult['variants'][number]>();
+    for (const l of out) {
+      const v = variants.get(l.detailKey) ?? { cap: l.cap, count: 0, length: 0, psi: l.psi, detailKey: l.detailKey };
+      v.count++;
+      v.length += l.length;
+      variants.set(l.detailKey, v);
+    }
+    const defCap = settings.caps[cls] ?? null;
     bridges.push({
       cls,
       label: BRIDGE_LABEL[cls],
       length: L,
-      cap,
-      detailKey: spec.key,
-      psi: d.psiE,
-      fRsi: d.fRsi,
-      thetaSi: d.fRsi !== undefined ? settings.climate.thetaE + d.fRsi * (worstZone.theta - settings.climate.thetaE) : undefined,
-      mould: d.fRsi !== undefined ? { fMin: worstZone.fMould, fDew: worstZone.fDew, ok, dew: d.fRsi < worstZone.fDew, zone: worstZone.label } : undefined,
-      quality: d.quality,
-      missing: d.missing,
+      cap: defCap,
+      detailKey: JUNCTION_PRESET[cls](build, defCap ?? undefined).key,
+      psi: L > 0 && Number.isFinite(H) ? H / L : undefined,
+      fRsi: coldest.fRsi,
+      thetaSi: coldest.thetaSi,
+      mould: coldest.mould,
+      quality: out.some((l) => l.quality === 'incomplete') ? 'incomplete' : out.some((l) => l.quality === 'suggested') ? 'suggested' : 'ok',
+      missing: [...missingCls],
+      count: out.length,
+      capped: out.filter((l) => l.cap).length,
+      risk: out.filter((l) => l.mould && !l.mould.ok).length,
+      variants: [...variants.values()].sort((a, b) => b.length - a.length),
     });
-    missing.push(...d.missing.map((m) => `${BRIDGE_LABEL[cls]} : ${m}`));
+    missing.push(...[...missingCls].map((m) => `${BRIDGE_LABEL[cls]} : ${m}`));
   }
   const stack = length('stack-edge');
   if (stack > 0) missing.push(`${BRIDGE_LABEL['stack-edge']} (${num(stack, 1)} m) : détail entre niveaux à dessiner (ψ inconnu)`);
@@ -310,8 +452,10 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   pushS('wall', Uwall, Uwall === undefined ? 'missing' : 'suggested', wc?.name);
   pushS('door', Udoor, 'suggested', doorFrom);
   pushS('glazing', glazingU, 'suggested', settings.glazingU ? 'Uw saisi' : 'simple vitrage 10 mm (à remplacer)');
-  for (const b of bridges)
-    postes.push({ key: b.cls, label: `${b.label}${b.cap ? ` (${capLabel(b.cap)})` : ''}`, kind: 'bridge', qty: b.length, value: b.psi, H: b.psi !== undefined ? b.psi * b.length : undefined, status: b.psi === undefined ? 'missing' : b.quality === 'ok' ? 'ok' : 'suggested' });
+  for (const b of bridges) {
+    const capNote = b.variants.length === 1 ? (b.variants[0].cap ? ` (${capLabel(b.variants[0].cap)})` : '') : ` (${b.capped} / ${b.count} capotés)`;
+    postes.push({ key: b.cls, label: `${b.label}${capNote}`, kind: 'bridge', qty: b.length, value: b.psi, H: b.psi !== undefined ? b.psi * b.length : undefined, status: b.psi === undefined ? 'missing' : b.quality === 'ok' ? 'ok' : 'suggested' });
+  }
   if (Lpose > 0) postes.push({ key: 'door-install', label: BRIDGE_LABEL['door-install'], kind: 'bridge', qty: Lpose, value: settings.door.psi, H: HdoorPose, status: 'suggested', note: 'ψ supposé' });
   if (stack > 0) postes.push({ key: 'stack-edge', label: BRIDGE_LABEL['stack-edge'], kind: 'bridge', qty: stack, status: 'missing' });
   for (const p of postes) if (p.H !== undefined && Number.isFinite(H)) p.share = p.H / H;
@@ -353,6 +497,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     U: { wall: Uwall, roof: Uroof, floor: Ufloor, door: Udoor, doorFrom, glazing: area('glazing') > 0 ? glazingU : undefined },
     postes,
     bridges,
+    locations: locResults,
     area: Atot,
     H: Number.isFinite(H) ? H : undefined,
     Umean: Umean !== undefined && Number.isFinite(Umean) ? Umean : undefined,

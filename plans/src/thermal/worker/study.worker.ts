@@ -4,6 +4,7 @@ import type { StudyRequest, StudyResponse } from './studyClient';
 import type { DetailCache } from '../core/study';
 import { runThermalStudy } from '../core/study';
 import { evaluateLevers, planToTarget } from '../core/levers';
+import { autoCaps } from '../core/caps';
 
 const cache: DetailCache = new Map();
 
@@ -12,6 +13,10 @@ self.onmessage = (ev: MessageEvent<StudyRequest>) => {
   const post = (m: StudyResponse) => (self as unknown as Worker).postMessage(m);
   try {
     if (cache.size > 400) cache.clear();
+    if (q.kind === 'caps') {
+      const a = autoCaps(q.env, q.settings, q.lib, { toTarget: q.toTarget, cache });
+      return post({ id: q.id, result: a.after, caps: a });
+    }
     const base = runThermalStudy(q.env, q.settings, q.lib, { cache });
     if (q.kind === 'run') return post({ id: q.id, result: base });
     if (q.kind === 'levers') return post({ id: q.id, result: base, levers: evaluateLevers(q.env, q.settings, q.lib, base, cache, (f) => post({ id: q.id, progress: f })) });

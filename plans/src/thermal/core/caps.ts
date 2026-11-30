@@ -1,0 +1,228 @@
+// Capots endroit par endroit (A. Pinchart 30.11.2026 : « l'étude devrait aussi dessiner automatiquement les endroits
+// où il faut capoter ») : variantes de capot par type de jonction, pose automatique là où il y a un risque de
+// moisissure / condensation (le plus petit capot qui suffit), puis — si on le demande — endroit par endroit jusqu'à
+// l'objectif U (le meilleur gain par mètre de capot, ou par prix quand ils sont saisis), quantités à fabriquer et codes
+// du plan des capots. Tout est recalculé par le moteur 2D (détails en cache). Pur.
+import type { Envelope } from './envelope';
+import type { Cap, JunctionClass } from './presets';
+import { capLabel } from './presets';
+import type { DetailCache, LocationResult, StudyResult, ThermalStudySettings } from './study';
+import { BRIDGE_LABEL, bridgeDetail, runThermalStudy } from './study';
+import type { ThermalLibrary } from '../library/merge';
+
+export const PIR_LAMBDA = 0.022;
+/**
+ * Gain minimal d'un capot posé pour l'objectif U (W/mK de ψ en moins) : en dessous, le capot ne vaut pas la pose
+ * (une rive basse déjà sans pont thermique, un capot plus épais sur un endroit déjà capoté).
+ */
+export const MIN_DPSI = 0.02;
+export const pirCap = (t: number, side: Cap['side']): Cap => ({ t, side, lambda: PIR_LAMBDA, overlap: 50 });
+
+/**
+ * Capots possibles par type de jonction, du plus simple au plus fort (ordre de la pose automatique). t = 0 côté
+ * intérieur d'une rive = remplir le canal de la rive d'isolant.
+ */
+export const CAP_VARIANTS: Record<JunctionClass, Cap[]> = {
+  'box-junction': [pirCap(40, 'inside'), pirCap(60, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both'), pirCap(60, 'both')],
+  'corner-out': [pirCap(40, 'inside'), pirCap(60, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both')],
+  'corner-in': [pirCap(40, 'inside'), pirCap(60, 'inside')],
+  'roof-edge': [pirCap(0, 'inside'), pirCap(40, 'inside'), pirCap(60, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both'), pirCap(60, 'both')],
+  'floor-edge': [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both'), pirCap(60, 'both')],
+  'roof-junction': [pirCap(0, 'inside')],
+  'floor-junction': [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both'), pirCap(60, 'both')],
+};
+
+/** Que faire quand aucun capot ne suffit (proposé dans Solutions). */
+export const UNRESOLVED_HINT: Record<JunctionClass, string> = {
+  'box-junction': 'doublage intérieur des murs, ou baisser l’humidité du local (ventilation)',
+  'corner-out': 'doublage intérieur des murs, ou baisser l’humidité du local (ventilation)',
+  'corner-in': 'doublage intérieur des murs, ou baisser l’humidité du local (ventilation)',
+  'roof-edge': 'isoler le plénum au-dessus du plafond, ou baisser l’humidité du local',
+  'floor-edge': 'isolant continu sous le plancher (sous les solives et les rives)',
+  'roof-junction': 'isoler le plénum au-dessus du plafond, ou baisser l’humidité du local',
+  'floor-junction': 'isolant continu sous le plancher (sous les solives et les rives)',
+};
+
+const RIMS = new Set<JunctionClass>(['roof-edge', 'floor-edge', 'roof-junction', 'floor-junction']);
+
+/** Libellé court d'un capot pour un type (le canal rempli d'une rive n'est pas un « capot de 0 mm »). */
+export function capText(cls: JunctionClass, cap: Cap | null | undefined): string {
+  if (!cap) return 'sans capot';
+  if (!RIMS.has(cls)) return capLabel(cap);
+  if (cap.side === 'outside') return cls === 'floor-junction' || cls === 'floor-edge' ? `capot PIR ${cap.t} mm sous la rive` : capLabel(cap);
+  if (cap.t === 0) return cls === 'roof-junction' || cls === 'floor-junction' ? 'canaux des rives remplis de PIR' : 'canal de la rive rempli de PIR';
+  if (cls === 'roof-edge') return `canal rempli + capot PIR ${cap.t} mm intérieur${cap.side === 'both' ? ' et extérieur' : ''}`;
+  if (cls === 'floor-edge') return `canal rempli + capot PIR ${cap.t} mm sous la rive`;
+  return `canaux remplis + capot PIR ${cap.t} mm sous les rives`;
+}
+
+export const sameCap = (a: Cap | null | undefined, b: Cap | null | undefined) =>
+  (!a && !b) || (!!a && !!b && a.t === b.t && a.side === b.side && a.lambda === b.lambda && a.overlap === b.overlap);
+
+/** Clé de prix d'un capot (mêmes clés que les leviers). */
+export const capPriceKey = (cap: Cap) => (cap.t === 0 ? 'canal' : `cap-${cap.t}${cap.side === 'both' ? '-both' : ''}`);
+
+/** Réglages avec un capot posé à des endroits (le capot du type ne change pas). */
+export function setCapsAt(s: ThermalStudySettings, entries: Array<{ cls: JunctionClass; id: string; cap: Cap | null | undefined }>): ThermalStudySettings {
+  const capsAt: NonNullable<ThermalStudySettings['capsAt']> = { ...(s.capsAt ?? {}) };
+  for (const { cls, id, cap } of entries) {
+    const m = { ...(capsAt[cls] ?? {}) };
+    if (cap === undefined) delete m[id];
+    else m[id] = cap;
+    capsAt[cls] = m;
+  }
+  return { ...s, capsAt };
+}
+
+/** Le même capot partout pour un type : les réglages endroit par endroit de ce type sont retirés. */
+export function setClassCap(s: ThermalStudySettings, cls: JunctionClass, cap: Cap | null): ThermalStudySettings {
+  const capsAt = { ...(s.capsAt ?? {}) };
+  delete capsAt[cls];
+  return { ...s, caps: { ...s.caps, [cls]: cap }, capsAt };
+}
+
+/** Retire tous les capots (types et endroits). */
+export const clearCaps = (s: ThermalStudySettings): ThermalStudySettings => ({ ...s, caps: {}, capsAt: {} });
+
+export interface AutoCapsResult {
+  settings: ThermalStudySettings;
+  /** endroits capotés pour la moisissure / condensation */
+  mould: Array<{ id: string; label: string; cap: Cap }>;
+  /** endroits où même le plus fort capot ne suffit pas (capot le plus fort posé) + ce qu'il reste à faire */
+  unresolved: Array<{ id: string; cls: JunctionClass; label: string; fRsi?: number; fMin: number; hint: string }>;
+  /** endroits capotés pour l'objectif U */
+  target: Array<{ id: string; label: string; cap: Cap; dH: number }>;
+  reached: boolean;
+  before: StudyResult;
+  after: StudyResult;
+}
+
+/**
+ * Capote automatiquement :
+ * 1. là où il y a un risque de moisissure ou de condensation, le premier capot de CAP_VARIANTS qui suffit (le plus
+ *    fort s'il n'y en a pas) — les autres endroits ne changent pas ; un capot déjà posé n'est jamais affaibli ;
+ * 2. avec `toTarget`, endroit par endroit, le capot qui gagne le plus par mètre posé (par prix quand tous les prix sont
+ *    saisis) jusqu'à U moyen ≤ objectif ou plus rien qui gagne au moins MIN_DPSI. Le reste de l'étude (portes, parois) ne change pas.
+ */
+export function autoCaps(env: Envelope, s0: ThermalStudySettings, lib: ThermalLibrary, opts: { toTarget?: boolean; cache?: DetailCache } = {}): AutoCapsResult {
+  const cache = opts.cache ?? new Map();
+  const run = (s: ThermalStudySettings) => runThermalStudy(env, s, lib, { cache });
+  const before = run(s0);
+  // ψ / fRsi d'un capot pour un type : un seul détail par couple (les seuils du local restent ceux de l'endroit)
+  const detail = new Map<string, { psi?: number; fRsi?: number }>();
+  const of = (cls: JunctionClass, cap: Cap) => {
+    const k = `${cls}|${JSON.stringify(cap)}`;
+    if (!detail.has(k)) {
+      const { d } = bridgeDetail(s0, lib, cls, cap, cache);
+      detail.set(k, { psi: d.psiE, fRsi: d.fRsi });
+    }
+    return detail.get(k)!;
+  };
+  const passes = (l: LocationResult, f?: number) => f !== undefined && !!l.mould && f >= l.mould.fMin && f >= l.mould.fDew;
+
+  // 1. moisissure / condensation
+  const mould: AutoCapsResult['mould'] = [];
+  const unresolved: AutoCapsResult['unresolved'] = [];
+  const fixes: Array<{ cls: JunctionClass; id: string; cap: Cap | null }> = [];
+  if (!s0.locks.bridges)
+    for (const l of before.locations.filter((x) => x.mould && !x.mould.ok)) {
+      let chosen: Cap | undefined;
+      let best: { cap: Cap; f: number } | undefined;
+      for (const cap of CAP_VARIANTS[l.cls]) {
+        if (l.cap && capStrength(cap) < capStrength(l.cap)) continue;
+        const f = of(l.cls, cap).fRsi;
+        if (f !== undefined && (!best || f > best.f)) best = { cap, f };
+        if (passes(l, f)) {
+          chosen = cap;
+          break;
+        }
+      }
+      const pick = chosen ?? best?.cap;
+      if (!pick) continue;
+      fixes.push({ cls: l.cls, id: l.id, cap: pick });
+      if (chosen) mould.push({ id: l.id, label: l.label, cap: pick });
+      else unresolved.push({ id: l.id, cls: l.cls, label: l.label, fRsi: best?.f, fMin: Math.max(l.mould!.fMin, l.mould!.fDew), hint: UNRESOLVED_HINT[l.cls] });
+    }
+  let s = setCapsAt(s0, fixes);
+  let cur = fixes.length ? run(s) : before;
+
+  // 2. objectif U (calcul incrémental : seul le ψ de l'endroit change ; recalcul complet à la fin)
+  const target: AutoCapsResult['target'] = [];
+  const goal = s.target.value;
+  if (opts.toTarget && !s.locks.bridges && cur.H !== undefined && cur.area > 0) {
+    const prices = s.prices;
+    const allPriced = Object.values(CAP_VARIANTS).flat().every((c) => prices[capPriceKey(c)] !== undefined);
+    let H = cur.H;
+    const state = new Map(cur.locations.map((l) => [l.id, { l, cap: l.cap, psi: l.psi }]));
+    const entries: Array<{ cls: JunctionClass; id: string; cap: Cap }> = [];
+    for (let guard = 0; guard < 2000 && H / cur.area > goal + 1e-9; guard++) {
+      let best: { id: string; cap: Cap; psi: number; dH: number; score: number } | undefined;
+      for (const [id, st] of state) {
+        if (st.psi === undefined) continue;
+        for (const cap of CAP_VARIANTS[st.l.cls]) {
+          if (st.cap && capStrength(cap) <= capStrength(st.cap)) continue;
+          const p = of(st.l.cls, cap).psi;
+          if (p === undefined) continue;
+          if (!(st.psi - p >= MIN_DPSI)) continue;
+          const dH = (st.psi - p) * st.l.length;
+          const price = prices[capPriceKey(cap)];
+          const score = allPriced && price !== undefined ? dH / Math.max(1e-9, price * st.l.length) : dH / st.l.length;
+          if (!best || score > best.score + 1e-12 || (Math.abs(score - best.score) <= 1e-12 && dH > best.dH)) best = { id, cap, psi: p, dH, score };
+        }
+      }
+      if (!best) break;
+      const st = state.get(best.id)!;
+      H -= best.dH;
+      st.cap = best.cap;
+      st.psi = best.psi;
+      const k = entries.findIndex((e) => e.id === best!.id);
+      if (k >= 0) entries.splice(k, 1);
+      entries.push({ cls: st.l.cls, id: best.id, cap: best.cap });
+      const t = target.findIndex((e) => e.id === best!.id);
+      const prevDH = t >= 0 ? target[t].dH : 0;
+      if (t >= 0) target.splice(t, 1);
+      target.push({ id: best.id, label: st.l.label, cap: best.cap, dH: prevDH + best.dH });
+    }
+    if (entries.length) {
+      s = setCapsAt(s, entries);
+      cur = run(s);
+    }
+  }
+  return { settings: s, mould, unresolved, target, reached: cur.Umean !== undefined && cur.Umean <= goal + 1e-9, before, after: cur };
+}
+
+/** Classement grossier des capots (pour ne jamais en retirer : un capot posé n'est remplacé que par un plus fort). */
+export function capStrength(c: Cap): number {
+  return (c.side === 'both' ? 2 : 1) * (c.t || 20) + (c.side === 'outside' ? 1 : 0);
+}
+
+export interface CapCode {
+  code: string;
+  cls: JunctionClass;
+  cap: Cap;
+  text: string;
+  /** endroits, longueur totale (m) */
+  count: number;
+  length: number;
+  ids: string[];
+}
+
+/** Codes du plan des capots (C1, C2…) : un par type de jonction et par capot, dans l'ordre des types. */
+export function capCodes(locations: Array<Pick<LocationResult, 'id' | 'cls' | 'cap' | 'length'>>): CapCode[] {
+  const out: CapCode[] = [];
+  const order = Object.keys(CAP_VARIANTS) as JunctionClass[];
+  for (const cls of order) {
+    for (const l of locations.filter((x) => x.cls === cls && x.cap)) {
+      let c = out.find((x) => x.cls === cls && sameCap(x.cap, l.cap));
+      if (!c) {
+        c = { code: '', cls, cap: l.cap as Cap, text: `${BRIDGE_LABEL[cls]} — ${capText(cls, l.cap)}`, count: 0, length: 0, ids: [] };
+        out.push(c);
+      }
+      c.count++;
+      c.length += l.length;
+      c.ids.push(l.id);
+    }
+  }
+  out.forEach((c, i) => (c.code = `C${i + 1}`));
+  return out;
+}

@@ -214,6 +214,8 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
     return m ? m.y[1] - m.y[0] : 0;
   };
   let doors = 0;
+  /** longueur de chaque côté de box qui donne dehors (mm) : rives et murs */
+  const openLen = new Map<string, number>();
 
   // ─── murs, portes, vitrages ───
   for (const s of topo.sides) {
@@ -230,6 +232,7 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
       else covered += j.overlap;
     }
     const open = Math.max(0, s.length - covered - coveredUnheated);
+    openLen.set(s.id, open);
     let openings = 0;
     if (open > 1) {
       for (const e of s.elements) {
@@ -321,25 +324,31 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
       for (const c of corners(loop, hole)) {
         if (c.kind === 'out') outerCorners++;
         else innerCorners++;
-        bridges.push({ id: `L${L}:${Math.round(c.at[0])},${Math.round(c.at[1])}`, cls: c.kind === 'out' ? 'corner-out' : 'corner-in', length: h / 1000, modules: [], label: `Angle ${c.kind === 'out' ? 'sortant' : 'rentrant'} (niveau ${L})`, at: c.at });
+        // box qui touchent l'angle (local le plus exigeant pour le contrôle de moisissure)
+        const near = atLevel.filter((m) => m.outline.some((q) => len(q, c.at) < 150) || inConvex(c.at, m.outline, -150)).map((m) => m.id);
+        bridges.push({ id: `L${L}:${Math.round(c.at[0])},${Math.round(c.at[1])}`, cls: c.kind === 'out' ? 'corner-out' : 'corner-in', length: h / 1000, modules: near, label: `Angle ${c.kind === 'out' ? 'sortant' : 'rentrant'} (${near.join(' / ') || `niveau ${L}`})`, at: c.at });
       }
     }
-    const top = atLevel.filter((m) => !m.above.some((i) => !unheated.has(i)));
-    for (const { loop } of unionContours(top.map((m) => m.outline))) {
-      const p = perimeter(loop) / 1000;
-      loops.push({ level: L, kind: 'rive-haute', loop, perimeter: p });
-      bridges.push({ id: `rive-haute:${L}:${loops.length}`, cls: 'roof-edge', length: p, modules: top.map((m) => m.id), label: `Rive haute (niveau ${L})`, at: loop[0] });
-    }
-    const bottom = atLevel.filter((m) => !m.below.some((i) => !unheated.has(i)));
-    for (const { loop } of unionContours(bottom.map((m) => m.outline))) {
-      const p = perimeter(loop) / 1000;
-      loops.push({ level: L, kind: 'rive-basse', loop, perimeter: p });
-      bridges.push({ id: `rive-basse:${L}:${loops.length}`, cls: 'floor-edge', length: p, modules: bottom.map((m) => m.id), label: `Rive basse (niveau ${L})`, at: loop[0] });
-    }
-    const stacked = atLevel.filter((m) => m.below.some((i) => !unheated.has(i)));
-    for (const { loop } of unionContours(stacked.map((m) => m.outline))) {
-      bridges.push({ id: `etage:${L}:${loops.length}`, cls: 'stack-edge', length: perimeter(loop) / 1000, modules: stacked.map((m) => m.id), label: `Jonction entre niveaux (niveau ${L} sur ${L - 1})`, at: loop[0] });
-    }
+    // contours pour le dessin
+    for (const [kind, list] of [
+      ['rive-haute', atLevel.filter((m) => !m.above.some((i) => !unheated.has(i)))],
+      ['rive-basse', atLevel.filter((m) => !m.below.some((i) => !unheated.has(i)))],
+    ] as Array<[EnvelopeLoop['kind'], typeof atLevel]>)
+      for (const { loop } of unionContours(list.map((m) => m.outline))) loops.push({ level: L, kind, loop, perimeter: perimeter(loop) / 1000 });
+  }
+  // rives et jonctions entre niveaux : côté par côté (on capote là où il le faut, box par box)
+  for (const s of topo.sides) {
+    const m = mod.get(s.moduleId);
+    const open = openLen.get(s.id) ?? 0;
+    if (!m || unheated.has(m.id) || open <= 1) continue;
+    const seg: [P2, P2] = [s.a, s.b];
+    const mid: P2 = [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
+    const side = `${s.kind === 'long' ? 'grand' : 'petit'} côté ${s.label}`;
+    if (!m.above.some((i) => !unheated.has(i)))
+      bridges.push({ id: `rive-haute:${s.id}`, cls: 'roof-edge', length: open / 1000, modules: [m.id], label: `Rive haute ${m.id} (${side})`, at: mid, segment: seg });
+    if (!m.below.some((i) => !unheated.has(i)))
+      bridges.push({ id: `rive-basse:${s.id}`, cls: 'floor-edge', length: open / 1000, modules: [m.id], label: `Rive basse ${m.id} (${side})`, at: mid, segment: seg });
+    else bridges.push({ id: `etage:${s.id}`, cls: 'stack-edge', length: open / 1000, modules: [m.id], label: `Jonction entre niveaux ${m.id} (${side})`, at: mid, segment: seg });
   }
   if (levels.length > 1) warnings.push('Installation sur plusieurs niveaux : la jonction entre niveaux n’a pas encore de détail calculé (à dessiner), et le contour des rives est une approximation.');
   if (topo.modules.some((m) => unheated.has(m.id)) && !surfaces.some((s) => s.b !== undefined)) warnings.push('Box non chauffées : aucune paroi commune avec une box chauffée trouvée.');

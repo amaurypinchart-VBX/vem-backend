@@ -158,6 +158,47 @@ check('détail du capot ouvert (calcul 2D)', (await page.getByTestId('detail-psi
 await page.screenshot({ path: SHOTS + 'thermal-study-detail.png' });
 await page.getByTestId('detail-close').click();
 await page.screenshot({ path: SHOTS + 'thermal-study-parts.png', fullPage: true });
+// capots : l'étude pose et dessine les capots endroit par endroit
+await page.getByTestId('thermal-step-caps').click();
+await page.getByTestId('caps-card').waitFor();
+check('plan des capots dessiné', (await page.getByTestId('caps-plan').count()) === 1);
+const riskTxt = await page.getByTestId('caps-risk').textContent();
+check(`endroits à risque signalés : « ${riskTxt} »`, /risque/.test(riskTxt));
+await page.getByTestId('caps-auto').click();
+await page.getByTestId('caps-auto-summary').waitFor({ timeout: 300000 });
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+console.log('   ', (await page.getByTestId('caps-auto-summary').textContent()).slice(0, 220));
+const codes = await page.locator('[data-testid^="caps-code-C"]').count();
+check(`capots posés là où il y a un risque : ${codes} code(s) dans « Capots à fabriquer »`, codes >= 1);
+// les angles avaient « capot partout » : la vue façades montre les endroits capotés en vert
+await page.getByTestId('caps-view-facade').click();
+const capped = await page.locator('[data-testid="caps-plan"] [data-state="capped"]').count();
+check(`endroits capotés dessinés sur le plan : ${capped}`, capped >= 1);
+await page.locator('[data-testid="caps-plan"] [data-loc]').first().dispatchEvent('click');
+await page.getByTestId('caps-location').waitFor();
+check('clic sur un endroit : son calcul et son capot', (await page.getByTestId('caps-location').textContent()).includes('ψ'));
+const before = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+await page.getByTestId('caps-location-select').selectOption('none');
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+const after = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+check(`« sans capot » à cet endroit : U moyen ${before} → ${after}`, after >= before);
+await page.getByTestId('caps-auto-target').click();
+await page.waitForFunction(() => document.querySelector('[data-testid="caps-auto-summary"]')?.textContent?.includes('de plus pour l’objectif'), null, { timeout: 300000 });
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+const uT = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+check(`capots jusqu’à l’objectif : U moyen ${uT} < ${after}`, uT < after);
+await page.screenshot({ path: SHOTS + 'thermal-study-caps.png', fullPage: true });
+const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.getByTestId('caps-pdf').click()]);
+const pdfPath = SHOTS + 'plan-des-capots.pdf';
+await dl.saveAs(pdfPath);
+const { statSync } = await import('node:fs');
+check(`plan des capots PDF A3 téléchargé (${statSync(pdfPath).size} octets)`, statSync(pdfPath).size > 5000);
+await page.getByTestId('caps-pdf-lang').selectOption('de');
+const [dl2] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.getByTestId('caps-pdf').click()]);
+await dl2.saveAs(SHOTS + 'plan-des-capots-de.pdf');
+const pdfDe = (await import('node:fs')).readFileSync(SHOTS + 'plan-des-capots-de.pdf');
+check('plan des capots en allemand (titre « Plan der Dämmkappen »)', pdfDe.includes(Buffer.from('Plan der D', 'utf16le').swap16()));
 // bilan
 await page.getByTestId('thermal-step-bilan').click();
 check('bilan : ce qui pèse le plus', (await page.getByTestId('pareto').locator('tr').count()) >= 4);

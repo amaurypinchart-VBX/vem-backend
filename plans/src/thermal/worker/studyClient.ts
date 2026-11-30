@@ -5,21 +5,26 @@ import type { DetailCache, StudyResult, ThermalStudySettings } from '../core/stu
 import { runThermalStudy } from '../core/study';
 import type { LeverResult, Plan } from '../core/levers';
 import { evaluateLevers, planToTarget } from '../core/levers';
+import type { AutoCapsResult } from '../core/caps';
+import { autoCaps } from '../core/caps';
 import type { ThermalLibrary } from '../library/merge';
 
 export interface StudyRequest {
   id: number;
-  kind: 'run' | 'levers' | 'plan';
+  kind: 'run' | 'levers' | 'plan' | 'caps';
   env: Envelope;
   settings: ThermalStudySettings;
   lib: ThermalLibrary;
   mode?: 'impact' | 'price';
+  /** capots : aussi jusqu'à l'objectif U */
+  toTarget?: boolean;
 }
 export interface StudyResponse {
   id: number;
   result?: StudyResult;
   levers?: LeverResult[];
   plan?: Plan;
+  caps?: AutoCapsResult;
   progress?: number;
   error?: string;
 }
@@ -27,6 +32,7 @@ export interface StudyAnswer {
   result: StudyResult;
   levers?: LeverResult[];
   plan?: Plan;
+  caps?: AutoCapsResult;
 }
 
 let worker: Worker | null = null;
@@ -43,7 +49,7 @@ function getWorker(): Worker | null {
       if (!p) return;
       if (ev.data.progress !== undefined && !ev.data.result) return p.progress?.(ev.data.progress);
       pending.delete(ev.data.id);
-      if (ev.data.result) p.resolve({ result: ev.data.result, levers: ev.data.levers, plan: ev.data.plan });
+      if (ev.data.result) p.resolve({ result: ev.data.result, levers: ev.data.levers, plan: ev.data.plan, caps: ev.data.caps });
       else p.reject(new Error(ev.data.error ?? 'calcul impossible'));
     };
   }
@@ -55,10 +61,14 @@ export function studyAsync(
   env: Envelope,
   settings: ThermalStudySettings,
   lib: ThermalLibrary,
-  opts: { mode?: 'impact' | 'price'; progress?: (f: number) => void } = {},
+  opts: { mode?: 'impact' | 'price'; progress?: (f: number) => void; toTarget?: boolean } = {},
 ): Promise<StudyAnswer> {
   const w = getWorker();
   if (!w) {
+    if (kind === 'caps') {
+      const a = autoCaps(env, settings, lib, { toTarget: opts.toTarget, cache: inlineCache });
+      return Promise.resolve({ result: a.after, caps: a });
+    }
     const result = runThermalStudy(env, settings, lib, { cache: inlineCache });
     if (kind === 'run') return Promise.resolve({ result });
     if (kind === 'levers') return Promise.resolve({ result, levers: evaluateLevers(env, settings, lib, result, inlineCache) });
@@ -72,6 +82,6 @@ export function studyAsync(
     }
   return new Promise((resolve, reject) => {
     pending.set(id, { kind, resolve, reject, progress: opts.progress });
-    w.postMessage({ id, kind, env, settings, lib, mode: opts.mode } satisfies StudyRequest);
+    w.postMessage({ id, kind, env, settings, lib, mode: opts.mode, toTarget: opts.toTarget } satisfies StudyRequest);
   });
 }

@@ -5,7 +5,7 @@
 // quand les prix sont saisis). Plan pour atteindre l'objectif : leviers ajoutés un à un, recalculés ensemble. Pur.
 import type { Envelope } from './envelope';
 import type { Cap, JunctionClass } from './presets';
-import { capLabel } from './presets';
+import { CAP_VARIANTS, PIR_LAMBDA, capPriceKey, capStrength, capText, setClassCap } from './caps';
 import type { DetailCache, StudyResult, ThermalStudySettings } from './study';
 import { BRIDGE_LABEL, DOOR_CLASSES, runThermalStudy } from './study';
 import type { ThermalLibrary } from '../library/merge';
@@ -42,16 +42,16 @@ export interface LeverResult {
   mouldFixed: number;
 }
 
-const PIR = 0.022;
+const PIR = PIR_LAMBDA;
 /** Vitrages : classes de performance (Uw, W/m²K) à demander au fournisseur — pas des produits. */
 export const GLAZING_CLASSES = [2.8, 1.6, 1.1, 0.8];
-const pirCap = (t: number, side: Cap['side']): Cap => ({ t, side, lambda: PIR, overlap: 50 });
 
 export function applyLever(s: ThermalStudySettings, l: Pick<Lever, 'change'>): ThermalStudySettings {
   return typeof l.change === 'function' ? l.change(s) : { ...s, ...l.change };
 }
 
-const withCap = (cls: JunctionClass, cap: Cap) => (s: ThermalStudySettings): ThermalStudySettings => ({ ...s, caps: { ...s.caps, [cls]: cap } });
+/** Le même capot sur tous les endroits du type (les réglages endroit par endroit de ce type sont retirés). */
+const withCap = (cls: JunctionClass, cap: Cap) => (s: ThermalStudySettings): ThermalStudySettings => setClassCap(s, cls, cap);
 
 /** Leviers possibles pour l'étude telle qu'elle est (verrous respectés). */
 export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: StudyResult, lib: ThermalLibrary): Lever[] {
@@ -60,30 +60,23 @@ export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: St
   const len = (c: JunctionClass) => s.overrides.lengths?.[c] ?? env.lengths[c] ?? 0;
   const area = (e: 'wall' | 'roof' | 'floor' | 'door') => s.overrides.areas?.[e] ?? env.totals[e];
   if (!locks.bridges) {
-    const caps: Array<[JunctionClass, Cap[]]> = [
-      ['box-junction', [pirCap(40, 'inside'), pirCap(60, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside')]],
-      ['corner-out', [pirCap(40, 'inside'), pirCap(60, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside')]],
-      ['corner-in', [pirCap(40, 'inside'), pirCap(60, 'inside')]],
-      ['roof-edge', [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both')]],
-      ['floor-edge', [pirCap(40, 'outside'), pirCap(60, 'outside')]],
-      ['roof-junction', [pirCap(0, 'inside')]],
-      ['floor-junction', [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside')]],
-    ];
+    const caps = Object.entries(CAP_VARIANTS) as Array<[JunctionClass, Cap[]]>;
     for (const [cls, list] of caps) {
       const L = len(cls);
       if (!(L > 0)) continue;
       for (const cap of list) {
-        const cur = s.caps[cls];
-        if (cur && cur.side === cap.side && cur.t >= cap.t) continue;
+        // déjà posé partout (ou plus fort) : rien à gagner
+        const here = base.locations.filter((l) => l.cls === cls);
+        if (here.length && here.every((l) => l.cap && capStrength(l.cap) >= capStrength(cap))) continue;
         const fill = cap.t === 0;
         out.push({
           id: `cap:${cls}:${cap.side}:${cap.t}`,
           group: `cap:${cls}`,
           element: 'bridges',
-          label: `${BRIDGE_LABEL[cls]} : ${fill ? 'remplir le canal de la rive de PIR' : capLabel(cap)}`,
+          label: `${BRIDGE_LABEL[cls]} : ${capText(cls, cap)} (partout)`,
           qty: L,
           unit: 'm',
-          priceKey: fill ? 'canal' : `cap-${cap.t}${cap.side === 'both' ? '-both' : ''}`,
+          priceKey: capPriceKey(cap),
           priceLabel: fill ? 'Remplissage du canal de rive en PIR (par m)' : `Capot PIR ${cap.t} mm${cap.side === 'both' ? ' + canal' : ''} posé (par m)`,
           change: withCap(cls, cap),
         });
@@ -190,12 +183,12 @@ const strip = (l: Lever): Omit<Lever, 'change'> => {
 };
 
 function evaluate(env: Envelope, s: ThermalStudySettings, lib: ThermalLibrary, base: StudyResult, l: Lever, cache: DetailCache): LeverResult {
-  const r = runThermalStudy(env, applyLever(s, l), lib, { cache, fast: true });
+  const r = runThermalStudy(env, applyLever(s, l), lib, { cache });
   const dH = (base.H ?? NaN) - (r.H ?? NaN);
   const price = s.prices[l.priceKey];
   const cost = price !== undefined && price >= 0 ? price * l.qty : undefined;
-  const bad = new Set(base.bridges.filter((b) => b.mould && !b.mould.ok).map((b) => b.cls));
-  const mouldFixed = r.bridges.filter((b) => bad.has(b.cls) && b.mould?.ok).length;
+  const bad = new Set(base.locations.filter((l) => l.mould && !l.mould.ok).map((l) => l.id));
+  const mouldFixed = r.locations.filter((l) => bad.has(l.id) && l.mould?.ok).length;
   return {
     lever: strip(l),
     dH,

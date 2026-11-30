@@ -15,6 +15,7 @@ Spec : `docs/thermique/PROMPT_Etude_Thermique.md` (A. Pinchart, 30.11.2026). Cod
 | T5 | Bilan H_T, U moyen, R équivalent, objectif, verdict, ce qui pèse le plus | ✅ 30.11.2026 (plan 2D coloré ; 3D colorée à faire) |
 | T6 | Moisissure / condensation par local (fRsi vs fRsi,min, mois froid / θe de calcul) | ✅ en partie (Glaser mensuel à faire) |
 | T7 | Solutions (capots PIR, doublage, isolant sous plancher, panneau de toiture, portes, vitrages, autres parois), verrous, prix, classement importance / prix, plan pour atteindre l'objectif, « Appliquer » | ✅ 30.11.2026 |
+| T7b | **Capots endroit par endroit, décidés et dessinés par l'étude** : chaque poteau, angle, côté de rive, jonction de toit / plancher a son capot ; « 🪄 Capoter là où il y a un risque » (le plus petit capot qui suffit, seulement là) ; « 🎯 … et jusqu'à l'objectif U » ; plan cliquable (étape 3 « Capots ») ; quantités à fabriquer (C1, C2…) ; plan des capots PDF A3 FR / EN / DE | ✅ 30.11.2026 |
 | T8 | Rapport PDF FR / DE / EN + Excel | à faire |
 | T9 | IA (identification, fiches), 3D χ, extension SketchUp | à faire |
 
@@ -35,9 +36,17 @@ Spec : `docs/thermique/PROMPT_Etude_Thermique.md` (A. Pinchart, 30.11.2026). Cod
 
 Exemple (rangée de 14 box + 6 box tournées, comme le cœur de Berne, sans portes ni vitrages dessinés, 32 m² de portes saisis) : U moyen ≈ 0,63 W/m²K ; jonctions de poteaux 22 %, plancher (solives acier) 21 %, rive haute 15 %, toiture 14 %. Plan par importance : doublage PIR 80 (poteaux compris) → isolant continu 80 sous le plancher → capot PIR sur la rive haute → panneau de toiture 100 ⇒ 0,19. Toit et plancher verrouillés : 0,38 au mieux avec les seuls murs et capots.
 
-## Extension SketchUp (T9, proposition)
+## Réponses du 30.11.2026 (2e série) et ce qui en a été fait
 
-Dans SketchUp, clic droit : « Zone : chauffée / non chauffée / usage » sur une Viewbox ; « Capoter ce poteau / cette rive (PIR 40 / 60, intérieur / extérieur) » ; « Paroi type… » sur un mur ; export dans le manifest (`thermalSchemaVersion`) ⇒ l'étude reprend ces choix au lieu des réglages par type de jonction. Utile surtout pour capoter seulement certains poteaux (ceux des douches, par exemple) et pour les modèles sans catégories (DAE bruts comme Berne).
+1. **Plénum** au-dessus du plafond : « pas chauffé, ça sera la même chaleur que le bâtiment en dessous » ⇒ air intérieur à la température du local (c'était déjà le modèle de la rive haute).
+2. **Paroi des solives** : 3 mm (déjà dans `BUILD_VIEWBOX`).
+3. **Sous le plancher** : « isolant 100 mm, plinthe ouverte » ⇒ lu comme le PIR 100 entre les solives, dessous à l'air extérieur (plinthe ouverte). Si c'est un isolant **en plus**, continu sous les solives : régler « PIR continu sous le plancher » = 100 (étape 2) — la jonction de plancher entre box passe alors sans risque (fRsi 0,93).
+4. **« L'étude devrait dessiner automatiquement les endroits où il faut capoter »** (plutôt que l'extension SketchUp) ⇒ fait dans l'étude (T7b) :
+   - l'enveloppe donne chaque endroit (`core/envelope.ts` : poteaux de jonction aux deux bouts, angles avec leurs box, rives haute / basse **côté par côté**, jonctions de toit / plancher) ; `settings.capsAt[type][endroit]` = capot de cet endroit (absent = capot du type, `null` = sans capot) ; ψ, H et contrôle de moisissure **par endroit**, contre le local le plus exigeant des box de cet endroit (`StudyResult.locations`) ;
+   - `core/caps.ts` `autoCaps` : 1) chaque endroit à risque reçoit la première variante de `CAP_VARIANTS` qui suffit (sinon la plus forte, et ce qu'il reste à faire : doublage, isolant continu sous le plancher…), les autres endroits ne bougent pas ; 2) sur demande, capots endroit par endroit (gain par mètre, ou par prix quand ils sont saisis ; un capot qui gagne moins de 0,02 W/mK n'est jamais posé) jusqu'à l'objectif ;
+   - rive haute : nouveau capot intérieur en L (canal rempli + PIR contre le bout des ailes jusqu'à l'isolant de toiture, retour de 50 mm sur le mur) — fRsi 0,05–0,40 → 0,87, ψ 0,84 → −0,01 ; jonction de plancher : canaux remplis + capot sous les rives (fRsi 0,40 → 0,61 : ne suffit pas pour un bureau à 0 °C de mois froid ⇒ isolant continu sous le plancher) ;
+   - plan des capots : étape 3 « Capots » (vues façades par niveau / toiture / plancher, vert = capot, rouge = risque, clic = calcul + capot de l'endroit), PDF A3 (`thermal/report/capPlan.tsx`) FR / EN / DE.
+   - L'extension SketchUp n'est plus nécessaire pour ça ; elle resterait utile pour **remettre les capots dans le modèle** (calques par code C1, C2…) et pour les DAE sans catégories.
 
 ## Ce qui est fait (T1–T2)
 
