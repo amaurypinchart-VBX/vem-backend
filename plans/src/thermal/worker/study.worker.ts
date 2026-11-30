@@ -1,0 +1,23 @@
+// Worker de l'étude thermique : bilan, solutions, plan (core/study.ts, core/levers.ts). Les calculs 2D des détails
+// restent en cache dans le Worker d'une demande à l'autre (clé = contenu du détail).
+import type { StudyRequest, StudyResponse } from './studyClient';
+import type { DetailCache } from '../core/study';
+import { runThermalStudy } from '../core/study';
+import { evaluateLevers, planToTarget } from '../core/levers';
+
+const cache: DetailCache = new Map();
+
+self.onmessage = (ev: MessageEvent<StudyRequest>) => {
+  const q = ev.data;
+  const post = (m: StudyResponse) => (self as unknown as Worker).postMessage(m);
+  try {
+    if (cache.size > 400) cache.clear();
+    const base = runThermalStudy(q.env, q.settings, q.lib, { cache });
+    if (q.kind === 'run') return post({ id: q.id, result: base });
+    if (q.kind === 'levers') return post({ id: q.id, result: base, levers: evaluateLevers(q.env, q.settings, q.lib, base, cache, (f) => post({ id: q.id, progress: f })) });
+    const plan = planToTarget(q.env, q.settings, q.lib, q.mode ?? 'impact', cache);
+    return post({ id: q.id, result: base, plan: { ...plan } });
+  } catch (e) {
+    post({ id: q.id, error: (e as Error).message });
+  }
+};

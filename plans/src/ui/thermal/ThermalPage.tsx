@@ -1,0 +1,1018 @@
+// Onglet « 🌡 Étude thermique » d'un modèle analysé (T3–T7). Étapes : 1 Enveloppe & locaux (ce que l'app a compris du
+// modèle : murs, toitures, planchers, portes, contour, jonctions ; usage et conditions de chaque box ; climat) ·
+// 2 Parois, portes & ponts (paroi des murs, construction Viewbox du toit et du plancher, portes, chaque type de pont
+// thermique avec son ψ calculé en 2D, son contrôle de moisissure et son capot éventuel) · 3 Bilan (U moyen vs
+// objectif, ce qui pèse le plus, porte nécessaire) · 4 Solutions (verrous, prix, leviers classés par importance ou par
+// prix, plan pour atteindre l'objectif, « Appliquer »). Calculs dans un Worker ; enregistrement automatique (2 s).
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { LoadedScene } from '../../scene/loadedScene';
+import type { ModelVersion } from '../../api/vem';
+import { PROJECT_ID, vem } from '../../api/vem';
+import { SEED_CATALOGUE } from '../../loading/library/catalogue';
+import { buildTopology } from '../../loading/topology/build';
+import type { Envelope, EnvelopeElement, BridgeClass } from '../../thermal/core/envelope';
+import { buildEnvelope } from '../../thermal/core/envelope';
+import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study';
+import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, withLining } from '../../thermal/core/study';
+import type { LeverResult, Plan } from '../../thermal/core/levers';
+import { applyLever } from '../../thermal/core/levers';
+import type { Cap, JunctionClass } from '../../thermal/core/presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, capLabel } from '../../thermal/core/presets';
+import type { UseKey, ZoneSetting } from '../../thermal/core/zones';
+import { USE_SOURCE, ZONE_USES, fRsiMin, useOf, zoneConditions } from '../../thermal/core/zones';
+import { VERDICT_LABEL } from '../../thermal/core/records';
+import { fmtNumber } from '../../thermal/core/units';
+import type { DetailSpec } from '../../thermal/core/detail';
+import { studyAsync } from '../../thermal/worker/studyClient';
+import { useThermalLibrary } from './useThermalLibrary';
+import type { ThermalLibrary } from '../../thermal/library/merge';
+import { DetailEditor } from './DetailEditor';
+import { Records } from './ConstructionsPanel';
+
+type Step = 'envelope' | 'parts' | 'bilan' | 'solutions';
+const STEPS: Array<[Step, string]> = [
+  ['envelope', '1 Enveloppe & locaux'],
+  ['parts', '2 Parois, portes & ponts'],
+  ['bilan', '3 Bilan'],
+  ['solutions', '4 Solutions'],
+];
+const USE_COLOR: Record<UseKey, string> = {
+  bureau: '#3b82f6',
+  reunion: '#6366f1',
+  vestiaire: '#14b8a6',
+  douche: '#06b6d4',
+  sport: '#f59e0b',
+  stockage: '#64748b',
+  technique: '#94a3b8',
+  autre: '#a855f7',
+};
+const BRIDGE_COLOR: Record<BridgeClass, string> = {
+  'box-junction': '#f97316',
+  'corner-out': '#ef4444',
+  'corner-in': '#eab308',
+  'roof-edge': '#e11d48',
+  'floor-edge': '#8b5cf6',
+  'roof-junction': '#fb7185',
+  'floor-junction': '#a78bfa',
+  'stack-edge': '#f43f5e',
+  'door-install': '#22c55e',
+};
+const CAP_OPTIONS: Record<JunctionClass, Array<Cap | null>> = (() => {
+  const c = (t: number, side: Cap['side']): Cap => ({ t, side, lambda: 0.022, overlap: 50 });
+  const posts = [null, c(40, 'inside'), c(60, 'inside'), c(40, 'outside'), c(60, 'outside'), c(40, 'both')];
+  return {
+    'box-junction': posts,
+    'corner-out': posts,
+    'corner-in': [null, c(40, 'inside'), c(60, 'inside')],
+    'roof-edge': [null, c(0, 'inside'), c(40, 'outside'), c(60, 'outside'), c(40, 'both'), c(60, 'both')],
+    'floor-edge': [null, c(0, 'inside'), c(40, 'outside'), c(60, 'outside')],
+    'roof-junction': [null, c(0, 'inside')],
+    'floor-junction': [null, c(0, 'inside'), c(40, 'outside'), c(60, 'outside')],
+  };
+})();
+const capText = (c: Cap | null) => (!c ? 'sans capot' : c.t === 0 ? 'canal rempli de PIR' : capLabel(c));
+const capId = (c: Cap | null) => (c ? `${c.side}:${c.t}` : '');
+const n2 = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
+
+interface Props {
+  scene: LoadedScene;
+  model?: ModelVersion;
+  active: boolean;
+  framesVersion: number;
+}
+
+/** Réglages enregistrés relus (champs inconnus ignorés, valeurs par défaut sinon). */
+function loadSettings(raw: Record<string, unknown> | undefined): ThermalStudySettings {
+  const d = defaultSettings();
+  if (!raw || raw.version !== 1) return d;
+  const r = raw as unknown as Partial<ThermalStudySettings>;
+  return { ...d, ...r, build: r.build ?? d.build, door: { ...d.door, ...(r.door ?? {}) }, climate: { ...d.climate, ...(r.climate ?? {}) }, target: { ...d.target, ...(r.target ?? {}) }, overrides: r.overrides ?? {}, locks: r.locks ?? {}, prices: r.prices ?? {}, caps: r.caps ?? {}, zones: r.zones ?? {} };
+}
+
+export function ThermalPage({ scene, model, active, framesVersion }: Props) {
+  const state = useThermalLibrary();
+  const { lib } = state;
+  const [step, setStep] = useState<Step>('envelope');
+  const [studyId, setStudyId] = useState<string | null>(null);
+  const [settings, setSettings] = useState<ThermalStudySettings>(defaultSettings);
+  const [loaded, setLoaded] = useState(!model);
+  const [result, setResult] = useState<StudyResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+  const [levers, setLevers] = useState<LeverResult[] | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [searching, setSearching] = useState<string>('');
+  const [detail, setDetail] = useState<DetailSpec | null>(null);
+  const firstSave = useRef(true);
+
+  // étude de cette version du modèle (créée au besoin, réglages repris de la dernière étude du projet)
+  useEffect(() => {
+    if (!model) return;
+    let alive = true;
+    (async () => {
+      try {
+        const studies = await vem.thermalStudies(PROJECT_ID);
+        let st = studies.find((x) => x.modelVersionId === model.id) ?? null;
+        if (!st) {
+          const prev = studies[0];
+          const base = loadSettings(prev?.settings);
+          st = await vem.createThermalStudy(PROJECT_ID, { modelVersionId: model.id, settings: { ...base, zones: {} } as unknown as Record<string, unknown> });
+        }
+        if (!alive) return;
+        setStudyId(st.id);
+        setSettings(loadSettings(st.settings));
+      } catch (e) {
+        setError(`Étude non chargée : ${(e as Error).message}`);
+      } finally {
+        if (alive) setLoaded(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [model]);
+
+  const catMap = useMemo(() => new Map(SEED_CATALOGUE.map((c) => [c.ref, c])), []);
+  const topology = useMemo(
+    () => buildTopology({ index: scene.index, frames: scene.frames, catalogue: catMap }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scene, framesVersion, catMap],
+  );
+  const nodeHeight = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const n of scene.index.nodes) if (n.bboxMm) m.set(n.id, n.bboxMm[4] - n.bboxMm[1]);
+    return m;
+  }, [scene]);
+  const unheated = useMemo(() => new Set(Object.entries(settings.zones).filter(([, z]) => z.heated === false).map(([id]) => id)), [settings.zones]);
+  const env: Envelope = useMemo(() => buildEnvelope(topology, { elementHeight: (id) => nodeHeight.get(id), unheated }), [topology, nodeHeight, unheated]);
+
+  // bilan recalculé 0,5 s après un changement
+  useEffect(() => {
+    if (!loaded || !active) return;
+    let alive = true;
+    setBusy(true);
+    const t = setTimeout(() => {
+      studyAsync('run', env, settings, lib)
+        .then((a) => {
+          if (!alive) return;
+          setResult(a.result);
+          setBusy(false);
+          setError('');
+        })
+        .catch((e: Error) => {
+          if (!alive || e.message === 'remplacé') return;
+          setBusy(false);
+          setError(e.message);
+        });
+    }, 500);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [env, settings, lib, loaded, active]);
+  // les solutions ne valent que pour les réglages où elles ont été cherchées
+  useEffect(() => {
+    setLevers(null);
+    setPlan(null);
+  }, [env, settings]);
+
+  // enregistrement automatique
+  useEffect(() => {
+    if (!studyId || !loaded) return;
+    if (firstSave.current) {
+      firstSave.current = false;
+      return;
+    }
+    const t = setTimeout(async () => {
+      try {
+        const summary = result
+          ? { Umean: result.Umean, H: result.H, area: result.area, verdict: result.verdict, target: settings.target.value, inputKey: result.inputKey, at: new Date().toISOString() }
+          : {};
+        await vem.saveThermalStudy(studyId, { settings: settings as unknown as Record<string, unknown>, resultsSummary: summary });
+        setSaved('✓ Enregistré');
+      } catch (e) {
+        setSaved(`Non enregistré : ${(e as Error).message}`);
+      }
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [settings, result, studyId, loaded]);
+
+  const set = (f: (s: ThermalStudySettings) => ThermalStudySettings) => setSettings((s) => f(s));
+  const setZone = (id: string, patch: Partial<ZoneSetting>) =>
+    set((s) => {
+      const cur: ZoneSetting = s.zones[id] ?? { use: 'bureau', heated: true };
+      return { ...s, zones: { ...s.zones, [id]: { ...cur, ...patch } } };
+    });
+
+  const search = async (kind: 'levers' | 'plan', mode: 'impact' | 'price' = 'impact') => {
+    setSearching(kind === 'levers' ? 'Évaluation de chaque solution…' : 'Recherche du plan…');
+    try {
+      const a = await studyAsync(kind, env, settings, lib, { mode, progress: (f) => setSearching(`Évaluation des solutions… ${Math.round(f * 100)} %`) });
+      if (kind === 'levers') setLevers(a.levers ?? []);
+      else setPlan(a.plan ?? null);
+    } catch (e) {
+      if ((e as Error).message !== 'remplacé') setError((e as Error).message);
+    } finally {
+      setSearching('');
+    }
+  };
+
+  const stepState = (k: Step) => {
+    if (!result) return '·';
+    if (k === 'bilan') return result.verdict === 'ok' ? '✔' : result.verdict === 'limit' ? '⚠' : '✖';
+    if (k === 'parts') return result.missing.length ? '✖' : result.bridges.some((b) => b.mould && !b.mould.ok) ? '⚠' : '✔';
+    if (k === 'envelope') return env.warnings.length ? '⚠' : '✔';
+    return '·';
+  };
+
+  if (!loaded) return <div className="card"><div className="card-body">Chargement de l’étude thermique…</div></div>;
+
+  return (
+    <div data-testid="thermal-page">
+      <div className="row" style={{ marginBottom: 10 }}>
+        <nav className="tabs">
+          {STEPS.map(([k, l]) => (
+            <button key={k} className={`tab ${step === k ? 'active' : ''}`} onClick={() => setStep(k)} data-testid={`thermal-step-${k}`}>
+              {l} <span style={{ opacity: 0.7 }}>{stepState(k)}</span>
+            </button>
+          ))}
+        </nav>
+        <div style={{ flex: 1 }} />
+        {result && <Headline r={result} target={settings.target.value} busy={busy} />}
+        <span className="hint">{saved}</span>
+      </div>
+      {error && <div className="error-box" style={{ marginBottom: 8 }}>{error}</div>}
+
+      {step === 'envelope' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(320px, 2fr)', gap: 12 }} className="thermal-split">
+          <div className="card">
+            <div className="card-head">
+              <h2>Ce que l’app a compris du modèle</h2>
+            </div>
+            <div className="card-body">
+              <EnvelopePlan env={env} topology={topology} zones={settings.zones} />
+              <div className="hint" style={{ marginTop: 6 }}>
+                {env.counts.modules} box chauffées · {env.counts.levels} niveau(x) · {env.counts.facadeJunctions} jonctions de box en façade · {env.counts.outerCorners} angles sortants ·{' '}
+                {env.counts.innerCorners} angles rentrants · {env.counts.doors} portes dessinées. Dimensions extérieures.
+              </div>
+              {env.warnings.map((w) => (
+                <div key={w} className="warning" style={{ marginTop: 6 }}>⚠ {w}</div>
+              ))}
+              <Quantities env={env} settings={settings} set={set} />
+            </div>
+          </div>
+          <div className="card">
+            <div className="card-head">
+              <h2>Locaux et climat</h2>
+            </div>
+            <div className="card-body">
+              <Climate settings={settings} set={set} />
+              <table className="list" style={{ marginTop: 10 }} data-testid="zones">
+                <thead>
+                  <tr>
+                    <th>Box</th>
+                    <th>Usage</th>
+                    <th>Chauffée</th>
+                    <th>θi (°C)</th>
+                    <th>HR (%)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {topology.modules.map((m) => {
+                    const z = settings.zones[m.id];
+                    const c = zoneConditions(z);
+                    return (
+                      <tr key={m.id}>
+                        <td>
+                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: USE_COLOR[c.use], marginRight: 4 }} />
+                          {m.id}
+                        </td>
+                        <td>
+                          <select value={c.use} onChange={(e) => setZone(m.id, { use: e.target.value as UseKey, theta: undefined, rh: undefined })} data-testid={`zone-${m.id}-use`}>
+                            {ZONE_USES.map((u) => (
+                              <option key={u.key} value={u.key}>
+                                {u.label}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <input type="checkbox" checked={z?.heated !== false} onChange={(e) => setZone(m.id, { heated: e.target.checked })} />
+                        </td>
+                        <td>
+                          <input type="number" style={{ width: 60 }} value={c.theta} onChange={(e) => setZone(m.id, { theta: Number(e.target.value) })} />
+                        </td>
+                        <td>
+                          <input type="number" style={{ width: 60 }} value={Math.round(c.rh * 100)} onChange={(e) => setZone(m.id, { rh: Number(e.target.value) / 100 })} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="row" style={{ marginTop: 6 }}>
+                <span className="hint">Toutes les box :</span>
+                <select
+                  onChange={(e) => {
+                    const use = e.target.value as UseKey;
+                    if (!use) return;
+                    set((s) => ({ ...s, zones: Object.fromEntries(topology.modules.map((m) => [m.id, { use, heated: s.zones[m.id]?.heated ?? true }])) }));
+                    e.target.value = '';
+                  }}
+                  defaultValue=""
+                  style={{ width: 'auto' }}
+                >
+                  <option value="">— usage —</option>
+                  {ZONE_USES.map((u) => (
+                    <option key={u.key} value={u.key}>
+                      {u.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="hint" style={{ marginTop: 6 }}>{USE_SOURCE}.</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {step === 'parts' && (
+        <div style={{ display: 'grid', gap: 12 }}>
+          <BuildCard settings={settings} set={set} result={result} lib={lib} />
+          <DoorsCard settings={settings} set={set} result={result} env={env} />
+          <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](withLining(settings.build, settings.lining), cap ?? undefined))} />
+        </div>
+      )}
+
+      {step === 'bilan' && result && <BilanCard r={result} settings={settings} set={set} env={env} />}
+
+      {step === 'solutions' && result && (
+        <SolutionsCard
+          r={result}
+          settings={settings}
+          set={set}
+          levers={levers}
+          plan={plan}
+          searching={searching}
+          onSearch={search}
+          onApply={(change) => set((s) => applyLever(s, { change }))}
+          onApplyPlan={(p) => set(() => ({ ...p.settings }))}
+        />
+      )}
+
+      {detail && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 50, overflow: 'auto', padding: 20 }}>
+          <div style={{ maxWidth: 1100, margin: '0 auto' }}>
+            <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 6 }}>
+              <span className="hint" style={{ flex: 1, color: '#fff' }}>
+                Détail calculé pour l’étude (modifiable ici pour essayer ; les modifications ne sont pas gardées dans l’étude).
+              </span>
+              <button className="btn" onClick={() => setDetail(null)} data-testid="detail-close">
+                ✕ Fermer
+              </button>
+            </div>
+            <DetailEditor key={detail.key} lib={lib} draft={detail} setDraft={(f) => setDetail((d) => (d ? f(d) : d))} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Headline({ r, target, busy }: { r: StudyResult; target: number; busy: boolean }) {
+  return (
+    <span className={`badge ${r.verdict === 'ok' ? 'ok' : r.verdict === 'limit' ? 'orange' : 'ko'}`} style={{ fontSize: 13, padding: '4px 10px' }} data-testid="thermal-headline">
+      U moyen {n2(r.Umean, 3)} / objectif {n2(target, 2)} W/m²K · {VERDICT_LABEL[r.verdict]}
+      {busy ? ' · calcul…' : ''}
+    </span>
+  );
+}
+
+function EnvelopePlan({ env, topology, zones }: { env: Envelope; topology: ReturnType<typeof buildTopology>; zones: Record<string, ZoneSetting> }) {
+  const pts = topology.modules.flatMap((m) => m.outline);
+  if (!pts.length) return <div className="hint">Aucune Viewbox dans le modèle.</div>;
+  const x0 = Math.min(...pts.map((p) => p[0])) - 1500;
+  const x1 = Math.max(...pts.map((p) => p[0])) + 1500;
+  const y0 = Math.min(...pts.map((p) => p[1])) - 1500;
+  const y1 = Math.max(...pts.map((p) => p[1])) + 1500;
+  const W = x1 - x0;
+  const H = y1 - y0;
+  const sw = Math.max(W, H) / 400;
+  const side = new Map(topology.sides.map((s) => [s.id, s]));
+  return (
+    <svg viewBox={`${x0} ${y0} ${W} ${H}`} style={{ width: '100%', maxHeight: 460, background: '#0c0e12', borderRadius: 6 }} data-testid="thermal-plan">
+      {topology.modules.map((m) => {
+        const z = zoneConditions(zones[m.id]);
+        const heated = zones[m.id]?.heated !== false;
+        const c = m.outline.reduce((a, p) => [a[0] + p[0] / m.outline.length, a[1] + p[1] / m.outline.length], [0, 0]);
+        return (
+          <g key={m.id}>
+            <polygon points={m.outline.map((p) => p.join(',')).join(' ')} fill={heated ? USE_COLOR[z.use] : '#334155'} fillOpacity={heated ? 0.35 : 0.2} stroke="#475569" strokeWidth={sw} strokeDasharray={heated ? undefined : `${sw * 4} ${sw * 3}`} />
+            <text x={c[0]} y={c[1]} fontSize={Math.max(W, H) / 60} fill="#e2e8f0" textAnchor="middle" dominantBaseline="middle">
+              {m.id}
+            </text>
+          </g>
+        );
+      })}
+      {env.surfaces
+        .filter((s) => s.element === 'wall' && s.sideId && s.b === undefined)
+        .map((s) => {
+          const sd = side.get(s.sideId as string);
+          return sd ? <line key={s.id} x1={sd.a[0]} y1={sd.a[1]} x2={sd.b[0]} y2={sd.b[1]} stroke="#38bdf8" strokeWidth={sw * 4} strokeOpacity={0.7} /> : null;
+        })}
+      {env.bridges
+        .filter((b) => b.segment)
+        .map((b) => (
+          <line key={b.id} x1={b.segment![0][0]} y1={b.segment![0][1]} x2={b.segment![1][0]} y2={b.segment![1][1]} stroke={BRIDGE_COLOR[b.cls]} strokeWidth={sw * 2.5} strokeDasharray={`${sw * 6} ${sw * 4}`} />
+        ))}
+      {env.bridges
+        .filter((b) => b.cls === 'box-junction' || b.cls === 'corner-out' || b.cls === 'corner-in' || b.cls === 'door-install')
+        .map((b) => (
+          <circle key={b.id} cx={b.at[0]} cy={b.at[1]} r={sw * (b.cls === 'door-install' ? 6 : 9)} fill={BRIDGE_COLOR[b.cls]} stroke="#000" strokeWidth={sw} />
+        ))}
+      <g fontSize={Math.max(W, H) / 70}>
+        {(['box-junction', 'corner-out', 'corner-in', 'roof-junction', 'door-install'] as BridgeClass[]).map((k, i) => (
+          <g key={k} transform={`translate(${x0 + W * 0.02}, ${y0 + H * 0.04 + i * (Math.max(W, H) / 45)})`}>
+            <circle r={sw * 8} fill={BRIDGE_COLOR[k]} />
+            <text x={sw * 14} dominantBaseline="middle" fill="#cbd5e1">
+              {BRIDGE_LABEL[k]}
+            </text>
+          </g>
+        ))}
+        <g transform={`translate(${x0 + W * 0.02}, ${y0 + H * 0.04 + 5 * (Math.max(W, H) / 45)})`}>
+          <rect x={-sw * 8} y={-sw * 3} width={sw * 16} height={sw * 6} fill="#38bdf8" />
+          <text x={sw * 14} dominantBaseline="middle" fill="#cbd5e1">
+            Murs extérieurs
+          </text>
+        </g>
+      </g>
+    </svg>
+  );
+}
+
+function Quantities({ env, settings, set }: { env: Envelope; settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void }) {
+  const areas: EnvelopeElement[] = ['wall', 'roof', 'floor', 'door', 'glazing'];
+  const lens: BridgeClass[] = ['box-junction', 'corner-out', 'corner-in', 'roof-edge', 'floor-edge', 'roof-junction', 'floor-junction', 'stack-edge', 'door-install'];
+  const row = (key: string, label: string, detected: number, value: number | undefined, unit: string, onSet: (v: number | undefined) => void) => (
+    <tr key={key}>
+      <td>{label}</td>
+      <td style={{ textAlign: 'right' }}>{fmtNumber(detected, 1)}</td>
+      <td>
+        <input type="number" step={0.1} style={{ width: 90 }} value={value ?? ''} placeholder="modèle" onChange={(e) => onSet(e.target.value === '' ? undefined : Number(e.target.value))} data-testid={`qty-${key}`} />
+      </td>
+      <td className="hint">{unit}</td>
+    </tr>
+  );
+  return (
+    <table className="list" style={{ marginTop: 10 }} data-testid="quantities">
+      <thead>
+        <tr>
+          <th>Quantité</th>
+          <th style={{ textAlign: 'right' }}>Modèle</th>
+          <th>Saisie</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {areas.map((e) =>
+          row(e, ELEMENT_LABEL[e], env.totals[e], settings.overrides.areas?.[e], 'm²', (v) =>
+            set((s) => ({ ...s, overrides: { ...s.overrides, areas: { ...s.overrides.areas, [e]: v } } })),
+          ),
+        )}
+        {lens.map((c) =>
+          row(c, BRIDGE_LABEL[c], env.lengths[c] ?? 0, settings.overrides.lengths?.[c], 'm', (v) =>
+            set((s) => ({ ...s, overrides: { ...s.overrides, lengths: { ...s.overrides.lengths, [c]: v } } })),
+          ),
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+function Climate({ settings, set }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void }) {
+  const c = settings.climate;
+  const upd = (patch: Partial<typeof c>) =>
+    set((s) => ({ ...s, climate: { ...s.climate, ...patch, source: patch.thetaE !== undefined || patch.thetaEMould !== undefined ? 'saisi dans l’étude' : s.climate.source } }));
+  return (
+    <div>
+      <div className="row">
+        <label style={{ flex: 1, minWidth: 140 }}>
+          Lieu
+          <input type="text" value={c.place} onChange={(e) => upd({ place: e.target.value })} data-testid="climate-place" />
+        </label>
+        <label style={{ width: 120 }}>
+          θe de calcul (°C)
+          <input type="number" value={c.thetaE} onChange={(e) => upd({ thetaE: Number(e.target.value) })} data-testid="climate-thetaE" />
+        </label>
+        <label style={{ width: 150 }}>
+          Mois le plus froid (°C)
+          <input type="number" value={c.thetaEMould ?? c.thetaE} onChange={(e) => upd({ thetaEMould: Number(e.target.value) })} data-testid="climate-thetaEMould" />
+        </label>
+      </div>
+      <div className="hint" style={{ marginTop: 4 }}>
+        {c.source}. Le U et le R ne dépendent pas du climat ; θe de calcul sert à la condensation, la moyenne du mois le plus froid au risque de moisissure (EN ISO 13788).
+      </div>
+    </div>
+  );
+}
+
+function BuildCard({ settings, set, result, lib }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; result: StudyResult | null; lib: ThermalLibrary }) {
+  const b = settings.build;
+  const walls = [...lib.constructions.values()].filter((c) => c.element === 'wall');
+  const setB = (f: (x: typeof b) => typeof b) => set((s) => ({ ...s, build: f(s.build) }));
+  const num = (v: number, onChange: (n: number) => void, testid?: string, w = 70) => (
+    <input type="number" style={{ width: w }} value={v} onChange={(e) => onChange(Number(e.target.value))} data-testid={testid} />
+  );
+  return (
+    <div className="card" data-testid="build-card">
+      <div className="card-head">
+        <h2>Parois</h2>
+        <div style={{ flex: 1 }} />
+        <button className="btn small" onClick={() => setB(() => BUILD_VIEWBOX)} title="Construction décrite le 30.11.2026">
+          ↺ Viewbox standard
+        </button>
+      </div>
+      <div className="card-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14 }}>
+        <div>
+          <b>Murs</b> — U = {n2(result?.U.wall, 3)} W/m²K
+          <select value={settings.wall} onChange={(e) => set((s) => ({ ...s, wall: e.target.value }))} style={{ marginTop: 4 }} data-testid="wall-construction">
+            {walls.map((c) => (
+              <option key={c.key} value={c.key}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <label className="row" style={{ marginTop: 6 }}>
+            Doublage intérieur PIR (mm)
+            {num(settings.lining?.t ?? 0, (t) => set((s) => ({ ...s, lining: t > 0 ? { t, lambda: 0.022 } : undefined })), 'lining-t')}
+          </label>
+          <div className="hint">Les détails des jonctions utilisent un panneau de {b.wall.t} mm (âme λ {fmtNumber(b.wall.core, 3)}) posé à {b.wall.recess} mm de la face extérieure.</div>
+        </div>
+        <div>
+          <b>Toiture</b> — U = {n2(result?.U.roof, 3)} W/m²K <span className="hint">(gîtes acier comprises, calcul 2D)</span>
+          <div className="row" style={{ marginTop: 4 }}>
+            PIR entre gîtes {num(b.roof.ins.t, (t) => setB((x) => ({ ...x, roof: { ...x.roof, ins: { ...x.roof.ins, t, name: `PIR ${t} mm` } } })), 'roof-ins')} mm
+          </div>
+          <div className="row" style={{ marginTop: 4 }}>
+            Panneau dessus {num(b.roof.panel.t, (t) => setB((x) => ({ ...x, roof: { ...x.roof, panel: { ...x.roof.panel, t, name: `Panneau sandwich ${t}` } } })), 'roof-panel')} mm · gîtes C{' '}
+            {b.roof.joist.b} × {b.roof.joist.h} × {b.roof.joist.t} tous les {num(b.roof.joist.spacing, (v) => setB((x) => ({ ...x, roof: { ...x.roof, joist: { ...x.roof.joist, spacing: v } } })), undefined, 80)} mm
+          </div>
+        </div>
+        <div>
+          <b>Plancher</b> — U = {n2(result?.U.floor, 3)} W/m²K <span className="hint">(solives acier comprises, calcul 2D, dessous à l’air extérieur)</span>
+          <div className="row" style={{ marginTop: 4 }}>
+            {b.floor.board.name} · PIR entre solives {num(b.floor.ins.t, (t) => setB((x) => ({ ...x, floor: { ...x.floor, ins: { ...x.floor.ins, t, name: `PIR ${t} mm` } } })), 'floor-ins')} mm
+          </div>
+          <div className="row" style={{ marginTop: 4 }}>
+            Solives {num(b.floor.joist.b, (v) => setB((x) => ({ ...x, floor: { ...x.floor, joist: { ...x.floor.joist, b: v } } })), undefined, 60)} ×{' '}
+            {num(b.floor.joist.h, (v) => setB((x) => ({ ...x, floor: { ...x.floor, joist: { ...x.floor.joist, h: v } } })), 'floor-joist-h', 60)} mm, entraxe{' '}
+            {num(b.floor.joist.spacing, (v) => setB((x) => ({ ...x, floor: { ...x.floor, joist: { ...x.floor.joist, spacing: v } } })), undefined, 80)} mm
+          </div>
+          <div className="row" style={{ marginTop: 4 }}>
+            PIR continu sous le plancher{' '}
+            {num(b.floor.under?.t ?? 0, (t) => setB((x) => ({ ...x, floor: { ...x.floor, under: t > 0 ? { t, lambda: 0.022, material: 'PIR-022', name: `PIR ${t} mm sous le plancher` } : undefined } })), 'floor-under')} mm
+          </div>
+        </div>
+        <div className="hint" style={{ gridColumn: '1 / -1' }}>
+          Rives {b.rim.name}, poteaux {b.post.b} × {b.post.b} × {b.post.t} vides, {b.postJoint.name.toLowerCase()} entre les poteaux de deux box. Source : {b.source.ref}.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DoorsCard({ settings, set, result, env }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; result: StudyResult | null; env: Envelope }) {
+  const d = settings.door;
+  const A = settings.overrides.areas?.door ?? env.totals.door;
+  const needed = result?.doorNeeded;
+  return (
+    <div className="card" data-testid="doors-card">
+      <div className="card-head">
+        <h2>Portes et vitrages ({fmtNumber(A, 1)} m² de portes)</h2>
+      </div>
+      <div className="card-body">
+        <div className="row">
+          <label className="row">
+            <input type="radio" checked={d.mode === 'recommended'} onChange={() => set((s) => ({ ...s, door: { ...s.door, mode: 'recommended' } }))} data-testid="door-recommended" />
+            Porte conseillée par l’outil
+          </label>
+          <label className="row">
+            <input type="radio" checked={d.mode === 'class'} onChange={() => set((s) => ({ ...s, door: { ...s.door, mode: 'class', U: s.door.U ?? 1.3 } }))} data-testid="door-class" />
+            Classe
+            <select value={d.mode === 'class' ? d.U : ''} disabled={d.mode !== 'class'} onChange={(e) => set((s) => ({ ...s, door: { ...s.door, U: Number(e.target.value) } }))} style={{ width: 'auto' }}>
+              {DOOR_CLASSES.map((u) => (
+                <option key={u} value={u}>
+                  U ≤ {fmtNumber(u, 1)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="row">
+            <input type="radio" checked={d.mode === 'custom'} onChange={() => set((s) => ({ ...s, door: { ...s.door, mode: 'custom', U: s.door.U ?? 2 } }))} data-testid="door-custom" />
+            Ma porte : U =
+            <input type="number" step={0.1} style={{ width: 70 }} value={d.mode === 'custom' ? (d.U ?? '') : ''} disabled={d.mode !== 'custom'} onChange={(e) => set((s) => ({ ...s, door: { ...s.door, U: Number(e.target.value) } }))} data-testid="door-u" />
+            W/m²K
+          </label>
+          <label className="row">
+            ψ de pose
+            <input type="number" step={0.01} style={{ width: 70 }} value={d.psi} onChange={(e) => set((s) => ({ ...s, door: { ...s.door, psi: Number(e.target.value) } }))} />
+            W/mK
+          </label>
+        </div>
+        {(settings.overrides.areas?.glazing ?? env.totals.glazing) > 0 && (
+          <div className="row" style={{ marginTop: 8 }}>
+            <b>Vitrages ({fmtNumber(settings.overrides.areas?.glazing ?? env.totals.glazing, 1)} m²)</b> Uw =
+            <input
+              type="number"
+              step={0.1}
+              style={{ width: 80 }}
+              value={settings.glazingU ?? ''}
+              placeholder={fmtNumber(result?.U.glazing ?? 5.56, 2)}
+              onChange={(e) => set((s) => ({ ...s, glazingU: e.target.value === '' ? undefined : Number(e.target.value) }))}
+              data-testid="glazing-u"
+            />
+            W/m²K <span className="hint">(vide = simple vitrage 10 mm calculé)</span>
+          </div>
+        )}
+        <div style={{ marginTop: 8 }} data-testid="door-needed">
+          {needed === undefined ? (
+            <span className="hint">Aucune porte dans le modèle (saisis la surface à l’étape 1 s’il en faut).</span>
+          ) : needed < 0 ? (
+            <span className="badge ko">Même une porte parfaite ne suffit pas : le reste de l’enveloppe dépasse déjà l’objectif (voir Solutions).</span>
+          ) : (
+            <span className={`badge ${needed >= 0.8 ? 'ok' : 'orange'}`}>
+              Pour atteindre U moyen ≤ {fmtNumber(settings.target.value, 2)}, il faut des portes de U ≤ {fmtNumber(needed, 2)} W/m²K (le reste inchangé).
+            </span>
+          )}
+          <span className="hint" style={{ marginLeft: 8 }}>
+            Retenu : U {n2(result?.U.door, 2)} — {result?.U.doorFrom}.
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BridgesCard({
+  settings,
+  set,
+  result,
+  onDetail,
+}: {
+  settings: ThermalStudySettings;
+  set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
+  result: StudyResult | null;
+  onDetail: (cls: JunctionClass, cap: Cap | null) => void;
+}) {
+  return (
+    <div className="card" data-testid="bridges-card">
+      <div className="card-head">
+        <h2>Ponts thermiques (calcul 2D EN ISO 10211, dimensions extérieures)</h2>
+      </div>
+      <div className="card-body">
+        <table className="list">
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th style={{ textAlign: 'right' }}>Longueur (m)</th>
+              <th style={{ textAlign: 'right' }}>ψ (W/mK)</th>
+              <th style={{ textAlign: 'right' }}>H (W/K)</th>
+              <th>Moisissure / condensation</th>
+              <th>Capot / isolation</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {(result?.bridges ?? []).map((b) => (
+              <tr key={b.cls} data-testid={`bridge-${b.cls}`}>
+                <td>{b.label}</td>
+                <td style={{ textAlign: 'right' }}>{fmtNumber(b.length, 1)}</td>
+                <td style={{ textAlign: 'right' }}>{n2(b.psi, 3)}</td>
+                <td style={{ textAlign: 'right' }}>{b.psi !== undefined ? fmtNumber(b.psi * b.length, 1) : '—'}</td>
+                <td>
+                  {b.mould ? (
+                    <span className={`badge ${b.mould.ok ? 'ok' : 'ko'}`} title={`fRsi ${n2(b.fRsi, 2)} ; minimum ${n2(b.mould.fMin, 2)} pour « ${b.mould.zone} » (surface ≤ 80 % HR)`}>
+                      {b.mould.ok ? '✔' : b.mould.dew ? '💧 condensation' : '⚠ moisissure'} · fRsi {n2(b.fRsi, 2)} / {n2(b.mould.fMin, 2)} · θsi {n2(b.thetaSi, 1)} °C
+                    </span>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td>
+                  <select
+                    value={capId(settings.caps[b.cls] ?? null)}
+                    onChange={(e) => {
+                      const c = CAP_OPTIONS[b.cls].find((x) => capId(x) === e.target.value) ?? null;
+                      set((s) => ({ ...s, caps: { ...s.caps, [b.cls]: c } }));
+                    }}
+                    data-testid={`cap-${b.cls}`}
+                  >
+                    {CAP_OPTIONS[b.cls].map((c) => (
+                      <option key={capId(c)} value={capId(c)}>
+                        {capText(c)}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <button className="btn small" onClick={() => onDetail(b.cls, b.cap)} data-testid={`bridge-detail-${b.cls}`}>
+                    📐 Détail
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!result && <div className="hint">Calcul en cours…</div>}
+        <div className="hint" style={{ marginTop: 6 }}>
+          Contrôle de moisissure : facteur de température fRsi (Rsi 0,25) comparé au minimum du local le plus exigeant (humidité de surface ≤ 80 %, EN ISO 13788). Les capots PIR (λ 0,022) entourent les poteaux ou
+          les rives ; « canal rempli » = le canal de la rive rempli de PIR. Le détail s’ouvre pour vérifier le dessin et le champ de températures.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BilanCard({ r, settings, set, env }: { r: StudyResult; settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; env: Envelope }) {
+  const max = Math.max(...r.postes.map((p) => p.H ?? 0), 1);
+  const bridgesH = r.postes.filter((p) => p.kind === 'bridge').reduce((s, p) => s + (p.H ?? 0), 0);
+  void env;
+  return (
+    <div style={{ display: 'grid', gap: 12 }} data-testid="bilan">
+      <div className="card">
+        <div className="card-head">
+          <h2>Objectif</h2>
+        </div>
+        <div className="card-body">
+          <div className="row">
+            U moyen de l’enveloppe, ponts thermiques compris ≤
+            <input type="number" step={0.01} style={{ width: 80 }} value={settings.target.value} onChange={(e) => set((s) => ({ ...s, target: { ...s.target, value: Number(e.target.value), source: 'saisi dans l’étude' } }))} data-testid="target" />
+            W/m²K <span className="hint">({settings.target.source})</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 10 }}>
+            <div className={`stat ${r.verdict === 'ok' ? '' : 'bad'}`} data-testid="bilan-umean">
+              <div className="v" style={{ fontSize: 24 }}>{n2(r.Umean, 3)}</div>
+              <div className="l">U moyen (W/m²K) — {VERDICT_LABEL[r.verdict]}</div>
+            </div>
+            <div className="stat">
+              <div className="v">{r.Umean ? fmtNumber(1 / r.Umean, 2) : '—'}</div>
+              <div className="l">R équivalent = 1 / U (m²K/W, Rsi + Rse compris)</div>
+            </div>
+            <div className="stat">
+              <div className="v">{n2(r.H, 0)}</div>
+              <div className="l">H_T (W/K) sur {fmtNumber(r.area, 0)} m²</div>
+            </div>
+            <div className="stat">
+              <div className="v">{r.H ? `${Math.round((bridgesH / r.H) * 100)} %` : '—'}</div>
+              <div className="l">part des ponts thermiques</div>
+            </div>
+          </div>
+          {r.missing.length > 0 && <div className="warning blocking" style={{ marginTop: 8 }}>⛔ Il manque : {r.missing.join(' ; ')}</div>}
+          {r.toVerify.length > 0 && <div className="warning" style={{ marginTop: 8 }}>🟠 À vérifier (verdict au mieux « limite ») : {r.toVerify.join(' ; ')}</div>}
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-head">
+          <h2>Ce qui pèse le plus</h2>
+        </div>
+        <div className="card-body">
+          <table className="list" data-testid="pareto">
+            <tbody>
+              {r.postes.map((p) => (
+                <tr key={p.key}>
+                  <td style={{ width: '34%' }}>
+                    {p.label}
+                    {p.note && <div className="hint">{p.note}</div>}
+                  </td>
+                  <td style={{ width: '18%' }} className="hint">
+                    {fmtNumber(p.qty, 1)} {p.kind === 'surface' ? 'm²' : 'm'} × {p.kind === 'surface' ? 'U' : 'ψ'} {n2(p.value, 3)}
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ height: 12, width: `${Math.max(0, ((p.H ?? 0) / max) * 100)}%`, background: p.kind === 'bridge' ? '#f97316' : '#38bdf8', borderRadius: 3 }} />
+                      <span>{p.H !== undefined ? `${fmtNumber(p.H, 1)} W/K` : '—'}</span>
+                      <span className="hint">{p.share !== undefined ? `${Math.round(p.share * 100)} %` : ''}</span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <Records records={r.records} />
+          <div className="hint" style={{ marginTop: 8 }}>Non vérifié : {r.notVerified.join(' · ')}.</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SolutionsCard({
+  r,
+  settings,
+  set,
+  levers,
+  plan,
+  searching,
+  onSearch,
+  onApply,
+  onApplyPlan,
+}: {
+  r: StudyResult;
+  settings: ThermalStudySettings;
+  set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
+  levers: LeverResult[] | null;
+  plan: Plan | null;
+  searching: string;
+  onSearch: (k: 'levers' | 'plan', mode?: 'impact' | 'price') => void;
+  onApply: (change: Partial<ThermalStudySettings> | ((s: ThermalStudySettings) => ThermalStudySettings)) => void;
+  onApplyPlan: (p: Plan) => void;
+}) {
+  const [sort, setSort] = useState<'impact' | 'price'>('impact');
+  const list = levers ? [...levers].sort((a, b) => (sort === 'price' ? (a.costPerWK ?? Infinity) - (b.costPerWK ?? Infinity) || b.dH - a.dH : b.dH - a.dH)) : null;
+  const priceKeys = levers ? [...new Map(levers.map((l) => [l.lever.priceKey, l.lever])).values()] : [];
+  const cur = settings.currency;
+  const lockLabel: Record<string, string> = { walls: 'Murs', roof: 'Toiture', floor: 'Plancher', doors: 'Portes', bridges: 'Ponts thermiques (capots)' };
+  return (
+    <div style={{ display: 'grid', gap: 12 }} data-testid="solutions">
+      <div className="card">
+        <div className="card-head">
+          <h2>Qu’est-ce que je peux changer ?</h2>
+        </div>
+        <div className="card-body">
+          <div className="row">
+            <span className="hint">Je ne peux pas toucher :</span>
+            {Object.entries(lockLabel).map(([k, l]) => (
+              <label key={k} className="row" style={{ gap: 4 }}>
+                <input type="checkbox" checked={!!settings.locks[k as keyof ThermalStudySettings['locks']]} onChange={(e) => set((s) => ({ ...s, locks: { ...s.locks, [k]: e.target.checked } }))} data-testid={`lock-${k}`} />
+                {l}
+              </label>
+            ))}
+          </div>
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="btn primary" disabled={!!searching} onClick={() => onSearch('levers')} data-testid="levers-search">
+              🔎 Chercher les solutions
+            </button>
+            <button className="btn" disabled={!!searching} onClick={() => onSearch('plan', 'impact')} data-testid="plan-impact">
+              🎯 Plan pour atteindre l’objectif (par importance)
+            </button>
+            <button className="btn" disabled={!!searching} onClick={() => onSearch('plan', 'price')} data-testid="plan-price">
+              💰 Plan le moins cher
+            </button>
+            {searching && <span className="hint">{searching}</span>}
+          </div>
+          <div className="hint" style={{ marginTop: 6 }}>
+            U moyen actuel {n2(r.Umean, 3)} W/m²K, objectif {fmtNumber(settings.target.value, 2)}. Chaque solution est recalculée en entier (détails 2D compris) ; le plan les ajoute une à une et recalcule tout.
+          </div>
+        </div>
+      </div>
+      {plan && (
+        <div className="card" data-testid="plan">
+          <div className="card-head">
+            <h2>Plan proposé</h2>
+            <div style={{ flex: 1 }} />
+            <button className="btn primary small" onClick={() => onApplyPlan(plan)} data-testid="plan-apply">
+              ✔ Appliquer ce plan
+            </button>
+          </div>
+          <div className="card-body">
+            <ol style={{ paddingLeft: 18 }}>
+              {plan.steps.map((s, i) => (
+                <li key={i} style={{ marginBottom: 4 }}>
+                  {s.lever.label} → U moyen {n2(s.Umean, 3)}
+                  {s.cost !== undefined ? ` · ${fmtNumber(s.cost, 0)} ${cur}` : ''}
+                </li>
+              ))}
+            </ol>
+            <div className={`badge ${plan.reached ? 'ok' : 'ko'}`}>
+              {plan.reached ? `Objectif atteint : U moyen ${n2(plan.Umean, 3)}` : `Objectif pas atteint avec ce qui peut être changé (U moyen ${n2(plan.Umean, 3)}) — enlève un verrou ou ajoute une solution`}
+              {plan.cost !== undefined ? ` · ${fmtNumber(plan.cost, 0)} ${cur}${plan.priceMissing ? ' + postes sans prix' : ''}` : ''}
+            </div>
+          </div>
+        </div>
+      )}
+      {list && (
+        <div className="card" data-testid="levers">
+          <div className="card-head">
+            <h2>Solutions une par une</h2>
+            <div style={{ flex: 1 }} />
+            <label className="row">
+              Classer par
+              <select value={sort} onChange={(e) => setSort(e.target.value as 'impact')} style={{ width: 'auto' }} data-testid="levers-sort">
+                <option value="impact">importance (W/K gagnés)</option>
+                <option value="price">prix par W/K gagné</option>
+              </select>
+            </label>
+          </div>
+          <div className="card-body">
+            <table className="list">
+              <thead>
+                <tr>
+                  <th>Solution</th>
+                  <th style={{ textAlign: 'right' }}>Gain (W/K)</th>
+                  <th style={{ textAlign: 'right' }}>U moyen après</th>
+                  <th style={{ textAlign: 'right' }}>Quantité</th>
+                  <th style={{ textAlign: 'right' }}>Coût</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((l) => (
+                  <tr key={l.lever.id} data-testid={`lever-${l.lever.id}`}>
+                    <td>
+                      {l.lever.label}
+                      {l.mouldFixed > 0 && <span className="badge ok" style={{ marginLeft: 6 }}>règle {l.mouldFixed} risque de moisissure</span>}
+                      {l.reaches && <span className="badge ok" style={{ marginLeft: 6 }}>atteint l’objectif seul</span>}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>{fmtNumber(l.dH, 1)}</td>
+                    <td style={{ textAlign: 'right' }}>{n2(l.Umean, 3)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {fmtNumber(l.lever.qty, l.lever.unit === 'pièce' ? 0 : 1)} {l.lever.unit}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>{l.cost !== undefined ? `${fmtNumber(l.cost, 0)} ${cur}` : <span className="hint">prix ?</span>}</td>
+                    <td>
+                      <button
+                        className="btn small"
+                        onClick={() => {
+                          const full = LEVER_CHANGE(l, settings);
+                          if (full) onApply(full);
+                        }}
+                        data-testid={`lever-apply-${l.lever.id}`}
+                      >
+                        Appliquer
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {priceKeys.length > 0 && (
+              <details style={{ marginTop: 10 }} open={sort === 'price'}>
+                <summary className="hint" style={{ cursor: 'pointer' }}>
+                  Prix unitaires ({cur}) — à saisir pour classer par prix
+                </summary>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 6, marginTop: 6 }}>
+                  {priceKeys.map((p) => (
+                    <label key={p.priceKey} className="row" style={{ justifyContent: 'space-between' }}>
+                      <span>{p.priceLabel}</span>
+                      <input
+                        type="number"
+                        style={{ width: 90 }}
+                        value={settings.prices[p.priceKey] ?? ''}
+                        onChange={(e) => set((s) => ({ ...s, prices: { ...s.prices, [p.priceKey]: e.target.value === '' ? (undefined as unknown as number) : Number(e.target.value) } }))}
+                        data-testid={`price-${p.priceKey}`}
+                      />
+                    </label>
+                  ))}
+                  <label className="row">
+                    Devise
+                    <select value={cur} onChange={(e) => set((s) => ({ ...s, currency: e.target.value as 'CHF' }))} style={{ width: 'auto' }}>
+                      <option value="CHF">CHF</option>
+                      <option value="EUR">EUR</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="hint" style={{ marginTop: 4 }}>Pas de prix dans Odoo pour ces produits : prix du marché à saisir (fournitures + pose).</div>
+              </details>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="hint">
+        Conditions de base : {useOf(undefined).label} {useOf(undefined).theta} °C sauf usage choisi par box ; fRsi minimum d’un bureau{' '}
+        {fmtNumber(fRsiMin(20, 0.5, settings.climate.thetaE, settings.climate.thetaEMould ?? settings.climate.thetaE).fMould, 2)}.
+      </div>
+    </div>
+  );
+}
+
+/** Réglages que change un levier (les leviers venant du Worker n'ont plus leur fonction : on la retrouve par l'id). */
+function LEVER_CHANGE(l: LeverResult, s: ThermalStudySettings): ((x: ThermalStudySettings) => ThermalStudySettings) | null {
+  const id = l.lever.id;
+  const parts = id.split(':');
+  if (parts[0] === 'cap') {
+    const cls = parts[1] as JunctionClass;
+    const cap: Cap = { side: parts[2] as Cap['side'], t: Number(parts[3]), lambda: 0.022, overlap: 50 };
+    return (x) => ({ ...x, caps: { ...x.caps, [cls]: cap } });
+  }
+  if (parts[0] === 'lining') return (x) => ({ ...x, lining: { t: Number(parts[1]), lambda: 0.022 } });
+  if (parts[0] === 'wall') return (x) => ({ ...x, wall: parts.slice(1).join(':') });
+  if (parts[0] === 'under') {
+    const t = Number(parts[1]);
+    return (x) => ({ ...x, build: { ...x.build, floor: { ...x.build.floor, under: { t, lambda: 0.022, material: 'PIR-022', name: `PIR ${t} mm sous le plancher` } } } });
+  }
+  if (parts[0] === 'roof-panel') {
+    const t = Number(parts[1]);
+    return (x) => ({ ...x, build: { ...x.build, roof: { ...x.build.roof, panel: { ...x.build.roof.panel, t, name: `Panneau sandwich ${t}` } } } });
+  }
+  if (parts[0] === 'door') {
+    const u = Number(parts[1]);
+    return (x) => ({ ...x, door: { ...x.door, mode: 'class', U: u } });
+  }
+  if (parts[0] === 'glazing') {
+    const u = Number(parts[1]);
+    return (x) => ({ ...x, glazingU: u });
+  }
+  void s;
+  return null;
+}

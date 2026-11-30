@@ -238,6 +238,7 @@ model Project {
   plansModels      PlansModelVersion[]
   drawingSets      PlansDrawingSet[]
   structStudies    StructStudy[]
+  thermalStudies   ThermalStudy[]
   loadingLists     LoadingList[]
   checklists       ProjectChecklist[]
   infoRequests     InfoRequest[]
@@ -1227,6 +1228,25 @@ model ThermalLibraryItem {
 
   @@unique([kind, key])
   @@map("thermal_library_items")
+}
+
+// Plans Viewbox › Étude thermique d'une version de modèle (zones, parois, portes, capots, objectif, prix ; synthèse).
+model ThermalStudy {
+  id             String   @id @default(uuid())
+  projectId      String   @map("project_id")
+  modelVersionId String?  @map("model_version_id")
+  name           String   @default("Étude thermique")
+  settings       Json     @default("{}")
+  resultsSummary Json     @default("{}") @map("results_summary")
+  status         String   @default("draft")
+  createdBy      String?  @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("thermal_studies")
 }
 
 // Rapport PDF d'une étude structure enregistré dans le projet (fichier sur Cloudinary, < 10 Mo).

@@ -37,7 +37,7 @@ await page.waitForTimeout(200);
 check('objectif U ≤ 0,15 : pas atteint', (await page.getByTestId('construction-verdict').textContent()).includes('pas atteint'));
 await page.screenshot({ path: SHOTS + 'thermal-wall.png' });
 
-await page.getByRole('button', { name: /Plancher Viewbox/ }).click();
+await page.getByRole('button', { name: /Plancher Berne \(annexe A\)/ }).click();
 await page.waitForTimeout(400);
 const uf = num(await page.getByTestId('construction-u').locator('.v').textContent());
 check(`plancher à solives acier : U équivalent 2D = ${uf} (pré-calcul Berne 0,430)`, Math.abs(uf - 0.43) / 0.43 < 0.05);
@@ -62,7 +62,7 @@ check('paroi enregistrée et listée', await page.getByRole('button', { name: /M
 
 // ─── détails 2D ───
 await page.getByTestId('thermal-tab-details').click();
-await page.getByTestId('detail-VBX-JONCTION').click();
+await page.getByTestId('detail-VBX-JONCTION-viewbox').click();
 await page.getByTestId('detail-psi').waitFor();
 await page.waitForFunction(() => !document.querySelector('[data-testid="detail-editor"]')?.textContent?.includes('calcul…'), null, { timeout: 30000 });
 const psi = num(await page.getByTestId('detail-psi').locator('.v').textContent());
@@ -71,18 +71,18 @@ check('point le plus froid affiché', (await page.getByTestId('cold-point').coun
 check('condensation signalée (θsi < rosée)', (await page.getByTestId('detail-editor').textContent()).includes('sous le point de rosée'));
 await page.screenshot({ path: SHOTS + 'thermal-junction.png' });
 
-await page.getByTestId('detail-VBX-JONCTION-BANDE').click();
+await page.getByTestId('detail-VBX-JONCTION-viewbox-CAP-IN-60').click();
 await page.waitForTimeout(800);
 await page.waitForFunction(() => !document.querySelector('[data-testid="detail-editor"]')?.textContent?.includes('calcul…'), null, { timeout: 30000 });
 const psi2 = num(await page.getByTestId('detail-psi').locator('.v').textContent());
-check(`+ 40 mm d’isolant sur les poteaux : ψ = ${psi2} < ${psi}`, psi2 < psi * 0.8);
+check(`capot PIR 60 mm intérieur sur les poteaux : ψ = ${psi2} < ${psi}`, psi2 < psi * 0.5);
 
 // éditer une région : λ imposé du joint → recalcul
-await page.getByTestId('detail-VBX-RIVE-HAUTE').click();
+await page.getByTestId('detail-VBX-RIVE-HAUTE-viewbox').click();
 await page.waitForTimeout(800);
 await page.waitForFunction(() => !document.querySelector('[data-testid="detail-editor"]')?.textContent?.includes('calcul…'), null, { timeout: 30000 });
 const psiR = num(await page.getByTestId('detail-psi').locator('.v').textContent());
-check(`rive haute ouverte sur le plénum : ψ = ${psiR}`, psiR > 0.9);
+check(`rive haute UPN 160 ouverte sur le plénum : ψ = ${psiR}`, psiR > 0.5);
 await page.screenshot({ path: SHOTS + 'thermal-roof-edge.png' });
 // dessiner un rectangle d'isolant dans le canal (glisser sur le dessin)
 await page.getByTestId('tool-rect').click();
@@ -122,6 +122,61 @@ await page.getByTestId('target-kind').selectOption('U');
 await page.getByTestId('target-value').fill('0.25');
 await page.waitForTimeout(200);
 check('objectif U ≤ 0,25 : atteint (valeur confirmée)', (await page.getByTestId('construction-verdict').textContent()).includes('atteint'));
+
+// ─── onglet « 🌡 Étude thermique » d'un modèle (T3–T7) ───
+await page.getByRole('button', { name: 'Modèles' }).click();
+await page.getByRole('button', { name: 'Analyser' }).click();
+await page.getByText('paquet 3D enregistrés').waitFor({ timeout: 300000 });
+await page.getByTestId('tab-thermal').click();
+await page.getByTestId('thermal-page').waitFor({ timeout: 120000 });
+await page.getByTestId('thermal-headline').waitFor({ timeout: 120000 });
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+check('plan de l’enveloppe dessiné', (await page.getByTestId('thermal-plan').count()) === 1);
+const wallArea = num(await page.getByTestId('quantities').locator('tr', { hasText: 'Murs' }).locator('td').nth(1).textContent());
+check(`murs extérieurs lus dans le modèle : ${wallArea} m²`, wallArea > 10);
+const headline1 = await page.getByTestId('thermal-headline').textContent();
+const u1m = num(headline1.match(/U moyen ([\d,]+)/)[1]);
+check(`U moyen calculé : ${u1m} W/m²K (objectif 0,20 par défaut)`, u1m > 0.1 && u1m < 3);
+// une box en douches : le contrôle de moisissure suit le local le plus exigeant
+const firstZone = page.locator('[data-testid^="zone-"][data-testid$="-use"]').first();
+await firstZone.selectOption('douche');
+await page.getByTestId('thermal-step-parts').click();
+await page.getByTestId('bridges-card').waitFor();
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+check('ponts thermiques listés avec ψ', (await page.locator('[data-testid^="bridge-"]:not([data-testid^="bridge-detail"])').count()) >= 3);
+check('contrôle de moisissure par rapport aux douches', (await page.getByTestId('bridges-card').textContent()).includes('fRsi'));
+check('porte conseillée / nécessaire affichée', (await page.getByTestId('door-needed').count()) === 1);
+// un capot PIR 60 mm intérieur sur les angles sortants : le U moyen baisse
+await page.getByTestId('cap-corner-out').selectOption('inside:60');
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+const u2m = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+check(`capot PIR sur les angles : U moyen ${u2m} ≤ ${u1m}`, u2m <= u1m);
+await page.getByTestId('bridge-detail-corner-out').click();
+await page.getByTestId('detail-results').waitFor({ timeout: 60000 });
+check('détail du capot ouvert (calcul 2D)', (await page.getByTestId('detail-psi').count()) === 1 && (await page.locator('[data-testid="detail-editor"] input').first().inputValue()).includes('capot'));
+await page.screenshot({ path: SHOTS + 'thermal-study-detail.png' });
+await page.getByTestId('detail-close').click();
+await page.screenshot({ path: SHOTS + 'thermal-study-parts.png', fullPage: true });
+// bilan
+await page.getByTestId('thermal-step-bilan').click();
+check('bilan : ce qui pèse le plus', (await page.getByTestId('pareto').locator('tr').count()) >= 4);
+await page.screenshot({ path: SHOTS + 'thermal-study-bilan.png', fullPage: true });
+// solutions
+await page.getByTestId('thermal-step-solutions').click();
+await page.getByTestId('levers-search').click();
+await page.getByTestId('levers').waitFor({ timeout: 180000 });
+check('solutions classées par importance', (await page.locator('[data-testid^="lever-apply-"]').count()) > 3);
+await page.getByTestId('plan-impact').click();
+await page.getByTestId('plan').waitFor({ timeout: 180000 });
+await page.screenshot({ path: SHOTS + 'thermal-study-solutions.png', fullPage: true });
+await page.getByTestId('plan-apply').click();
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+const u3m = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+check(`plan appliqué : U moyen ${u3m} < ${u2m}`, u3m < u2m);
+await page.getByText('✓ Enregistré').waitFor({ timeout: 15000 }).catch(() => {});
+check('étude enregistrée', (await page.getByTestId('thermal-page').textContent()).includes('Enregistré'));
 
 check(`pas d’erreur dans la console (${errors.length})`, errors.length === 0);
 if (errors.length) console.log(errors.join('\n'));

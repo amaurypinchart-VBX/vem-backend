@@ -32,6 +32,7 @@ let failUploads = Number(process.env.FAIL_UPLOADS || 0);
 // étude structure : bibliothèque en ligne et études
 const library = new Map();
 const thermalLib = new Map();
+const thermalStudies = new Map();
 let seqThermal = 0;
 const studies = new Map();
 const reports = new Map();
@@ -283,6 +284,21 @@ http.createServer(async (req, res) => {
         thermalLib.set(k, { id: prev?.id ?? `T${++seqThermal}`, kind: e.kind, key: e.key, name: e.name, data: e.data ?? {}, status: e.status ?? 'suggested', disabled: !!e.disabled, confirmedBy: 'u1', confirmedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
       }
       return json(res, a.endsWith('/import') ? { imported: list.length } : thermalLib.get(`${b.kind}:${b.key}`));
+    }
+    if (a === '/thermal/project/p1/studies' && req.method === 'GET') return json(res, [...thermalStudies.values()].reverse());
+    if (a === '/thermal/project/p1/studies' && req.method === 'POST') {
+      const b = JSON.parse((await body(req)).toString());
+      const now = new Date().toISOString();
+      const st = { id: `TS${++seqThermal}`, projectId: 'p1', modelVersionId: null, name: 'Étude thermique', settings: {}, resultsSummary: {}, status: 'draft', createdAt: now, updatedAt: now, ...b };
+      thermalStudies.set(st.id, st);
+      return json(res, st);
+    }
+    const ts = a.match(/^\/thermal\/studies\/(\w+)$/);
+    if (ts && req.method === 'PUT') {
+      const st = thermalStudies.get(ts[1]);
+      if (!st) return json(res, 'Étude introuvable', 404);
+      Object.assign(st, JSON.parse((await body(req)).toString()), { updatedAt: new Date().toISOString() });
+      return json(res, st);
     }
     const tl = a.match(/^\/thermal\/library\/(\w+)$/);
     if (tl && req.method === 'DELETE') { for (const [k, v] of thermalLib) if (v.id === tl[1]) thermalLib.delete(k); return json(res, null); }

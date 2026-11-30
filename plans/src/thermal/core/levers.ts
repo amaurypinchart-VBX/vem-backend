@@ -1,0 +1,276 @@
+// Solutions (spec § 10) : « qu'est-ce que je peux augmenter ? ». Chaque levier change un réglage de l'étude (capot PIR
+// sur les poteaux ou les rives, doublage intérieur des murs, isolant continu sous le plancher, panneau de toiture plus
+// épais, porte plus performante, autre paroi type) ; il est évalué par un recalcul complet de l'étude (détails 2D en
+// cache), donc ΔH_T est exact pour ce levier seul. Classement par importance (ΔH_T) ou par prix (coût par W/K gagné,
+// quand les prix sont saisis). Plan pour atteindre l'objectif : leviers ajoutés un à un, recalculés ensemble. Pur.
+import type { Envelope } from './envelope';
+import type { Cap, JunctionClass } from './presets';
+import { capLabel } from './presets';
+import type { DetailCache, StudyResult, ThermalStudySettings } from './study';
+import { BRIDGE_LABEL, DOOR_CLASSES, runThermalStudy } from './study';
+import type { ThermalLibrary } from '../library/merge';
+import { computeConstruction } from './layers';
+import { num } from './records';
+
+export type LeverElement = 'walls' | 'roof' | 'floor' | 'doors' | 'bridges';
+
+export interface Lever {
+  id: string;
+  /** leviers exclusifs entre eux (un seul par groupe) */
+  group: string;
+  element: LeverElement;
+  label: string;
+  /** quantité posée et clé du prix unitaire */
+  qty: number;
+  unit: 'm' | 'm²' | 'pièce';
+  priceKey: string;
+  priceLabel: string;
+  change: Partial<ThermalStudySettings> | ((s: ThermalStudySettings) => ThermalStudySettings);
+}
+
+export interface LeverResult {
+  lever: Omit<Lever, 'change'>;
+  /** W/K gagnés (seul) */
+  dH: number;
+  Umean?: number;
+  /** atteint l'objectif à lui seul */
+  reaches: boolean;
+  cost?: number;
+  /** coût par W/K gagné */
+  costPerWK?: number;
+  /** ponts thermiques qui passent le contrôle de moisissure après ce levier (sur ceux qui ne passaient pas) */
+  mouldFixed: number;
+}
+
+const PIR = 0.022;
+/** Vitrages : classes de performance (Uw, W/m²K) à demander au fournisseur — pas des produits. */
+export const GLAZING_CLASSES = [2.8, 1.6, 1.1, 0.8];
+const pirCap = (t: number, side: Cap['side']): Cap => ({ t, side, lambda: PIR, overlap: 50 });
+
+export function applyLever(s: ThermalStudySettings, l: Pick<Lever, 'change'>): ThermalStudySettings {
+  return typeof l.change === 'function' ? l.change(s) : { ...s, ...l.change };
+}
+
+const withCap = (cls: JunctionClass, cap: Cap) => (s: ThermalStudySettings): ThermalStudySettings => ({ ...s, caps: { ...s.caps, [cls]: cap } });
+
+/** Leviers possibles pour l'étude telle qu'elle est (verrous respectés). */
+export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: StudyResult, lib: ThermalLibrary): Lever[] {
+  const out: Lever[] = [];
+  const locks = s.locks;
+  const len = (c: JunctionClass) => s.overrides.lengths?.[c] ?? env.lengths[c] ?? 0;
+  const area = (e: 'wall' | 'roof' | 'floor' | 'door') => s.overrides.areas?.[e] ?? env.totals[e];
+  if (!locks.bridges) {
+    const caps: Array<[JunctionClass, Cap[]]> = [
+      ['box-junction', [pirCap(40, 'inside'), pirCap(60, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside')]],
+      ['corner-out', [pirCap(40, 'inside'), pirCap(60, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside')]],
+      ['corner-in', [pirCap(40, 'inside'), pirCap(60, 'inside')]],
+      ['roof-edge', [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both')]],
+      ['floor-edge', [pirCap(40, 'outside'), pirCap(60, 'outside')]],
+      ['roof-junction', [pirCap(0, 'inside')]],
+      ['floor-junction', [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside')]],
+    ];
+    for (const [cls, list] of caps) {
+      const L = len(cls);
+      if (!(L > 0)) continue;
+      for (const cap of list) {
+        const cur = s.caps[cls];
+        if (cur && cur.side === cap.side && cur.t >= cap.t) continue;
+        const fill = cap.t === 0;
+        out.push({
+          id: `cap:${cls}:${cap.side}:${cap.t}`,
+          group: `cap:${cls}`,
+          element: 'bridges',
+          label: `${BRIDGE_LABEL[cls]} : ${fill ? 'remplir le canal de la rive de PIR' : capLabel(cap)}`,
+          qty: L,
+          unit: 'm',
+          priceKey: fill ? 'canal' : `cap-${cap.t}${cap.side === 'both' ? '-both' : ''}`,
+          priceLabel: fill ? 'Remplissage du canal de rive en PIR (par m)' : `Capot PIR ${cap.t} mm${cap.side === 'both' ? ' + canal' : ''} posé (par m)`,
+          change: withCap(cls, cap),
+        });
+      }
+    }
+  }
+  if (!locks.walls && area('wall') > 0) {
+    for (const t of [40, 60, 80]) {
+      if ((s.lining?.t ?? 0) >= t) continue;
+      out.push({
+        id: `lining:${t}`,
+        group: 'lining',
+        element: 'walls',
+        label: `Doublage intérieur des murs en PIR ${t} mm (poteaux compris)`,
+        qty: area('wall'),
+        unit: 'm²',
+        priceKey: `lining-${t}`,
+        priceLabel: `Doublage PIR ${t} mm posé (par m²)`,
+        change: { lining: { t, lambda: PIR } },
+      });
+    }
+    // autres parois types de la bibliothèque, meilleures que l'actuelle
+    for (const c of lib.constructions.values()) {
+      if (c.element !== 'wall' || c.key === s.wall) continue;
+      const u = computeConstruction(c, lib).Uc;
+      if (u === undefined || base.U.wall === undefined || u >= base.U.wall - 1e-3) continue;
+      out.push({ id: `wall:${c.key}`, group: 'wall', element: 'walls', label: `Murs en « ${c.name} » (U ${num(u, 3)})`, qty: area('wall'), unit: 'm²', priceKey: `wall-${c.key}`, priceLabel: `${c.name} (par m²)`, change: { wall: c.key } });
+    }
+  }
+  if (!locks.floor && area('floor') > 0) {
+    for (const t of [40, 60, 80]) {
+      if ((s.build.floor.under?.t ?? 0) >= t) continue;
+      out.push({
+        id: `under:${t}`,
+        group: 'floor-under',
+        element: 'floor',
+        label: `Isolant continu sous le plancher : PIR ${t} mm (sous les solives et les rives)`,
+        qty: area('floor'),
+        unit: 'm²',
+        priceKey: `under-${t}`,
+        priceLabel: `PIR ${t} mm sous plancher posé (par m²)`,
+        change: (x) => ({ ...x, build: { ...x.build, floor: { ...x.build.floor, under: { t, lambda: PIR, material: 'PIR-022', name: `PIR ${t} mm sous le plancher` } } } }),
+      });
+    }
+  }
+  if (!locks.roof && area('roof') > 0) {
+    for (const t of [60, 80, 100]) {
+      if (s.build.roof.panel.t >= t) continue;
+      out.push({
+        id: `roof-panel:${t}`,
+        group: 'roof-panel',
+        element: 'roof',
+        label: `Panneau de toiture de ${t} mm au lieu de ${s.build.roof.panel.t} mm (λ ${num(s.build.roof.panel.lambda, 3)} supposé)`,
+        qty: area('roof'),
+        unit: 'm²',
+        priceKey: `roof-panel-${t}`,
+        priceLabel: `Supplément panneau de toiture ${t} mm (par m²)`,
+        change: (x) => ({ ...x, build: { ...x.build, roof: { ...x.build.roof, panel: { ...x.build.roof.panel, t, name: `Panneau sandwich ${t}` } } } }),
+      });
+    }
+  }
+  const glazing = s.overrides.areas?.glazing ?? env.totals.glazing;
+  if (!locks.doors && glazing > 0) {
+    const cur = base.U.glazing ?? 99;
+    for (const u of GLAZING_CLASSES) {
+      if (u >= cur - 1e-9) continue;
+      out.push({
+        id: `glazing:${u}`,
+        group: 'glazing',
+        element: 'doors',
+        label: `Vitrages Uw ≤ ${num(u, 1)} W/m²K (double / triple vitrage, à demander au fournisseur)`,
+        qty: glazing,
+        unit: 'm²',
+        priceKey: `glazing-${u}`,
+        priceLabel: `Supplément vitrage Uw ≤ ${num(u, 1)} (par m²)`,
+        change: { glazingU: u },
+      });
+    }
+  }
+  if (!locks.doors && area('door') > 0) {
+    const cur = base.U.door ?? 99;
+    for (const u of DOOR_CLASSES) {
+      if (u >= cur - 1e-9) continue;
+      out.push({
+        id: `door:${u}`,
+        group: 'door',
+        element: 'doors',
+        label: `Portes U ≤ ${num(u, 1)} W/m²K (à demander au fournisseur)`,
+        qty: Math.max(1, env.counts.doors),
+        unit: 'pièce',
+        priceKey: `door-${u}`,
+        priceLabel: `Supplément porte U ≤ ${num(u, 1)} (par porte)`,
+        change: (x) => ({ ...x, door: { ...x.door, mode: 'class', U: u } }),
+      });
+    }
+  }
+  return out;
+}
+
+const strip = (l: Lever): Omit<Lever, 'change'> => {
+  const { change: _c, ...rest } = l;
+  void _c;
+  return rest;
+};
+
+function evaluate(env: Envelope, s: ThermalStudySettings, lib: ThermalLibrary, base: StudyResult, l: Lever, cache: DetailCache): LeverResult {
+  const r = runThermalStudy(env, applyLever(s, l), lib, { cache, fast: true });
+  const dH = (base.H ?? NaN) - (r.H ?? NaN);
+  const price = s.prices[l.priceKey];
+  const cost = price !== undefined && price >= 0 ? price * l.qty : undefined;
+  const bad = new Set(base.bridges.filter((b) => b.mould && !b.mould.ok).map((b) => b.cls));
+  const mouldFixed = r.bridges.filter((b) => bad.has(b.cls) && b.mould?.ok).length;
+  return {
+    lever: strip(l),
+    dH,
+    Umean: r.Umean,
+    reaches: r.Umean !== undefined && r.Umean <= s.target.value + 1e-9,
+    cost,
+    costPerWK: cost !== undefined && dH > 0 ? cost / dH : undefined,
+    mouldFixed,
+  };
+}
+
+/** Chaque levier seul, classé par importance (ΔH_T décroissant). */
+export function evaluateLevers(env: Envelope, s: ThermalStudySettings, lib: ThermalLibrary, base: StudyResult, cache: DetailCache, onProgress?: (f: number) => void): LeverResult[] {
+  const cands = leverCandidates(env, s, base, lib);
+  const out: LeverResult[] = [];
+  cands.forEach((l, i) => {
+    out.push(evaluate(env, s, lib, base, l, cache));
+    onProgress?.((i + 1) / cands.length);
+  });
+  return out.filter((r) => Number.isFinite(r.dH)).sort((a, b) => b.dH - a.dH);
+}
+
+export interface PlanStep {
+  lever: Omit<Lever, 'change'>;
+  Umean?: number;
+  H?: number;
+  cost?: number;
+}
+export interface Plan {
+  steps: PlanStep[];
+  reached: boolean;
+  Umean?: number;
+  cost?: number;
+  /** au moins un levier du plan n'a pas de prix */
+  priceMissing: boolean;
+  settings: ThermalStudySettings;
+}
+
+/**
+ * Plan pour atteindre l'objectif : à chaque pas, le levier qui gagne le plus (importance) ou qui coûte le moins par
+ * W/K gagné (prix ; sans prix saisi, rangé après ceux qui en ont), un seul par groupe, recalculé avec les précédents.
+ */
+export function planToTarget(env: Envelope, s0: ThermalStudySettings, lib: ThermalLibrary, mode: 'impact' | 'price', cache: DetailCache, maxSteps = 8): Plan {
+  let s = s0;
+  let cur = runThermalStudy(env, s, lib, { cache, fast: true });
+  const steps: PlanStep[] = [];
+  const used = new Set<string>();
+  let cost = 0;
+  let anyPrice = false;
+  let priceMissing = false;
+  for (let k = 0; k < maxSteps; k++) {
+    if (cur.Umean !== undefined && cur.Umean <= s.target.value + 1e-9) break;
+    const cands = leverCandidates(env, s, cur, lib).filter((l) => !used.has(l.group));
+    if (!cands.length) break;
+    const evals = cands.map((l) => ({ l, r: evaluate(env, s, lib, cur, l, cache) })).filter((x) => x.r.dH > 1e-6);
+    if (!evals.length) break;
+    evals.sort((a, b) => {
+      if (mode === 'price') {
+        const pa = a.r.costPerWK;
+        const pb = b.r.costPerWK;
+        if (pa !== undefined && pb !== undefined) return pa - pb;
+        if (pa !== undefined) return -1;
+        if (pb !== undefined) return 1;
+      }
+      return b.r.dH - a.r.dH;
+    });
+    const best = evals[0];
+    s = applyLever(s, best.l);
+    used.add(best.l.group);
+    cur = runThermalStudy(env, s, lib, { cache, fast: true });
+    if (best.r.cost !== undefined) {
+      cost += best.r.cost;
+      anyPrice = true;
+    } else priceMissing = true;
+    steps.push({ lever: strip(best.l), Umean: cur.Umean, H: cur.H, cost: best.r.cost });
+  }
+  return { steps, reached: cur.Umean !== undefined && cur.Umean <= s.target.value + 1e-9, Umean: cur.Umean, cost: anyPrice ? cost : undefined, priceMissing, settings: s };
+}

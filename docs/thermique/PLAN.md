@@ -10,13 +10,34 @@ Spec : `docs/thermique/PROMPT_Etude_Thermique.md` (A. Pinchart, 30.11.2026). Cod
 | T0 | Cadrage : spec dans le repo, plan, questions, baselines VS1 / S12 vérifiées vertes | ✅ 30.11.2026 |
 | T1 | Physique 1D (EN ISO 6946), bibliothèque (matériaux, produits, parois types), table `thermal_library_items`, Réglages › 🌡 Bibliothèque thermique | ✅ 30.11.2026 |
 | T2 | Moteur 2D volumes finis (EN ISO 10211), cavités (EN ISO 6946 annexe D), ψ / U équivalent / fRsi, Worker, éditeur de détail, détails Viewbox (Berne) | ✅ 30.11.2026 (validation EN ISO 10211 annexe C en attente des valeurs de la norme) |
-| T3 | Enveloppe depuis la maquette (zones, surfaces, couches dessinées, identification des matériaux, affectation par clic), onglet « 🌡 Étude thermique », table `thermal_studies` | à faire |
-| T4 | Ponts thermiques automatiques (ossature × plan d'isolation, classes d'équivalence, coupes automatiques) | à faire |
-| T5 | Bilan H_T, objectifs, verdict, 3D colorée, test Berne complet | à faire |
-| T6 | Condensation (fRsi,min, Glaser mensuel, classes d'humidité, climat) | à faire |
-| T7 | Solutions (leviers, verrous, optimiseur, variantes) | à faire |
+| T3 | Enveloppe depuis le modèle (topologie de la Loading liste : murs, toitures, planchers, portes, vitrages, contour), locaux (usage, chauffé, θi, HR), climat, onglet « 🌡 Étude thermique », table `thermal_studies` | ✅ 30.11.2026 (sans affectation par clic ni couches dessinées sondées : construction Viewbox paramétrée) |
+| T4 | Ponts thermiques depuis la topologie : jonctions de box en façade, angles sortants / rentrants, rives haute / basse, jonctions de toiture / plancher entre box, entre niveaux, pose des portes ; ψ par détail 2D paramétré | ✅ 30.11.2026 (détection par types de jonction ; pas encore « ossature × plan d'isolation » triangle par triangle) |
+| T5 | Bilan H_T, U moyen, R équivalent, objectif, verdict, ce qui pèse le plus | ✅ 30.11.2026 (plan 2D coloré ; 3D colorée à faire) |
+| T6 | Moisissure / condensation par local (fRsi vs fRsi,min, mois froid / θe de calcul) | ✅ en partie (Glaser mensuel à faire) |
+| T7 | Solutions (capots PIR, doublage, isolant sous plancher, panneau de toiture, portes, vitrages, autres parois), verrous, prix, classement importance / prix, plan pour atteindre l'objectif, « Appliquer » | ✅ 30.11.2026 |
 | T8 | Rapport PDF FR / DE / EN + Excel | à faire |
 | T9 | IA (identification, fiches), 3D χ, extension SketchUp | à faire |
+
+## Réponses d'A. Pinchart (30.11.2026) et ce qui en a été fait
+
+1. **Objectif** : « U ≤ 0,20 W/m²K pour l'enveloppe » ⇒ objectif par défaut = U moyen de l'enveloppe, ponts compris, ≤ 0,20 (modifiable dans l'étude).
+2. **Plancher** (toutes les Viewbox, pas seulement Berne) : multiplex bakélisé posé sur les rives et sur des solives acier 60 × 80 ou 60 × 100 ; PIR 100 entre les solives ; rives extérieures = UPN 160 ⇒ `BUILD_VIEWBOX` : multiplex 18 (λ 0,17), PIR 100 (λ 0,022), solives tube 60 × 100 × 3 (paroi supposée) tous les 1 050 mm, dessous à l'air extérieur.
+3. **Toiture** : panneau de 45 mm dessus ; PIR 60 entre les gîtes acier ⇒ PIR 60 affleurant le dessus des gîtes C 60 × 90 × 3, panneau sandwich 45 + EPDM.
+4. **Poteaux** : vides (air ou tuyau), posés l'un contre l'autre avec du silicone ; idée : capots PIR 40 / 60 autour des poteaux, et choisir quels poteaux / UPN sont capotés ⇒ capots par type de jonction (poteaux de jonction, angles, rives, jonctions de toit / plancher), intérieur / extérieur / les deux, ψ recalculé en 2D, gain affiché.
+5. **Portes** : U inconnu ⇒ l'outil calcule l'U de porte nécessaire et conseille une classe (2,0 / 1,6 / 1,3 / 1,0 / 0,8 W/m²K, à demander au fournisseur) ; « Ma porte : U = … » remplace et tout est recalculé.
+6. **Locaux** : valeurs de base logiques, modifiables ⇒ usages (bureau, réunion, vestiaire, douches, sport, stockage, technique) avec θi / HR par défaut (SIA 380/1, EN ISO 13788 — à confirmer).
+7. **Dimensions extérieures**, Berne (CH), lieu et climat modifiables ⇒ lieu, θe de calcul, moyenne du mois le plus froid.
+8. **Produits** : pas dans Odoo, produits des grands fournisseurs trouvés sur le net ⇒ bibliothèque + ajout de produit (fiche) ; recherche IA (T9) quand le réseau le permet (kingspan.com bloqué dans la session).
+9. **Validation de la bibliothèque** : admin, responsable technique, ingénieur (comme la structure).
+10. **Rapport** : français d'abord, anglais aussi, allemand bienvenu ⇒ T8.
+11. **Extension SketchUp** : oui si bien faite et utile ⇒ T9 (proposition ci-dessous).
+12. **Solutions classées par prix et par importance** ⇒ deux classements + deux plans (par importance, le moins cher) ; prix unitaires saisis dans l'étude (pas d'Odoo).
+
+Exemple (rangée de 14 box + 6 box tournées, comme le cœur de Berne, sans portes ni vitrages dessinés, 32 m² de portes saisis) : U moyen ≈ 0,63 W/m²K ; jonctions de poteaux 22 %, plancher (solives acier) 21 %, rive haute 15 %, toiture 14 %. Plan par importance : doublage PIR 80 (poteaux compris) → isolant continu 80 sous le plancher → capot PIR sur la rive haute → panneau de toiture 100 ⇒ 0,19. Toit et plancher verrouillés : 0,38 au mieux avec les seuls murs et capots.
+
+## Extension SketchUp (T9, proposition)
+
+Dans SketchUp, clic droit : « Zone : chauffée / non chauffée / usage » sur une Viewbox ; « Capoter ce poteau / cette rive (PIR 40 / 60, intérieur / extérieur) » ; « Paroi type… » sur un mur ; export dans le manifest (`thermalSchemaVersion`) ⇒ l'étude reprend ces choix au lieu des réglages par type de jonction. Utile surtout pour capoter seulement certains poteaux (ceux des douches, par exemple) et pour les modèles sans catégories (DAE bruts comme Berne).
 
 ## Ce qui est fait (T1–T2)
 
@@ -61,7 +82,15 @@ Causes probables (géométrie fine non décrite dans la spec) : contact des peau
 - Les fiches techniques / DoP des produits réellement achetés (QuadCore exact, panneaux de toiture, portes, Nidaplast).
 - Le texte de l'exigence de Berne et les tableaux MuKEn / ordonnance bernoise / SIA 380/1 avec leur source.
 
-## Questions à A. Pinchart (spec § 18)
+## Questions encore ouvertes
+
+- Section et épaisseur des solives de plancher (60 × 80 ou 60 × 100, paroi ?), ce qu'il y a sous le plancher (plinthe ouverte / fermée), section exacte des gîtes de toiture.
+- Le plénum au-dessus du plafond suspendu est-il chauffé ? (la rive haute en dépend).
+- Géométrie de l'angle rentrant (quelle box porte le poteau).
+- Le pré-calcul Python de Berne et le DAE, pour caler les détails.
+- Valeurs de la norme EN ISO 10211 annexe C (validation).
+
+## Questions posées le 30.11.2026 (spec § 18)
 
 1. Berne : texte exact de l'exigence — R ou U, pour quel élément (murs ? toute l'enveloppe ?), avec ou sans ponts thermiques, qui contrôle, durée d'implantation (bâtiment provisoire ≤ 3 ans ?).
 2. Plancher : qu'y a-t-il dessous (pieds, plinthe ouverte / fermée, sol) ? isolant (produit, épaisseur, entre les solives ?), tôle ou panneau dessous ? vraie section des solives ?

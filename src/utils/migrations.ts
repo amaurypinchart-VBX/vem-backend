@@ -1765,6 +1765,36 @@ export async function migrateThermal() {
   } catch (e: any) {
     logger.warn(`[migration] thermal_library_items : ${e.message}`);
   }
+  try {
+    for (const sql of [
+      `CREATE TABLE IF NOT EXISTS "thermal_studies" (
+        "id"               TEXT         NOT NULL,
+        "project_id"       TEXT         NOT NULL,
+        "model_version_id" TEXT,
+        "name"             TEXT         NOT NULL DEFAULT 'Étude thermique',
+        "settings"         JSONB        NOT NULL DEFAULT '{}'::jsonb,
+        "results_summary"  JSONB        NOT NULL DEFAULT '{}'::jsonb,
+        "status"           TEXT         NOT NULL DEFAULT 'draft',
+        "created_by"       TEXT,
+        "created_at"       TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at"       TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "thermal_studies_pkey" PRIMARY KEY ("id")
+      )`,
+      `CREATE INDEX IF NOT EXISTS "thermal_studies_project_id_idx" ON "thermal_studies" ("project_id")`,
+      `DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'thermal_studies_project_id_fkey') THEN
+          ALTER TABLE "thermal_studies"
+            ADD CONSTRAINT "thermal_studies_project_id_fkey"
+            FOREIGN KEY ("project_id") REFERENCES "projects"("id")
+            ON DELETE CASCADE ON UPDATE CASCADE;
+        END IF;
+      END $$`,
+    ])
+      await prisma.$executeRawUnsafe(sql);
+    logger.info('[migration] table thermal_studies créée si absente');
+  } catch (e: any) {
+    logger.warn(`[migration] thermal_studies : ${e.message}`);
+  }
 }
 
 /** VEM Chantier (application des installateurs) : colonnes et tables, toutes additives et rejouables. */

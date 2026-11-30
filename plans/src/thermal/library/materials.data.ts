@@ -41,6 +41,7 @@ export const MATERIALS: ThermalMaterial[] = [
   m('PEHD', 'Polyéthylène haute densité', 'Polyethylen hoher Dichte', 'High density polyethylene', 'polymer', 0.5, { rho: 980, cp: 1800, mu: 100000 }),
   m('PVC', 'PVC rigide', 'PVC hart', 'Rigid PVC', 'polymer', 0.17, { rho: 1390, cp: 900, mu: 50000 }),
   m('POLYAMIDE-GF25', 'Polyamide 6.6 + 25 % fibre de verre (rupteur)', 'Polyamid 6.6 + 25 % Glasfaser', 'Polyamide 6.6 + 25 % glass fibre', 'polymer', 0.3, { rho: 1450, cp: 1600 }),
+  m('SILICONE', 'Silicone (mastic de joint)', 'Silikon (Fugenmasse)', 'Silicone (sealant)', 'polymer', 0.35, { rho: 1200, cp: 1000, mu: 5000 }),
   m('LINOLEUM', 'Linoléum / revêtement de sol', 'Linoleum / Bodenbelag', 'Linoleum / floor covering', 'board', 0.17, { rho: 1200, cp: 1400, mu: 1000 }),
   m('BITUME', 'Membrane bitumineuse', 'Bitumenbahn', 'Bitumen membrane', 'membrane', 0.23, { rho: 1100, cp: 1000, mu: 50000 }),
   m('AIR', 'Air immobile', 'Ruhende Luft', 'Still air', 'air', 0.025, { rho: 1.23, cp: 1008, mu: 1 }),

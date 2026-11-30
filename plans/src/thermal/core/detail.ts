@@ -21,6 +21,8 @@ export type JunctionType =
   | 'opening-jamb'
   | 'opening-sill'
   | 'partition'
+  | 'roof-junction'
+  | 'floor-junction'
   | 'period'
   | 'custom';
 

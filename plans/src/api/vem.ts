@@ -182,6 +182,19 @@ export interface StudyRecord {
   updatedAt: string;
 }
 
+/** Étude thermique d'une version de modèle (table thermal_studies). */
+export interface ThermalStudyRecord {
+  id: string;
+  projectId: string;
+  modelVersionId: string | null;
+  name: string;
+  settings: Record<string, unknown>;
+  resultsSummary: Record<string, unknown>;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** Rapport PDF d'une étude structure enregistré dans le projet (table struct_reports). */
 export interface StructReportRecord {
   id: string;
@@ -422,6 +435,9 @@ export const vem = {
   deleteThermalEntry: (id: string) => api<null>('DELETE', `/thermal/library/${id}`),
   importThermal: (entries: ThermalLibraryPayload[]) => api<{ imported: number }>('POST', '/thermal/library/import', { entries }),
   thermalHistory: (id: string) => api<Array<Record<string, unknown>>>('GET', `/thermal/library/${id}/history`),
+  thermalStudies: (projectId: string) => api<ThermalStudyRecord[]>('GET', `/thermal/project/${projectId}/studies`),
+  createThermalStudy: (projectId: string, body: Partial<ThermalStudyRecord>) => api<ThermalStudyRecord>('POST', `/thermal/project/${projectId}/studies`, body),
+  saveThermalStudy: (id: string, body: Partial<ThermalStudyRecord>) => api<ThermalStudyRecord>('PUT', `/thermal/studies/${id}`, body),
   getSetting: <T>(key: string) => api<T | null>('GET', `/settings/${key}`),
   saveSetting: <T>(key: string, value: T) => api<T>('PUT', `/settings/${key}`, { value }),
   getRules: () => api<Partial<ClassificationRules> | null>('GET', `/settings/${RULES_SETTING_KEY}`),

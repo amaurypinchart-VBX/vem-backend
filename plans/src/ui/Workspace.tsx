@@ -1,5 +1,5 @@
 // Espace de travail d'un modèle analysé : Contrôle (inspecteur) · Vue 3D (isolation, captures) · Vues 2D (plans) ·
-// Planches · Étude structure · Loading liste.
+// Planches · Étude structure · Loading liste · Étude thermique.
 // Le modèle 3D (paquet GLB) n'est chargé qu'à l'ouverture d'un onglet qui en a besoin ; les Planches s'ouvrent sans lui
 // (consultation, vues relues du serveur) et le demandent seulement pour générer, recalculer ou utiliser un outil 3D.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -28,12 +28,13 @@ import { registerReleaser, startMemoryWatch } from '../linework/memory';
 import { bigModel, lowPowerDevice } from './useDevice';
 import { StructurePage } from './structure/StructurePage';
 import { LoadingPage } from './loading/LoadingPage';
+import { ThermalPage } from './thermal/ThermalPage';
 import { cleanModuleNumbers, resolveModuleLabels } from '../core/moduleNumbers';
 
 /** téléphone : une vue de plus de triangles n'est pas calculée ici sans le demander (iOS fermerait la page) */
 const HEAVY_TRIANGLES_PHONE = 80_000;
 
-type Tab = 'control' | '3d' | '2d' | 'sheets' | 'structure' | 'loading';
+type Tab = 'control' | '3d' | '2d' | 'sheets' | 'structure' | 'loading' | 'thermal';
 
 interface Props {
   index: SceneIndex;
@@ -202,6 +203,9 @@ export function Workspace({ index, model, glb, rules, busy, onRebuild, onBack, i
           <button className={`tab ${tab === 'loading' ? 'active' : ''}`} onClick={() => open('loading')}>
             Loading liste
           </button>
+          <button className={`tab ${tab === 'thermal' ? 'active' : ''}`} onClick={() => open('thermal')} data-testid="tab-thermal">
+            🌡 Étude thermique
+          </button>
         </nav>
       </div>
       {error && (
@@ -281,6 +285,11 @@ export function Workspace({ index, model, glb, rules, busy, onRebuild, onBack, i
       {scene && visited.has('loading') && (
         <div style={{ display: tab === 'loading' ? 'block' : 'none' }}>
           <LoadingPage scene={scene} model={model} glassTest={glassTest} active={tab === 'loading'} framesVersion={framesVersion} />
+        </div>
+      )}
+      {scene && visited.has('thermal') && (
+        <div style={{ display: tab === 'thermal' ? 'block' : 'none' }}>
+          <ThermalPage scene={scene} model={model} active={tab === 'thermal'} framesVersion={framesVersion} />
         </div>
       )}
       {scene && provider && visited.has('2d') && (

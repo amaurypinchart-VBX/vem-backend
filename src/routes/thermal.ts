@@ -106,4 +106,61 @@ router.post('/library/import', async (req: AuthRequest, res: Response, next: Nex
   } catch (err) { next(err); }
 });
 
+// ─── études (une par version de modèle) ───
+
+function cleanStudy(b: any) {
+  const out: Record<string, unknown> = {};
+  if (b.name !== undefined) out.name = typeof b.name === 'string' && b.name.trim() ? b.name.slice(0, 200) : 'Étude thermique';
+  if (b.modelVersionId !== undefined) out.modelVersionId = typeof b.modelVersionId === 'string' ? b.modelVersionId.slice(0, 60) : null;
+  for (const [k, max] of [['settings', 500_000], ['resultsSummary', 500_000]] as const) {
+    if (b[k] === undefined) continue;
+    if (!b[k] || typeof b[k] !== 'object' || Array.isArray(b[k])) throw new AppError(`${k} doit être un objet`, 400);
+    if (JSON.stringify(b[k]).length > max) throw new AppError(`${k} trop volumineux`, 400);
+    out[k] = b[k];
+  }
+  if (b.status !== undefined) out.status = typeof b.status === 'string' ? b.status.slice(0, 40) : 'draft';
+  return out;
+}
+
+// GET /thermal/project/:projectId/studies — études du projet (les plus récentes d'abord)
+router.get('/project/:projectId/studies', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const studies = await db.thermalStudy.findMany({ where: { projectId: req.params.projectId }, orderBy: { updatedAt: 'desc' } });
+    res.json({ success: true, data: studies });
+  } catch (err) { next(err); }
+});
+
+// POST /thermal/project/:projectId/studies — nouvelle étude (liée à une version de modèle)
+router.post('/project/:projectId/studies', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const project = await db.project.findUnique({ where: { id: req.params.projectId }, select: { id: true } });
+    if (!project) throw new AppError('Projet introuvable', 404);
+    const study = await db.thermalStudy.create({ data: { name: 'Étude thermique', ...cleanStudy(req.body ?? {}), projectId: req.params.projectId, createdBy: req.user?.id ?? null } });
+    res.json({ success: true, data: study });
+  } catch (err) { next(err); }
+});
+
+router.get('/studies/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const study = await db.thermalStudy.findUnique({ where: { id: req.params.id } });
+    if (!study) throw new AppError('Étude introuvable', 404);
+    res.json({ success: true, data: study });
+  } catch (err) { next(err); }
+});
+
+// PUT /thermal/studies/:id — enregistrement automatique
+router.put('/studies/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const study = await db.thermalStudy.update({ where: { id: req.params.id }, data: cleanStudy(req.body ?? {}) });
+    res.json({ success: true, data: study });
+  } catch (err) { next(err); }
+});
+
+router.delete('/studies/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    await db.thermalStudy.delete({ where: { id: req.params.id } });
+    res.json({ success: true, data: null });
+  } catch (err) { next(err); }
+});
+
 export default router;

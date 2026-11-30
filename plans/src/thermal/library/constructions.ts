@@ -12,8 +12,34 @@ export const CONSTRUCTIONS: Construction[] = [
     note: 'Panneau sandwich posé dans le plan de l’ossature (Berne) ; U déclaré EN 14509, joints courants compris.',
   },
   {
+    key: 'TOIT-VBX',
+    name: 'Toiture Viewbox : PIR 60 entre gîtes acier + panneau 45 + EPDM',
+    element: 'roof',
+    layers: [
+      { ref: { material: 'PIR-022' }, thickness: 60, role: 'insulation' },
+      { ref: { product: 'PANNEAU-TOIT-45' }, thickness: 45, role: 'insulation' },
+      { ref: { material: 'EPDM' }, thickness: 5, role: 'membrane' },
+    ],
+    framing: { material: 'ACIER', width: 60, depth: 90, spacing: 1000, layer: 0, wall: 3, shape: 'c' },
+    placement: 'drawn',
+    note: 'Construction décrite par A. Pinchart le 30.11.2026 : PIR 60 entre les gîtes acier (C 60 × 90 × 3), panneau 45 mm dessus.',
+  },
+  {
+    key: 'PLANCHER-VBX',
+    name: 'Plancher Viewbox : multiplex bakélisé 18 + PIR 100 entre solives acier 60 × 100',
+    element: 'floor',
+    layers: [
+      { ref: { material: 'CONTREPLAQUE-700' }, thickness: 18, role: 'board' },
+      { ref: { material: 'PIR-022' }, thickness: 100, role: 'insulation' },
+    ],
+    framing: { material: 'ACIER', width: 60, depth: 100, spacing: 1050, layer: 1, wall: 3, shape: 'tube' },
+    placement: 'between-framing',
+    below: 'air',
+    note: 'Construction décrite par A. Pinchart le 30.11.2026 : multiplex bakélisé sur rives UPN 160 et solives acier 60 × 100 (ou 60 × 80), PIR 100 entre les solives ; paroi des solives 3 mm supposée.',
+  },
+  {
     key: 'TOIT-VBX-LIGHT',
-    name: 'Toiture Viewbox Light : panneau 60 entre traverses + panneau 45 + EPDM',
+    name: 'Toiture Berne (annexe A) : panneau 60 entre traverses + panneau 45 + EPDM',
     element: 'roof',
     layers: [
       { ref: { product: 'PANNEAU-TOIT-60' }, thickness: 60, role: 'insulation' },
@@ -26,7 +52,7 @@ export const CONSTRUCTIONS: Construction[] = [
   },
   {
     key: 'PLANCHER-VBX-100',
-    name: 'Plancher Viewbox : revêtement + contreplaqué 2 × 18 + laine 100 entre solives acier',
+    name: 'Plancher Berne (annexe A) : revêtement + contreplaqué 2 × 18 + laine 100 entre solives acier',
     element: 'floor',
     layers: [
       { ref: { material: 'LINOLEUM' }, thickness: 15, role: 'finish' },
