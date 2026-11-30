@@ -1,0 +1,13 @@
+Rive basse (canal de rive = air): L2D=0.603 W/mK  Uw=0.175 Uf=0.291  psi_e=0.056 W/mK  fRsi≈0.70
+Rive basse (canal de rive rempli de laine): L2D=0.581 W/mK  Uw=0.175 Uf=0.291  psi_e=0.033 W/mK  fRsi≈0.75
+Rive haute: L2D=1.478 Uw=0.175 Ur=0.199 psi_e=1.058 W/mK  fRsi≈0.23
+   rive haute, canal sous le panneau rempli (laine): psi_e=0.289 W/mK  fRsi≈0.11
+   rive haute, canal sous le panneau rempli (PIR): psi_e=0.272 W/mK  fRsi≈0.10
+Jonction de 2 box en façade (2 poteaux 100x100x5): psi=0.733 W/mK  fRsi≈0.48
+   + 40 mm PIR à l'extérieur sur les poteaux: psi=0.206 W/mK  fRsi≈0.83
+   + 60 mm PIR à l'extérieur sur les poteaux: psi=0.189 W/mK  fRsi≈0.85
+   + 40 mm PIR à l'intérieur sur les poteaux: psi=0.152 W/mK  fRsi≈0.88
+Angle extérieur (1 poteau 100x100x5): psi_e=0.053 W/mK  fRsi≈0.90
+Angle extérieur (1 poteau 100x100x5) + 40 mm PIR ext.: psi_e=0.035 W/mK  fRsi≈0.92
+Toiture: U entre traverses=0.199  U avec traverses C60x90x3 / 1 m=0.228 W/m2K
+Plancher: U entre solives=0.291  U avec solives acier 100x50x3 / 1,05 m=0.430 W/m2K  fRsi≈0.79

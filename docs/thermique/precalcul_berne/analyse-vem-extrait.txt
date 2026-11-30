@@ -1,0 +1,141 @@
+RAPPORT D'ANALYSE — Plans Viewbox (VEM)
+============================================================
+Fichier       : Permabox_installation_BERN.dae (4 675 Ko)
+SHA-256       : local
+Analysé le    : 30/11/2026 12:32:34 (moteur p0-ingest-2)
+Unités        : inch (1 unité = 0.0254 m) · axe vertical Z_UP
+manifest.json : non · arêtes SketchUp : oui
+Résumé        : 22 Viewbox · 1 niveau(x) · 4082 objets · 3896 non classé(s) · 466 990 triangles · 1.5 s
+
+AVERTISSEMENTS
+------------------------------------------------------------
+[ATTENTION] 22 Viewbox reconnue(s) uniquement à leurs dimensions (5900 × 2500 ou 8400 × 2500 mm) et nommée(s) AUTO-xx. Dans SketchUp, donne à chaque Viewbox un nom d'instance VBX-01, VBX-02… (l'extension Viewbox le fait pour toi).
+    → SketchUp_Instance_4 (AUTO-01), SketchUp_Instance_39 (AUTO-02), SketchUp_Instance_40 (AUTO-03), SketchUp_Instance_57 (AUTO-04), SketchUp_Instance_41 (AUTO-05), SketchUp_Instance_42 (AUTO-06), SketchUp_Instance_56 (AUTO-07), SketchUp_Instance_43 (AUTO-08), SketchUp_Instance_44 (AUTO-09), SketchUp_Instance_45 (AUTO-10), SketchUp_Instance_55 (AUTO-11), SketchUp_Instance_46 (AUTO-12), SketchUp_Instance_47 (AUTO-13), SketchUp_Instance_54 (AUTO-14), SketchUp_Instance_48 (AUTO-15), SketchUp_Instance_49 (AUTO-16), SketchUp_Instance_53 (AUTO-17), SketchUp_Instance_50 (AUTO-18), SketchUp_Instance
+[ATTENTION] 3896 objet(s) non classé(s) : leur nom ne correspond à aucune catégorie (VITRE-SEAMLESS, MUR-LEGER, PORTE-SIMPLE, STRUCTURE…). Renomme-les dans SketchUp ou ajoute une règle dans Réglages.
+    → SketchUp_Instance_5 (AUTO-01), SketchUp_Instance_6 (AUTO-01), SketchUp_Instance_7 (AUTO-01), SketchUp_Instance_8 (AUTO-01), SketchUp_Instance_9 (AUTO-01), SketchUp_Instance_10 (AUTO-01), SketchUp_Instance_11 (AUTO-01), SketchUp_Instance_12 (AUTO-01), SketchUp_Instance_13 (AUTO-01), SketchUp_Instance_14 (AUTO-01), group_1 (AUTO-01), group_2 (AUTO-01), group_3 (AUTO-01), group_4 (AUTO-01), group_5 (AUTO-01), group_6 (AUTO-01), group_7 (AUTO-01), group_8 (AUTO-01), group_9 (AUTO-01), group_10 (AUTO-01), group_11 (AUTO-01), group_12 (AUTO-01), group_13 (AUTO-01), group_14 (AUTO-01), group_
+[INFO] 23 259 faces doublées dos à dos supprimées (faces peintes des deux côtés dans SketchUp, ou option « Export Two-Sided Faces » activée).
+[INFO] 194 triangles dégénérés (aire nulle) supprimés.
+[INFO] Pas de manifest.json : classement par les noms uniquement (les balises/tags SketchUp sont perdus dans le .dae). Utilise l'extension Viewbox pour exporter.
+
+VIEWBOX
+------------------------------------------------------------
+Niveau 0 — Ground Floor
+  (…) — extrait : 1re Viewbox sans les lignes « (sans nom) », puis AUTO-09 (où VEM a rattaché toute l'enveloppe)
+  AUTO-01  5 908 × 2 503 mm ✓ (attendu 5900 × 2500, Viewbox 5900) · h 3 297 mm · 176 objets (détecté par ses dimensions)
+      - NON CLASSÉ         SketchUp_Instance_5 — C_Bended_steel_60x90x60x_1
+      - NON CLASSÉ         SketchUp_Instance_6 — panneau_sandwish_45mm
+      - NON CLASSÉ         SketchUp_Instance_7 — C_Bended_steel_60x90x60x3
+      - NON CLASSÉ         SketchUp_Instance_8 — panneau_sandwish_45mm_1
+      - NON CLASSÉ         SketchUp_Instance_9 — Kingspan_sandwish_pannel_60x950
+      - NON CLASSÉ         SketchUp_Instance_10 — panneau_sandwish_45mm
+      - NON CLASSÉ         SketchUp_Instance_11 — C_Bended_steel_60x90x60x3
+      - NON CLASSÉ         SketchUp_Instance_12 — C_Bended_steel_60x90x60x3
+      - NON CLASSÉ         SketchUp_Instance_13 — Kingspan_sandwish_pannel_60x950
+      - NON CLASSÉ         SketchUp_Instance_14 — Kingspan_sandwish_pannel_60x_1
+      - NON CLASSÉ         group_1
+      - NON CLASSÉ         group_2
+      - NON CLASSÉ         group_3
+      - NON CLASSÉ         group_4
+      - NON CLASSÉ         group_5
+      - NON CLASSÉ         group_6
+      - NON CLASSÉ         group_7
+      - NON CLASSÉ         group_8
+      - NON CLASSÉ         group_9
+      - NON CLASSÉ         group_10
+      - NON CLASSÉ         group_11
+      - NON CLASSÉ         group_12
+      - NON CLASSÉ         group_13
+      - NON CLASSÉ         group_14
+      - NON CLASSÉ         group_15
+      - NON CLASSÉ         group_16
+      - NON CLASSÉ         group_17
+      - NON CLASSÉ         group_18
+      - NON CLASSÉ         group_19
+      - TOIT               SketchUp_Instance_17 — Profile_C_toiture_long
+      - TOIT               SketchUp_Instance_18 — Profile_C_toiture_court
+      - TOIT               SketchUp_Instance_19 — Profil_C_toiture__2
+      - NON CLASSÉ         SketchUp_Instance_20 — Profil_C_long__2
+      - NON CLASSÉ         SketchUp_Instance_21 — Profile_C_Bas_court
+      - NON CLASSÉ         SketchUp_Instance_22 — Profil_C_Bas_court__2
+      - NON CLASSÉ         SketchUp_Instance_23 — profil_C_bas_long__1
+      - STRUCTURE          SketchUp_Instance_24 — poteau_creu
+      - STRUCTURE          SketchUp_Instance_25 — poteau_avec_pipe
+      - STRUCTURE          SketchUp_Instance_26 — poteau_creu__2
+      - NON CLASSÉ         SketchUp_Instance_27 — profil_C_haut_long
+      - STRUCTURE          SketchUp_Instance_28 — poteau_avec_pipe__2
+      - NON CLASSÉ         SketchUp_Instance_29 — Plywood_2x_18mm_floor
+      - NON CLASSÉ         SketchUp_Instance_30 — C_Bended_steel_60x90x60x3
+      - NON CLASSÉ         SketchUp_Instance_31 — panneau_sandwish_45mm
+      - NON CLASSÉ         SketchUp_Instance_32 — Kingspan_sandwish_pannel_60x950
+      - TOIT               SketchUp_Instance_33 — epdm_roof
+      - NON CLASSÉ         SketchUp_Instance_34 — Kingspan_sandwish_pannel_60x950
+      - NON CLASSÉ         SketchUp_Instance_35 — panneau_sandwish_45mm
+      - NON CLASSÉ         SketchUp_Instance_36 — Kingspan_sandwish_pannel_60x950
+      - NON CLASSÉ         SketchUp_Instance_37 — C_Bended_steel_60x90x60x3
+      - NON CLASSÉ         SketchUp_Instance_38 — panneau_sandwish_45mm
+  AUTO-09  5 908 × 2 503 mm ✓ (attendu 5900 × 2500, Viewbox 5900) · h 3 297 mm · 386 objets (détecté par ses dimensions)
+      - TOIT               SketchUp_Instance_17 — Profile_C_toiture_long
+      - TOIT               SketchUp_Instance_18 — Profile_C_toiture_court
+      - TOIT               SketchUp_Instance_19 — Profil_C_toiture__2
+      - STRUCTURE          SketchUp_Instance_24 — poteau_creu
+      - STRUCTURE          SketchUp_Instance_25 — poteau_avec_pipe
+      - STRUCTURE          SketchUp_Instance_26 — poteau_creu__2
+      - STRUCTURE          SketchUp_Instance_28 — poteau_avec_pipe__2
+      - TOIT               SketchUp_Instance_33 — epdm_roof
+      - NON CLASSÉ         _01_Enveloppe_100 (rattaché par sa position)
+      - NON CLASSÉ         _02_Cloisons (rattaché par sa position)
+      - NON CLASSÉ         P_V01___Vestiaire_dames_sud___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_V01___Vestiaire_dames_sud___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_V01___Vestiaire_dames_sud___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         P_V01___Vestiaire_dames_sud___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         P_V02___Vestiaire_hommes_sud___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_V02___Vestiaire_hommes_sud___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_V02___Vestiaire_hommes_sud___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         P_V02___Vestiaire_hommes_sud___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         P_WC_H___WC_hommes___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_WC_H___WC_hommes___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_WC_H___WC_hommes___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         P_WC_H___WC_hommes___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         P_WC_D___WC_dames___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_WC_D___WC_dames___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_WC_D___WC_dames___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         P_WC_D___WC_dames___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         P_HDR___HDR___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_HDR___HDR___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_HDR___HDR___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         P_HDR___HDR___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         P_V03___Vestiaire_hommes_nord___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_V03___Vestiaire_hommes_nord___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_V03___Vestiaire_hommes_nord___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         P_V03___Vestiaire_hommes_nord___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         P_V04___Vestiaire_dames_nord___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_V04___Vestiaire_dames_nord___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         P_V04___Vestiaire_dames_nord___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         P_V04___Vestiaire_dames_nord___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         PD___Dames_sud___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PD___Dames_sud___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PD___Dames_sud___traverse — BERN_1.1.0_box_cb863d4bb92926 (rattaché par sa position)
+      - PORTE-COULISSANTE  PD___Dames_sud___rail_coulissant — BERN_1.1.0_box_5a9b7b61a09406 (rattaché par sa position)
+      - PORTE-COULISSANTE  PD___Dames_sud___vantail_coulissant — BERN_1.1.0_door_925 (rattaché par sa position)
+      - NON CLASSÉ         PD___Hommes_sud___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PD___Hommes_sud___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PD___Hommes_sud___traverse — BERN_1.1.0_box_cb863d4bb92926 (rattaché par sa position)
+      - PORTE-COULISSANTE  PD___Hommes_sud___rail_coulissant — BERN_1.1.0_box_5a9b7b61a09406 (rattaché par sa position)
+      - PORTE-COULISSANTE  PD___Hommes_sud___vantail_coulissant — BERN_1.1.0_door_925 (rattaché par sa position)
+      - NON CLASSÉ         PB___Bureau___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PB___Bureau___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PB___Bureau___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         PB___Bureau___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         PP1___Enseignants___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PP1___Enseignants___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PP1___Enseignants___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+      - NON CLASSÉ         PP1___Enseignants___vantail_1 — BERN_1.1.0_door_912.0 (rattaché par sa position)
+      - NON CLASSÉ         PP2___Enseignants___dormant_G — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PP2___Enseignants___dormant_D — BERN_1.1.0_box_3aa1bd3d19d90a (rattaché par sa position)
+      - NON CLASSÉ         PP2___Enseignants___traverse — BERN_1.1.0_box_a602540221fd5b (rattaché par sa position)
+  (…)
+ÉLÉMENTS COMMUNS
+------------------------------------------------------------
+Aucun.
+
+CONTEXTE IGNORÉ : aucun

@@ -1,0 +1,14 @@
+Uw=0.175 Ur0=0.199 Ur_eq=0.228 Uf0=0.291 Uf_eq=0.430
+psi rive haute=1.058 (isolée 0.272) rive basse=0.056 jonction=0.733 (40 PIR ext 0.206) angle=0.053
+  139.7 W/K  28.4 %  Plancher (avec solives acier)
+  103.3 W/K  21.0 %  Rive haute C 163x80 (canal ouvert sur le plénum)
+   74.1 W/K  15.1 %  Toiture (avec traverses C 60x90x3)
+   64.0 W/K  13.0 %  Portes extérieures
+   49.8 W/K  10.1 %  Murs QuadCore 100 (partie courante)
+   42.9 W/K   8.7 %  Jonctions de 2 box en façade (2 poteaux 100x100x5)
+   11.2 W/K   2.3 %  Pose des portes (encadrements)
+    5.5 W/K   1.1 %  Rive basse C 163x80
+    1.2 W/K   0.2 %  Angles sortants
+H_T = 491.6 W/K ; A enveloppe = 967.3 m² ; U moyen = 0.508 W/m²K ; 1/U = 1.97 m²K/W
+Sans ponts thermiques : 273.0 W/K ; U = 0.282 ; part des ponts = 44 %
+Avec rive haute isolée + 40 mm PIR sur les jonctions : H_T = 384.0 W/K ; U moyen = 0.397
