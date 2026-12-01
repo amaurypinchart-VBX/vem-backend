@@ -56,6 +56,23 @@ export interface Climate {
    */
   months?: Array<{ theta: number; rh: number }>;
   monthsSource?: string;
+  /**
+   * les 12 mois viennent de la recherche automatique du lieu (NASA POWER, lieu par OpenStreetMap) : lieu cherché, point,
+   * altitude de la maille, période des moyennes. Absent = mois saisis à la main (jamais remplacés automatiquement).
+   */
+  monthsAuto?: ClimateAuto;
+}
+
+/** Climat mensuel trouvé par la recherche du lieu (voir `core/climateSearch.ts`). */
+export interface ClimateAuto {
+  place: string;
+  found?: string;
+  lat: number;
+  lon: number;
+  elevation?: number;
+  period?: string;
+  /** date de la recherche (ISO) */
+  at: string;
 }
 
 export const DEFAULT_CLIMATE: Climate = {

@@ -15,7 +15,7 @@ import type { Envelope, EnvelopeElement } from '../core/envelope';
 import type { Cap, JunctionClass } from '../core/presets';
 import type { DetailResult, DetailSpec } from '../core/detail';
 import type { LocationResult, StudyResult, ThermalStudySettings } from '../core/study';
-import { DOOR_CLASSES, studyLibrary, wallConstruction, withLining, withPose } from '../core/study';
+import { DOOR_CLASSES, stackMode, studyLibrary, wallConstruction, withLining, withPose } from '../core/study';
 import { buildWithWall } from '../core/wallDraw';
 import type { WallRecipe } from '../core/wallRecipe';
 import { recipeName } from '../core/wallRecipe';
@@ -35,7 +35,7 @@ import type { GlaserPoint, VapourLayer } from '../core/glaser';
 import type { FacadeRun } from './facades';
 import { FACADE_LABELS, facadeRuns, facadesLayout, facadesSvg } from './facades';
 import { FAMILY_COLOR } from '../core/detail';
-import { STACK_GAP, placedBands } from '../core/presets';
+import { STACK_BAND, STACK_GAP, placedBands } from '../core/presets';
 
 
 type P2 = [number, number];
@@ -499,8 +499,10 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   );
   const stackL = s.overrides.lengths?.['stack-edge'] ?? env.lengths['stack-edge'] ?? 0;
   const stackGapMm = N(s.build.stack?.gap ?? STACK_GAP, 0);
-  if (stackL > 0) para(L.t.stackNote(stackGapMm), { size: SIZE.small, color: GREY });
-  else if (s.stackGap === 'open' && env.counts.levels > 1) para(L.t.stackOpen, { size: SIZE.small, color: GREY });
+  const stackBandMm = stackMode(s) === 'insulated' ? N(s.stackBand ?? STACK_BAND, 0) : '';
+  const stackOpenNote = stackL <= 0 && stackMode(s) === 'open' && env.counts.levels > 1;
+  if (stackL > 0) para(stackBandMm ? L.t.stackNoteBand(stackGapMm, stackBandMm) : L.t.stackNote(stackGapMm), { size: SIZE.small, color: GREY });
+  else if (stackOpenNote) para(L.t.stackOpen, { size: SIZE.small, color: GREY });
   let n5 = 1;
   for (const b of r.bridges) {
     n5++;
@@ -626,14 +628,15 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
             ? { text: G.sealed, color: VERDICT_COLORS.ok }
             : res.planes.length
               ? { text: G.cond, color: VERDICT_COLORS.fail }
-              : { text: G.none, color: VERDICT_COLORS.ok };
+              : { text: res.barrier ? G.barrier : G.none, color: VERDICT_COLORS.ok };
         const monthly = v.monthly ? (v.monthly.none ? G.noneMonthly : v.monthly.dries ? G.dries(N(v.monthly.max, 0)) : G.notDry(N(v.monthly.left, 0))) : '—';
         return [L.t.glaserElements[v.element], v.layers.map(vName).join(' · '), status, res.planes.length ? atName(v, res.points[res.planes[0].index].at) : '—', res.planes.length ? N(res.perDay, 1) : '—', monthly];
       }),
     );
     const miss = vap.flatMap((v) => v.layers.filter((l) => !l.tight && l.sd === undefined).map(vName));
     if (miss.length) para(L.t.glaserMissing([...new Set(miss)].join(', ')), { size: SIZE.small, color: VERDICT_COLORS.incomplete });
-    para(vap.some((v) => v.monthly) ? L.t.glaserMonths(s.climate.monthsSource ?? '') : L.t.glaserNoMonths, { size: SIZE.small, color: GREY });
+    const monthsSrc = s.climate.monthsAuto ? L.t.powerSource(s.climate.monthsAuto) : (s.climate.monthsSource ?? '');
+    para(vap.some((v) => v.monthly) ? L.t.glaserMonths(monthsSrc) : L.t.glaserNoMonths, { size: SIZE.small, color: GREY });
     for (const v of vap.filter((x) => x.result.planes.length && !x.result.missing.length))
       blocks.push({ t: 'figure', h: 46, svg: (x, y, w, h) => glaserSvg(v, { x, y, w, h }, { title: L.t.glaserElements[v.element], legend: L.t.glaserLegend, fmt: (n, d) => N(n, d) }) });
     para(L.t.glaserNote, { size: SIZE.small, color: GREY });
@@ -736,11 +739,13 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   if (r.U.glazing !== undefined) verify.add(s.glazingU ? L.t.verifyGlazingTyped(N(s.glazingU, 2)) : L.t.verifyGlazingSingle);
   if (env.totals.door > 0 && !(s.door.mode === 'custom' && s.door.U)) verify.add(L.t.verifyDoorClass(N(r.U.door, 1)));
   if ((env.lengths['door-install'] ?? 0) > 0) verify.add(L.t.verifyDoorPsi(N(s.door.psi, 2)));
-  if (stackL > 0) verify.add(L.t.verifyStack(stackGapMm));
+  if (stackL > 0) verify.add(stackBandMm ? L.t.verifyStackBand(stackGapMm, stackBandMm) : L.t.verifyStack(stackGapMm));
+  else if (stackOpenNote) verify.add(L.t.verifyStackOpen);
   for (const v of r.vapour ?? []) {
     if (v.result.missing.length) continue;
     if (!v.monthly && v.result.planes.length) verify.add(L.t.glaserVerify(L.t.glaserElements[v.element]));
     else if (v.monthly && !v.monthly.none && !v.monthly.dries) verify.add(`${L.t.glaserElements[v.element]} : ${L.t.glaserStatus.notDry(N(v.monthly.left, 0))}`.replace(' : ', lang === 'fr' ? ' : ' : ': '));
+    for (const l of v.layers) if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') verify.add(L.t.foilVerify(L.t.glaserElements[v.element], nameOf(lib, l.key, lang)));
   }
   if (verify.size) {
     h2('10.1', L.s.toVerify);

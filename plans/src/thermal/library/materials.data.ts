@@ -52,6 +52,10 @@ export const MATERIALS: ThermalMaterial[] = [
   m('LAINE-ROCHE-035', 'Laine de roche (générique, λ 0,035)', 'Steinwolle (generisch, λ 0,035)', 'Stone wool (generic, λ 0.035)', 'insulation', 0.035, { mu: 1, euroclass: 'A1' }, TYPICAL),
   m('LAINE-VERRE-032', 'Laine de verre (générique, λ 0,032)', 'Glaswolle (generisch, λ 0,032)', 'Glass wool (generic, λ 0.032)', 'insulation', 0.032, { mu: 1, euroclass: 'A1' }, TYPICAL),
   m('PIR-022', 'PIR (générique, λ 0,022)', 'PIR (generisch, λ 0,022)', 'PIR (generic, λ 0.022)', 'insulation', 0.022, { mu: 60 }, TYPICAL),
+  m('PIR-ALU-022', 'PIR à parements aluminium (générique, λ 0,022)', 'PIR mit Aluminiumkaschierung (generisch, λ 0,022)', 'Foil-faced PIR (generic, λ 0.022)', 'insulation', 0.022, { vapourTight: true }, {
+    ...TYPICAL,
+    note: 'générique : remplacer par le λD déclaré du produit ; étanche à la vapeur par ses parements aluminium, à condition de fermer les joints entre plaques et le long des gîtes (ruban aluminium) — PIR de toiture Viewbox entre les gîtes (A. Pinchart 01.12.2026)',
+  }),
   m('PUR-024', 'PUR (générique, λ 0,024)', 'PUR (generisch, λ 0,024)', 'PUR (generic, λ 0.024)', 'insulation', 0.024, { mu: 60 }, TYPICAL),
   m('PHENOLIQUE-020', 'Mousse phénolique (générique, λ 0,020)', 'Phenolharzschaum (generisch, λ 0,020)', 'Phenolic foam (generic, λ 0.020)', 'insulation', 0.02, { mu: 35 }, TYPICAL),
   m('EPS-032', 'EPS graphité (générique, λ 0,032)', 'EPS grau (generisch, λ 0,032)', 'Graphite EPS (generic, λ 0.032)', 'insulation', 0.032, { mu: 40 }, TYPICAL),

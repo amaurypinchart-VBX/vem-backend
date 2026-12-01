@@ -23,13 +23,17 @@ export const ANSWERS: Source = {
   date: '2026-11-30',
 };
 
-/** Couche d'un détail : épaisseur (mm), λ (W/mK), matériau (clé de la bibliothèque) ; `skins` = panneau sandwich à peaux acier 0,5 mm. */
+/**
+ * Couche d'un détail : épaisseur (mm), λ (W/mK), matériau (clé de la bibliothèque) ; `skins` = panneau sandwich à peaux
+ * métalliques 0,5 mm, en `skin` (clé de matériau, absent = acier ; « ALU » = tôles aluminium).
+ */
 export interface BuildLayer {
   t: number;
   lambda: number;
   material: string;
   name: string;
   skins?: boolean;
+  skin?: string;
 }
 
 /**
@@ -97,6 +101,8 @@ export const POSE_FLUSH: WallPose = { out: 0, overPosts: false, overRims: false 
 
 export interface ViewboxBuild {
   key: string;
+  /** révision de la construction Viewbox (2 = toiture PIR à film alu + panneau à tôles alu, 01.12.2026) */
+  rev?: number;
   name: string;
   /** rive (haute, basse, de jonction) : hauteur, aile, âme, semelle */
   rim: { name: string; h: number; b: number; tw: number; tf: number };
@@ -129,16 +135,21 @@ export interface ViewboxBuild {
   };
   /**
    * box posée sur une box : vide d'air entre le dessus de la toiture du bas (membrane) et le bas de la rive de plancher
-   * du haut (mm ; absent = STACK_GAP). Le pourtour du vide est fermé (bande / tôle) — sinon l'étude le traite ouvert.
+   * du haut (mm ; absent = STACK_GAP). `band` = isolant posé par l'extérieur sur toute la hauteur de la jonction (rive du
+   * bas, vide, rive du haut, débord de `STACK_BAND_OVERLAP` sur les murs) : le vide est alors chaud ; sans `band`, la
+   * coupe ferme le vide par une tôle (ancien cas). Un vide derrière un parement non isolé est traité ouvert par l'étude.
    */
-  stack?: { gap: number };
+  stack?: { gap: number; band?: BuildLayer };
   source: Source;
 }
 
 const PIR = (t: number): BuildLayer => ({ t, lambda: 0.022, material: 'PIR-022', name: `PIR ${t} mm` });
+/** PIR à parements aluminium (étanche à la vapeur, joints scotchés) — PIR de toiture entre les gîtes (A. Pinchart 01.12.2026). */
+const PIR_ALU = (t: number): BuildLayer => ({ t, lambda: 0.022, material: 'PIR-ALU-022', name: `PIR ${t} mm à film aluminium` });
 
 export const BUILD_VIEWBOX: ViewboxBuild = {
   key: 'viewbox',
+  rev: 2,
   name: 'Viewbox (rives UPN 160, PIR, panneau 45)',
   rim: { name: 'UPN 160', h: 160, b: 65, tw: 7.5, tf: 10.5 },
   post: { b: 100, t: 5 },
@@ -146,9 +157,9 @@ export const BUILD_VIEWBOX: ViewboxBuild = {
   baseJoint: { t: 3, lambda: 0.35, material: 'SILICONE', name: 'Silicone sous le panneau' },
   wall: { t: 100, core: 0.018, recess: 4, material: 'KINGSPAN-QUADCORE-100', name: 'Panneau QuadCore 100' },
   roof: {
-    ins: PIR(60),
+    ins: PIR_ALU(60),
     flush: true,
-    panel: { t: 45, lambda: 0.022, material: 'PANNEAU-TOIT-45', name: 'Panneau sandwich 45', skins: true },
+    panel: { t: 45, lambda: 0.022, material: 'PANNEAU-TOIT-45', name: 'Panneau sandwich 45 (tôles alu)', skins: true, skin: 'ALU' },
     membrane: { t: 5, lambda: 0.25, material: 'EPDM', name: 'EPDM' },
     joist: { h: 90, b: 60, t: 3, spacing: 1000 },
   },
@@ -160,6 +171,17 @@ export const BUILD_VIEWBOX: ViewboxBuild = {
   },
   source: ANSWERS,
 };
+
+/**
+ * Construction Viewbox d'une étude enregistrée avant une révision : la toiture passe au PIR à film aluminium et au
+ * panneau à tôles aluminium (réponse du 01.12.2026) — seulement là où l'ancienne valeur par défaut est restée.
+ */
+export function upgradeBuild(b: ViewboxBuild): ViewboxBuild {
+  if (b.key !== 'viewbox' || (b.rev ?? 1) >= 2) return b;
+  const ins = b.roof.ins.material === 'PIR-022' ? { ...b.roof.ins, material: 'PIR-ALU-022', name: `PIR ${b.roof.ins.t} mm à film aluminium` } : b.roof.ins;
+  const panel = b.roof.panel.material === 'PANNEAU-TOIT-45' && !b.roof.panel.skin ? { ...b.roof.panel, skin: 'ALU', name: `${b.roof.panel.name} (tôles alu)` } : b.roof.panel;
+  return { ...b, rev: 2, roof: { ...b.roof, ins, panel } };
+}
 
 /** Hypothèses de matériaux de l'annexe A (λ en W/mK), pour la comparaison au pré-calcul. */
 export const BERNE = { steel: 50, quadCore: 0.018, roofCore: 0.022, floorInsulation: 0.035, plywood: 0.13, floorFinish: 0.17, epdm: 0.2, foam: 0.04, pir: 0.022, skin: 0.5 };
@@ -219,13 +241,17 @@ function rect(r: Rect, material: string, name: string, lambda?: number): DetailR
 }
 
 const SKIN = 0.5;
-/** Couche (panneau sandwich à peaux acier, ou plaque simple), épaisseur suivant l'axe donné. */
+/** λ des peaux métalliques des panneaux sandwich (W/mK), par clé de matériau (EN ISO 10456, mêmes valeurs que la bibliothèque). */
+const SKIN_LAMBDA: Record<string, number> = { ACIER: 50, ALU: 160, INOX: 17 };
+const skinOf = (l: BuildLayer) => l.skin ?? 'ACIER';
+/** Couche (panneau sandwich à peaux métalliques, ou plaque simple), épaisseur suivant l'axe donné. */
 function layer(r: Rect, axis: 'x' | 'y', l: BuildLayer, name = l.name): DetailRegion[] {
   const [x0, y0, x1, y1] = r;
   const core = rect(r, l.material, l.skins ? `${name} — âme` : name, l.lambda);
   if (!l.skins) return [core];
-  if (axis === 'y') return [core, rect([x0, y0, x1, y0 + SKIN], 'ACIER', `${name} — peau`), rect([x0, y1 - SKIN, x1, y1], 'ACIER', `${name} — peau`)];
-  return [core, rect([x0, y0, x0 + SKIN, y1], 'ACIER', `${name} — peau`), rect([x1 - SKIN, y0, x1, y1], 'ACIER', `${name} — peau`)];
+  const sk = skinOf(l);
+  if (axis === 'y') return [core, rect([x0, y0, x1, y0 + SKIN], sk, `${name} — peau`), rect([x0, y1 - SKIN, x1, y1], sk, `${name} — peau`)];
+  return [core, rect([x0, y0, x0 + SKIN, y1], sk, `${name} — peau`), rect([x1 - SKIN, y0, x1, y1], sk, `${name} — peau`)];
 }
 const wallLayer = (b: ViewboxBuild): BuildLayer => ({ t: b.wall.t, lambda: b.wall.core, material: b.wall.material, name: b.wall.name, skins: true });
 const capRegion = (r: Rect, c: Cap, name: string) => rect(r, c.material ?? 'PIR-022', name, c.lambda);
@@ -233,7 +259,7 @@ const capRegion = (r: Rect, c: Cap, name: string) => rect(r, c.material ?? 'PIR-
 /** R d'une couche (m²K/W). */
 export function layerR(l: BuildLayer): number {
   if (!l.skins) return l.t / 1000 / l.lambda;
-  return (l.t - 2 * SKIN) / 1000 / l.lambda + (2 * SKIN) / 1000 / 50;
+  return (l.t - 2 * SKIN) / 1000 / l.lambda + (2 * SKIN) / 1000 / (SKIN_LAMBDA[skinOf(l)] ?? 50);
 }
 
 /** Tube rectangulaire : acier + intérieur vide (cavité fermée). */
@@ -1061,6 +1087,22 @@ export function wallPeriod(b: ViewboxBuild = BUILD_VIEWBOX): DetailSpec {
 export const STACK_GAP = 80;
 /** Pourtour du vide rempli d'isolant (capot intérieur d'une jonction entre niveaux), depuis la façade (mm). */
 export const STACK_FILL = 300;
+/** Isolant extérieur sur toute la hauteur d'une jonction entre niveaux : épaisseur par défaut et débord sur les murs (mm). */
+export const STACK_BAND = 60;
+export const STACK_BAND_OVERLAP = 100;
+/** Isolant extérieur de la jonction entre niveaux (PIR générique). */
+export const stackBand = (t: number): BuildLayer => ({ t, lambda: 0.022, material: 'PIR-022', name: `PIR ${t} mm posé par l’extérieur (rives et vide)` });
+
+/**
+ * Isolant extérieur d'une jonction entre niveaux : face intérieure (0 = nu extérieur des rives, ou devant une paroi qui
+ * descend devant les rives) et face extérieure (où se posent les capots extérieurs), en mm depuis la façade (< 0 = dehors).
+ */
+export function stackBandFaces(b: ViewboxBuild): { bandIn: number; xo: number } {
+  const band = b.stack?.band && b.stack.band.t > 0 ? b.stack.band : undefined;
+  if (!band) return { bandIn: 0, xo: 0 };
+  const bandIn = b.wall.draw?.pose?.overRims ? -wallExt(b) : 0;
+  return { bandIn, xo: bandIn - band.t };
+}
 
 /** Niveaux de la coupe « jonction entre niveaux » (mm, y = 0 au bas de la rive de toiture du bas). */
 export function stackLevels(b: ViewboxBuild) {
@@ -1090,6 +1132,7 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
   const cutY = -1000;
   const L = stackLevels(b);
   const { top, panelTop, roofTop, gap, yU, topU, boardTop, fin, panel0, insBottom } = L;
+  const band = b.stack?.band && b.stack.band.t > 0 ? b.stack.band : undefined;
   const cutYu = fin + 1000;
   const dw = b.wall.draw;
   const inner = wallT(b);
@@ -1159,9 +1202,13 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
     ...upper.regions,
     ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], panel0, sb[1], panel0 + dw.framing.width], 'y', `Lisse basse ${dw.framing.name} (étage du haut)`) : []),
     ...rimRegions(b, 0, yU, 1, `Rive de plancher ${b.rim.name} (box du haut)`),
-    // le vide entre les deux box, fermé en façade
-    ...(gap > 0 ? [rect([-1.5, roofTop, 0, yU], 'ACIER', 'Bande de fermeture entre niveaux (tôle)')] : []),
+    // le vide entre les deux box, fermé en façade (tôle) — ou isolant posé par l'extérieur sur toute la hauteur
+    ...(gap > 0 && !band ? [rect([-1.5, roofTop, 0, yU], 'ACIER', 'Bande de fermeture entre niveaux (tôle)')] : []),
   ];
+  // isolant extérieur : devant les rives et le vide, ou devant la partie de la paroi qui descend / monte devant les rives
+  const { bandIn, xo } = stackBandFaces(b);
+  // posé avant les murs : là où une paroi qui dépasse dehors le recouvre, la paroi l'emporte (bout à bout)
+  if (band) regions.unshift(rect([xo, -STACK_BAND_OVERLAP, bandIn, topU + STACK_BAND_OVERLAP], band.material, band.name, band.lambda));
   if (lt(b)) regions.push(liningRegion(b, [inner, cutY, inner + lt(b), 0], 'Doublage intérieur (étage du bas)'), liningRegion(b, [inner, fin, inner + lt(b), cutYu], 'Doublage intérieur (étage du haut)'));
   if (isIn(cap)) {
     regions.push(
@@ -1174,13 +1221,13 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
       regions.push(capRegion([w, 0, xi + cap.t, insBottom], cap, 'Capot isolant intérieur sur la rive (étage du bas)'), capRegion([xi, -cap.overlap, xi + cap.t, 0], cap, 'Capot isolant intérieur (retour sur le mur du bas)'));
     }
   }
-  if (isOut(cap)) regions.push(capRegion([-cap.t, -cap.overlap, 0, topU + cap.overlap], cap, 'Capot isolant extérieur sur les deux rives'));
-  const ct = Math.max(isOut(cap) ? cap.t : 0, ext, 2);
+  if (isOut(cap)) regions.push(capRegion([xo - cap.t, -cap.overlap, xo, topU + cap.overlap], cap, 'Capot isolant extérieur sur les deux rives'));
+  const ct = Math.max((isOut(cap) ? cap.t : 0) - xo, ext, 2);
   const display = [...lower.display, ...upper.display];
   const xIn = Math.max(600, inner + 300);
   return {
-    key: `VBX-ENTRE-NIVEAUX-${b.key}-G${gap}${capKey(cap)}`,
-    name: `Jonction entre niveaux — ${b.rim.name} sur ${b.rim.name}, vide ${gap} mm fermé en façade${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${stackCapName(cap)}` : ''}`,
+    key: `VBX-ENTRE-NIVEAUX-${b.key}-G${gap}${band ? `-B${band.t}` : ''}${capKey(cap)}`,
+    name: `Jonction entre niveaux — ${b.rim.name} sur ${b.rim.name}, vide ${gap} mm ${band ? `isolé par l’extérieur (${band.name})` : 'fermé en façade'}${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${stackCapName(cap)}` : ''}`,
     kind: 'linear',
     section: 'vertical',
     junction: 'stack-edge',
@@ -1192,7 +1239,7 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
       { name: 'Mur (étage du bas)', U: wallFieldU(b), lengthExt: yU - cutY, lengthInt: insBottom - cutY },
       { name: 'Mur (étage du haut)', U: wallFieldU(b), lengthExt: cutYu - yU, lengthInt: cutYu - fin },
     ],
-    note: `Box du haut posée sur la box du bas : vide de ${gap} mm entre la toiture du bas et la rive de plancher du haut, fermé en façade par une bande (tôle) ; toiture du bas et plancher du haut entre deux locaux chauffés (pas de perte), le canal de la rive du bas donne sur le plénum.${dw ? ` ${drawNote(dw)}.` : ''} Hauteur du vide : hypothèse (gabarit Viewbox), à confirmer.`,
+    note: `Box du haut posée sur la box du bas : vide de ${gap} mm entre la toiture du bas et la rive de plancher du haut, ${band ? `isolé par l’extérieur sur toute la hauteur (${band.name}, débord de ${STACK_BAND_OVERLAP} mm sur les murs)` : 'fermé en façade par une bande (tôle)'} ; toiture du bas et plancher du haut entre deux locaux chauffés (pas de perte), le canal de la rive du bas donne sur le plénum.${dw ? ` ${drawNote(dw)}.` : ''} Hauteur du vide : hypothèse (gabarit Viewbox), à confirmer.`,
     ...base(b),
   };
 }

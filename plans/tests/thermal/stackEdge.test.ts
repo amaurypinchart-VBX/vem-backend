@@ -1,6 +1,7 @@
 // T10 — jonction entre niveaux (box posée sur une box) : coupe verticale avec les deux étages chauffés (deux points
-// intérieurs), vide fermé en façade par une bande ; capots (canaux + pourtour du vide remplis, capot intérieur en L,
-// capot extérieur sur les deux rives) ; enveloppe fermée / ouverte ; bilan sans « incomplet » ; export SketchUp.
+// intérieurs), vide fermé en façade (tôle) ou réisolé par l'extérieur sur toute la hauteur ; capots (canaux + pourtour
+// du vide remplis, capot intérieur en L, capot extérieur) ; enveloppe : vide froid derrière un parement non isolé
+// (défaut, A. Pinchart 01.12.2026) ou isolé ; bilan sans « incomplet » ; export SketchUp.
 import { describe, expect, it } from 'vitest';
 import type { SceneIndex } from '../../src/core/types';
 import type { ModuleFrame, Vec3 } from '../../src/core/views';
@@ -8,13 +9,13 @@ import { makeModuleFrame } from '../../src/core/views';
 import { buildTopology } from '../../src/loading/topology/build';
 import { SEED_CATALOGUE } from '../../src/loading/library/catalogue';
 import { buildEnvelope } from '../../src/thermal/core/envelope';
-import { BUILD_VIEWBOX, STACK_GAP, stackEdge, stackLevels } from '../../src/thermal/core/presets';
+import { BUILD_VIEWBOX, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, stackBand, stackEdge, stackLevels } from '../../src/thermal/core/presets';
 import { computeDetail } from '../../src/thermal/core/detail';
 import type { DetailSpec } from '../../src/thermal/core/detail';
 import { materialLookup } from '../../src/thermal/library/merge';
 import { seedLibrary } from '../../src/thermal/library/seed';
 import { CAP_VARIANTS, autoCaps, pirCap } from '../../src/thermal/core/caps';
-import { defaultSettings, runThermalStudy } from '../../src/thermal/core/study';
+import { defaultSettings, envelopeStackGap, runThermalStudy, stackMode, studyBuild } from '../../src/thermal/core/study';
 import type { DetailCache } from '../../src/thermal/core/study';
 import { capsForSketchup } from '../../src/thermal/core/capsExport';
 import { bridgeDetail, periodDetails } from '../../src/thermal/core/study';
@@ -83,6 +84,27 @@ describe('coupe « jonction entre niveaux »', () => {
     expect(g150.key).not.toBe(stackEdge(BUILD_VIEWBOX).key);
     expect(run(g150).missing).toEqual([]);
   });
+
+  it('réisolé par l’extérieur sur toute la hauteur : PIR devant les rives et le vide (débord sur les murs), plus de tôle, ψ bien plus bas', () => {
+    const b = { ...BUILD_VIEWBOX, stack: { gap: STACK_GAP, band: stackBand(STACK_BAND) } };
+    const spec = stackEdge(b);
+    const L = stackLevels(b);
+    const band = spec.regions.find((r) => /posé par l’extérieur/.test(r.name ?? ''));
+    expect(band?.rect).toMatchObject({ x: -STACK_BAND, y: -STACK_BAND_OVERLAP, w: STACK_BAND, h: L.topU + 2 * STACK_BAND_OVERLAP });
+    expect(spec.regions.some((r) => /Bande de fermeture/.test(r.name ?? ''))).toBe(false);
+    expect(spec.key).not.toBe(stackEdge(BUILD_VIEWBOX).key);
+    // le point extérieur est dehors, devant l'isolant
+    expect(spec.seeds.out[0]).toBeLessThan(-STACK_BAND);
+    const ins = run(spec);
+    expect(ins.missing).toEqual([]);
+    expect(ins.psiE as number).toBeLessThan((none.psiE as number) * 0.6);
+    expect(ins.fRsi as number).toBeGreaterThan(none.fRsi as number);
+    // un capot extérieur se pose devant l'isolant de la jonction
+    const out = stackEdge(b, pirCap(40, 'outside'));
+    const cap = out.regions.find((r) => /Capot isolant extérieur/.test(r.name ?? ''));
+    expect(cap?.rect?.x).toBeCloseTo(-STACK_BAND - 40, 6);
+    expect(cap?.rect?.w).toBeCloseTo(40, 6);
+  });
 });
 
 describe('enveloppe : vide fermé ou ouvert', () => {
@@ -93,7 +115,7 @@ describe('enveloppe : vide fermé ou ouvert', () => {
     expect(close(e.totals.floor, 14.75)).toBe(true);
     expect(close(e.lengths['roof-edge'] as number, 16.8)).toBe(true); // box du haut seulement
     expect(close(e.lengths['floor-edge'] as number, 16.8)).toBe(true); // box du bas seulement
-    expect(e.warnings.some((w) => /supposé fermé/.test(w))).toBe(true);
+    expect(e.warnings.some((w) => /isolé en façade/.test(w))).toBe(true);
   });
   it('ouvert : toiture et plancher des deux box extérieurs, rives haute et basse partout, pas de jonction entre niveaux', () => {
     const e = buildEnvelope(stacked(), { stackGap: 'open' });
@@ -102,14 +124,24 @@ describe('enveloppe : vide fermé ou ouvert', () => {
     expect(close(e.totals.floor, 2 * 14.75)).toBe(true);
     expect(close(e.lengths['roof-edge'] as number, 2 * 16.8)).toBe(true);
     expect(close(e.lengths['floor-edge'] as number, 2 * 16.8)).toBe(true);
-    expect(e.surfaces.some((s) => /vide ouvert/.test(s.label))).toBe(true);
+    expect(e.surfaces.some((s) => /vide froid/.test(s.label))).toBe(true);
+  });
+  it('réglages de l’étude : parement non isolé par défaut (vide froid), « isolé » = jonction calculée ; ancienne valeur « fermé » relue comme parement', () => {
+    expect(stackMode(defaultSettings())).toBe('open');
+    expect(envelopeStackGap(defaultSettings())).toBe('open');
+    expect(envelopeStackGap({ stackGap: 'closed' })).toBe('open');
+    expect(envelopeStackGap({ stackGap: 'insulated' })).toBe('closed');
+    // l'isolant extérieur entre dans la construction de l'étude (épaisseur saisie)
+    const sb = studyBuild({ ...defaultSettings(), stackGap: 'insulated', stackBand: 80 }, lib).build;
+    expect(sb.stack?.band?.t).toBe(80);
+    expect(studyBuild(defaultSettings(), lib).build.stack?.band).toBeUndefined();
   });
 });
 
 describe('bilan et capots sur une installation à étages', () => {
   const cache: DetailCache = new Map();
   const env = buildEnvelope(stacked());
-  const s = { ...defaultSettings(), zones: { 'VBX-01': { use: 'douche' as const, heated: true }, 'VBX-02': { use: 'bureau' as const, heated: true } } };
+  const s = { ...defaultSettings(), stackGap: 'insulated' as const, zones: { 'VBX-01': { use: 'douche' as const, heated: true }, 'VBX-02': { use: 'bureau' as const, heated: true } } };
   const r = runThermalStudy(env, s, lib, { cache, fast: true });
 
   it('la jonction entre niveaux est calculée : plus de « détail à dessiner », ψ et H comptés', () => {
@@ -117,13 +149,14 @@ describe('bilan et capots sur une installation à étages', () => {
     const b = r.bridges.find((x) => x.cls === 'stack-edge');
     expect(b?.psi).toBeGreaterThan(0);
     expect(r.locations.filter((l) => l.cls === 'stack-edge')).toHaveLength(4);
-    expect(r.toVerify.some((t) => /jonctions entre niveaux/.test(t))).toBe(true);
+    expect(r.toVerify.some((t) => /jonctions entre niveaux : vide de 80 mm .* isolé par l’extérieur sur toute la hauteur \(PIR 60 mm\)/.test(t))).toBe(true);
     expect(r.quality).not.toBe('incomplete');
   });
 
-  it('vide ouvert : plus de pertes (toiture et plancher entre les deux box comptés dehors)', () => {
-    const open = runThermalStudy(buildEnvelope(stacked(), { stackGap: 'open' }), { ...s, stackGap: 'open' as const }, lib, { cache, fast: true });
+  it('parement non isolé (défaut) : plus de pertes (toiture et plancher entre les deux box comptés dehors), signalé', () => {
+    const open = runThermalStudy(buildEnvelope(stacked(), { stackGap: 'open' }), { ...s, stackGap: undefined }, lib, { cache, fast: true });
     expect(open.H as number).toBeGreaterThan(r.H as number);
+    expect(open.toVerify.some((t) => /derrière un parement non isolé, compté comme l’air extérieur/.test(t))).toBe(true);
   });
 
   it('capots automatiques : intérieur par défaut, aux jonctions entre niveaux à risque ; export SketchUp entre les deux rives', () => {
@@ -150,7 +183,7 @@ describe('rapport d’une installation à étages', () => {
     const cache: DetailCache = new Map();
     const topo = stacked();
     const env = buildEnvelope(topo);
-    const base = { ...defaultSettings(), zones: { 'VBX-01': { use: 'douche' as const, heated: true } } };
+    const base = { ...defaultSettings(), stackGap: 'insulated' as const, zones: { 'VBX-01': { use: 'douche' as const, heated: true } } };
     const settings = autoCaps(env, base, lib, { cache }).settings;
     const result = runThermalStudy(env, settings, lib, { cache });
     const details = result.bridges.flatMap((b) => b.variants.map((v) => ({ cls: b.cls, cap: v.cap, ...(({ spec, d }) => ({ spec, res: d }))(bridgeDetail(settings, lib, b.cls, v.cap, cache)) })));
@@ -179,7 +212,7 @@ describe('rapport d’une installation à étages', () => {
       if (lang === 'fr') {
         expect(all).toContain('Jonctions entre niveaux');
         expect(all).not.toContain('détail à dessiner');
-        expect(all).toContain('fermé en façade par une bande');
+        expect(all).toContain('réisolé par l’extérieur sur toute la hauteur');
       } else {
         const left = FRENCH_MARKERS.filter((w) => !(lang === 'de' && w === ' des ') && all.includes(w));
         expect(left, `${lang}: ${left.join(' | ')}`).toEqual([]);

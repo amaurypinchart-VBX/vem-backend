@@ -53,17 +53,17 @@ export const PRODUCTS: ThermalProduct[] = [
   {
     key: 'PANNEAU-TOIT-45',
     brand: '',
-    name: 'Panneau sandwich de toiture 45 mm (Viewbox Light, sur traverses)',
+    name: 'Panneau sandwich de toiture 45 mm à tôles aluminium (Viewbox, sur les gîtes)',
     kind: 'sandwich',
     thicknesses: [45],
     lambdaD: 0.022,
     layers: [
-      { role: 'skin', thickness: 0.5, material: 'ACIER' },
+      { role: 'skin', thickness: 0.5, material: 'ALU' },
       { role: 'core', thickness: 0 },
-      { role: 'skin', thickness: 0.5, material: 'ACIER' },
+      { role: 'skin', thickness: 0.5, material: 'ALU' },
     ],
     family: 'insulation',
-    source: SPEC_A,
+    source: { ...SPEC_A, note: 'tôles aluminium : A. Pinchart 01.12.2026 ; produit à identifier (fiche)' },
     status: 'suggested',
   },
   {

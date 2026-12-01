@@ -3,7 +3,7 @@
 // matériaux de la base ont leur nom dans les trois langues. Pur.
 import type { Verdict } from '../core/records';
 import type { BridgeClass, EnvelopeElement } from '../core/envelope';
-import type { UseKey } from '../core/zones';
+import type { ClimateAuto, UseKey } from '../core/zones';
 import type { Lang } from '../../structure/report/i18n';
 import { fmtNumber } from '../core/units';
 
@@ -144,8 +144,11 @@ export interface ThermalLabels {
     coldPoint: string;
     /** jonction entre niveaux : vide fermé (hauteur du vide), vide ouvert, à vérifier */
     stackNote: (gap: string) => string;
+    stackNoteBand: (gap: string, band: string) => string;
     stackOpen: string;
     verifyStack: (gap: string) => string;
+    verifyStackBand: (gap: string, band: string) => string;
+    verifyStackOpen: string;
     moistureIntro: string;
     roomsMouldCols: string[];
     riskCols: string[];
@@ -153,13 +156,16 @@ export interface ThermalLabels {
     glaserIntro: (room: string, ti: string, phi: string, te: string, phe: string) => string;
     glaserCols: string[];
     glaserElements: { wall: string; roof: string; floor: string };
-    glaserStatus: { sealed: string; none: string; cond: string; missing: string; dries: (max: string) => string; notDry: (left: string) => string; noneMonthly: string };
+    glaserStatus: { sealed: string; barrier: string; none: string; cond: string; missing: string; dries: (max: string) => string; notDry: (left: string) => string; noneMonthly: string };
     glaserAt: { surfaceIn: string; surfaceOut: string; between: (a: string, b: string) => string; in: (a: string) => string };
     glaserMonths: (src: string) => string;
+    /** climat mensuel trouvé par la recherche du lieu (NASA POWER) : source dans la langue du rapport */
+    powerSource: (a: ClimateAuto) => string;
     glaserNoMonths: string;
     glaserMissing: (names: string) => string;
     glaserNote: string;
     glaserVerify: (element: string) => string;
+    foilVerify: (element: string, layer: string) => string;
     glaserLegend: { psat: string; p: string; inside: string; outside: string };
     riskLeft: (n: number) => string;
     capsIntro: string;
@@ -381,8 +387,11 @@ const FR: ThermalLabels = {
     tempLegend: (e, i) => `Températures pour θe = ${e} °C et θi = ${i} °C`,
     coldPoint: 'point le plus froid',
     stackNote: (gap) => `Jonctions entre niveaux : la box du haut est posée sur la box du bas avec un vide de ${gap} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande ; la toiture du bas et le plancher du haut séparent deux locaux chauffés (pas de perte), le pont thermique est calculé sur la coupe de la jonction.`,
-    stackOpen: 'Jonctions entre niveaux : vide entre les box superposées ouvert à l’air extérieur ; la toiture du bas et le plancher du haut sont comptés comme parois extérieures, avec une rive haute en bas et une rive basse en haut.',
+    stackNoteBand: (gap, band) => `Jonctions entre niveaux : la box du haut est posée sur la box du bas avec un vide de ${gap} mm entre la toiture du bas et le plancher du haut, réisolé par l’extérieur sur toute la hauteur (PIR ${band} mm devant les rives et le vide) ; la toiture du bas et le plancher du haut séparent deux locaux chauffés (pas de perte), le pont thermique est calculé sur la coupe de la jonction.`,
+    stackOpen: 'Jonctions entre niveaux : vide entre les box superposées derrière un parement non isolé (ou ouvert) ; le parement abrite du vent mais n’isole pas, le vide est compté comme l’air extérieur (prudent) : la toiture du bas et le plancher du haut sont des parois extérieures, avec une rive haute en bas et une rive basse en haut.',
     verifyStack: (gap) => `jonctions entre niveaux : vide de ${gap} mm fermé en façade par une bande (hypothèse à confirmer sur l’installation)`,
+    verifyStackBand: (gap, band) => `jonctions entre niveaux : vide de ${gap} mm réisolé par l’extérieur (PIR ${band} mm) — hauteur du vide à confirmer sur l’installation`,
+    verifyStackOpen: 'box superposées : vide derrière un parement non isolé compté comme l’air extérieur (prudent) — l’isoler par l’extérieur supprime ces pertes',
     moistureIntro: 'Une surface intérieure ne doit pas dépasser 80 % d’humidité relative au mois le plus froid (moisissure) ni descendre sous le point de rosée à la température extérieure de calcul (condensation). Chaque endroit est comparé au local le plus exigeant des box qui le touchent.',
     roomsMouldCols: ['Usage', 'θi (°C)', 'HR (%)', 'θsi min. moisissure (°C)', 'fRsi,min moisissure', 'fRsi,min rosée'],
     riskCols: ['Endroit', 'Capot', 'fRsi', 'Minimum', 'Local'],
@@ -390,12 +399,15 @@ const FR: ThermalLabels = {
     glaserIntro: (room, ti, phi, te, phe) => `Diffusion de vapeur à travers les parois courantes, en régime permanent aux conditions de calcul : local le plus humide « ${room} » (${ti} °C, ${phi} %), extérieur ${te} °C et ${phe} %. La pression de vapeur ne peut pas dépasser la pression de saturation : là où elle la touche, de l’eau condense.`,
     glaserCols: ['Paroi', 'Couches (intérieur → extérieur)', 'Résultat', 'Où', 'g/m² par jour', 'Mois par mois'],
     glaserElements: { wall: 'Murs', roof: 'Toiture', floor: 'Plancher' },
-    glaserStatus: { sealed: 'étanche (peau acier) : pas de diffusion', none: 'pas de condensation', cond: 'condensation', missing: 'donnée manquante', dries: (max) => `jusqu’à ${max} g/m², sèche dans l’année`, notDry: (left) => `ne sèche pas : ${left} g/m² restent après un an`, noneMonthly: 'pas de condensation' },
+    glaserStatus: { sealed: 'étanche (peau métallique, parement aluminium) : pas de diffusion', barrier: 'pas de condensation (couche étanche côté intérieur)', none: 'pas de condensation', cond: 'condensation', missing: 'donnée manquante', dries: (max) => `jusqu’à ${max} g/m², sèche dans l’année`, notDry: (left) => `ne sèche pas : ${left} g/m² restent après un an`, noneMonthly: 'pas de condensation' },
     glaserAt: { surfaceIn: 'face intérieure', surfaceOut: 'face extérieure', between: (a, b) => `entre ${a} et ${b}`, in: (a) => `dans ${a}` },
-    glaserMonths: (src) => `Calcul mois par mois avec le climat mensuel saisi${src ? ` (${src})` : ''}.`,
+    glaserMonths: (src) => `Calcul mois par mois avec le climat mensuel du lieu${src ? ` (${src})` : ''}.`,
+    powerSource: (a) =>
+      `NASA POWER (NASA LaRC), climatologie MERRA-2${a.period ? ` ${a.period}` : ''}, moyennes mensuelles T2M / RH2M au point ${a.lat.toFixed(3)} / ${a.lon.toFixed(3)} (${a.found ? a.found.split(',').slice(0, 2).join(',').trim() : a.place}, lieu par OpenStreetMap)${a.elevation !== undefined ? `, altitude de la maille ≈ ${a.elevation} m` : ''} — moyennes de maille d’environ 50 km, pas une station : à vérifier`,
     glaserNoMonths: 'Climat mensuel du lieu non saisi : calcul aux seules conditions de calcul, qui surestime la quantité sur l’année — le calcul mois par mois dit si l’eau sèche.',
     glaserMissing: (names) => `Donnée manquante : ${names} (fiche du produit).`,
     glaserVerify: (e) => `${e} : condensation dans la paroi aux conditions de calcul — à vérifier mois par mois avec le climat du lieu (§ 6.2)`,
+    foilVerify: (e, l) => `${e} : « ${l} » compté étanche à la vapeur par ses parements aluminium — joints entre plaques et le long des gîtes à fermer au ruban aluminium`,
     glaserNote: 'Murs au droit de l’isolant (entre les montants) ; ce qui est au-delà d’une lame d’air ventilée n’est pas compté ; une peau acier arrête la vapeur, un isolant PIR à parement aluminium aussi (préciser le produit dans la bibliothèque change le résultat). μ des matériaux génériques : valeurs à vérifier.',
     glaserLegend: { psat: 'pression de saturation', p: 'pression de vapeur', inside: 'intérieur', outside: 'extérieur' },
     riskLeft: (n) => `${n} endroit${n > 1 ? 's' : ''} encore à risque : voir la colonne « Minimum ».`,
@@ -625,8 +637,11 @@ const EN: ThermalLabels = {
     tempLegend: (e, i) => `Temperatures for θe = ${e} °C and θi = ${i} °C`,
     coldPoint: 'coldest point',
     stackNote: (gap) => `Junctions between levels: the upper box stands on the lower box with a ${gap} mm gap between the lower roof and the upper floor, closed at the façade by a band; the lower roof and the upper floor separate two heated rooms (no loss), the thermal bridge is calculated on the section of the junction.`,
-    stackOpen: 'Junctions between levels: the gap between the stacked boxes is open to the outside air; the lower roof and the upper floor are counted as external elements, with a top edge below and a bottom edge above.',
+    stackNoteBand: (gap, band) => `Junctions between levels: the upper box stands on the lower box with a ${gap} mm gap between the lower roof and the upper floor, insulated from the outside over the whole height (${band} mm PIR in front of the edge beams and the gap); the lower roof and the upper floor separate two heated rooms (no loss), the thermal bridge is calculated on the section of the junction.`,
+    stackOpen: 'Junctions between levels: the gap between the stacked boxes is behind an uninsulated cladding (or open); the cladding shelters from the wind but does not insulate, the gap is counted as outside air (on the safe side): the lower roof and the upper floor are external elements, with a top edge below and a bottom edge above.',
     verifyStack: (gap) => `junctions between levels: ${gap} mm gap closed at the façade by a band (assumption to be confirmed on the installation)`,
+    verifyStackBand: (gap, band) => `junctions between levels: ${gap} mm gap insulated from the outside (${band} mm PIR) — gap height to be confirmed on the installation`,
+    verifyStackOpen: 'stacked boxes: gap behind an uninsulated cladding counted as outside air (on the safe side) — insulating it from the outside removes these losses',
     moistureIntro: 'An internal surface must not exceed 80 % relative humidity in the coldest month (mould) nor fall below the dew point at the external design temperature (condensation). Each location is compared with the most demanding room among the boxes it touches.',
     roomsMouldCols: ['Use', 'θi (°C)', 'RH (%)', 'Min. θsi mould (°C)', 'fRsi,min mould', 'fRsi,min dew'],
     riskCols: ['Location', 'Cap', 'fRsi', 'Minimum', 'Room'],
@@ -634,12 +649,15 @@ const EN: ThermalLabels = {
     glaserIntro: (room, ti, phi, te, phe) => `Vapour diffusion through the plain elements, steady state at the design conditions: most humid room “${room}” (${ti} °C, ${phi} %), outside ${te} °C and ${phe} %. The vapour pressure cannot exceed the saturation pressure: where it touches it, water condenses.`,
     glaserCols: ['Element', 'Layers (inside → outside)', 'Result', 'Where', 'g/m² per day', 'Month by month'],
     glaserElements: { wall: 'Walls', roof: 'Roof', floor: 'Floor' },
-    glaserStatus: { sealed: 'vapour-tight (steel skin): no diffusion', none: 'no condensation', cond: 'condensation', missing: 'missing data', dries: (max) => `up to ${max} g/m², dries within the year`, notDry: (left) => `does not dry: ${left} g/m² left after one year`, noneMonthly: 'no condensation' },
+    glaserStatus: { sealed: 'vapour-tight (metal skin, aluminium facing): no diffusion', barrier: 'no condensation (vapour-tight layer on the inside)', none: 'no condensation', cond: 'condensation', missing: 'missing data', dries: (max) => `up to ${max} g/m², dries within the year`, notDry: (left) => `does not dry: ${left} g/m² left after one year`, noneMonthly: 'no condensation' },
     glaserAt: { surfaceIn: 'inner surface', surfaceOut: 'outer surface', between: (a, b) => `between ${a} and ${b}`, in: (a) => `within ${a}` },
-    glaserMonths: (src) => `Month-by-month calculation with the monthly climate entered${src ? ` (${src})` : ''}.`,
+    glaserMonths: (src) => `Month-by-month calculation with the monthly climate of the site${src ? ` (${src})` : ''}.`,
+    powerSource: (a) =>
+      `NASA POWER (NASA LaRC), MERRA-2 climatology${a.period ? ` ${a.period}` : ''}, monthly means T2M / RH2M at point ${a.lat.toFixed(3)} / ${a.lon.toFixed(3)} (${a.found ? a.found.split(',').slice(0, 2).join(',').trim() : a.place}, location by OpenStreetMap)${a.elevation !== undefined ? `, grid cell elevation ≈ ${a.elevation} m` : ''} — averages over a grid cell of about 50 km, not a weather station: to be checked`,
     glaserNoMonths: 'Monthly climate of the place not entered: calculation at the design conditions only, which overestimates the amount over the year — the month-by-month calculation tells whether the water dries out.',
     glaserMissing: (names) => `Missing data: ${names} (product data sheet).`,
     glaserVerify: (e) => `${e}: interstitial condensation at the design conditions — to be checked month by month with the local climate (§ 6.2)`,
+    foilVerify: (e, l) => `${e}: “${l}” counted as vapour-tight through its aluminium facings — joints between boards and along the joists to be sealed with aluminium tape`,
     glaserNote: 'Walls through the insulation (between the studs); what lies beyond a ventilated air layer is not counted; a steel skin stops the vapour, and so does a PIR board with aluminium facings (entering the actual product in the library changes the result). μ of the generic materials: values to be verified.',
     glaserLegend: { psat: 'saturation pressure', p: 'vapour pressure', inside: 'inside', outside: 'outside' },
     riskLeft: (n) => `${n} location${n > 1 ? 's' : ''} still at risk: see the “Minimum” column.`,
@@ -705,8 +723,8 @@ const EN: ThermalLabels = {
     dimsExt: 'external dimensions',
   },
   warnings: [
-    [/^Installation sur plusieurs niveaux, vide entre les box ouvert.*/, () => 'Installation on several levels, gap between the boxes open to the air: lower roof and upper floor counted as external (top edge below, bottom edge above); edge outline approximated.'],
-    [/^Installation sur plusieurs niveaux.*/, () => 'Installation on several levels: gap between the stacked boxes assumed closed at the façade (junction between levels calculated), to be confirmed; edge outline approximated.'],
+    [/^Installation sur plusieurs niveaux, vide entre les box derrière.*/, () => 'Installation on several levels, gap between the boxes behind an uninsulated cladding (or open): lower roof and upper floor counted as external (top edge below, bottom edge above); edge outline approximated.'],
+    [/^Installation sur plusieurs niveaux.*/, () => 'Installation on several levels: gap between the stacked boxes insulated at the façade (junction between levels calculated), to be confirmed; edge outline approximated.'],
     [/^Box non chauffées : aucune paroi commune.*/, () => 'Unheated boxes: no common element with a heated box found.'],
     [/^Hauteur de porte non lue dans le modèle : (\d+) mm par défaut\.$/, (m) => `Door height not read in the model: ${m[1]} mm by default.`],
     [/^(.+) : les ouvertures dépassent la surface du mur$/, (m) => `${m[1]}: the openings exceed the wall area`],
@@ -875,8 +893,11 @@ const DE: ThermalLabels = {
     tempLegend: (e, i) => `Temperaturen für θe = ${e} °C und θi = ${i} °C`,
     coldPoint: 'kältester Punkt',
     stackNote: (gap) => `Stöße zwischen Ebenen: die obere Box steht auf der unteren mit einem Zwischenraum von ${gap} mm zwischen dem unteren Dach und dem oberen Boden, an der Fassade durch ein Band geschlossen; unteres Dach und oberer Boden trennen zwei beheizte Räume (kein Verlust), die Wärmebrücke wird am Schnitt des Stoßes berechnet.`,
-    stackOpen: 'Stöße zwischen Ebenen: der Zwischenraum zwischen den gestapelten Boxen ist zur Außenluft offen; unteres Dach und oberer Boden zählen als Außenbauteile, mit einem oberen Randträger unten und einem unteren Randträger oben.',
+    stackNoteBand: (gap, band) => `Stöße zwischen Ebenen: die obere Box steht auf der unteren mit einem Zwischenraum von ${gap} mm zwischen dem unteren Dach und dem oberen Boden, von außen über die ganze Höhe gedämmt (PIR ${band} mm vor den Randträgern und dem Zwischenraum); unteres Dach und oberer Boden trennen zwei beheizte Räume (kein Verlust), die Wärmebrücke wird am Schnitt des Stoßes berechnet.`,
+    stackOpen: 'Stöße zwischen Ebenen: der Zwischenraum zwischen den gestapelten Boxen liegt hinter einer ungedämmten Verkleidung (oder ist offen); die Verkleidung schützt vor Wind, dämmt aber nicht, der Zwischenraum zählt als Außenluft (auf der sicheren Seite): unteres Dach und oberer Boden sind Außenbauteile, mit einem oberen Randträger unten und einem unteren Randträger oben.',
     verifyStack: (gap) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, an der Fassade durch ein Band geschlossen (Annahme, an der Anlage zu bestätigen)`,
+    verifyStackBand: (gap, band) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, von außen gedämmt (PIR ${band} mm) — Höhe des Zwischenraums an der Anlage zu bestätigen`,
+    verifyStackOpen: 'gestapelte Boxen: Zwischenraum hinter einer ungedämmten Verkleidung als Außenluft gerechnet (auf der sicheren Seite) — eine Außendämmung beseitigt diese Verluste',
     moistureIntro: 'Eine Innenoberfläche darf im kältesten Monat 80 % relative Feuchte nicht überschreiten (Schimmel) und bei der Außenbemessungstemperatur nicht unter den Taupunkt fallen (Tauwasser). Jede Stelle wird mit dem anspruchsvollsten Raum der angrenzenden Module verglichen.',
     roomsMouldCols: ['Nutzung', 'θi (°C)', 'rF (%)', 'Min. θsi Schimmel (°C)', 'fRsi,min Schimmel', 'fRsi,min Taupunkt'],
     riskCols: ['Stelle', 'Kappe', 'fRsi', 'Minimum', 'Raum'],
@@ -884,12 +905,15 @@ const DE: ThermalLabels = {
     glaserIntro: (room, ti, phi, te, phe) => `Dampfdiffusion durch die Regelbauteile, stationär bei den Bemessungsbedingungen: feuchtester Raum „${room}“ (${ti} °C, ${phi} %), außen ${te} °C und ${phe} %. Der Dampfdruck kann den Sättigungsdruck nicht überschreiten: wo er ihn berührt, fällt Tauwasser aus.`,
     glaserCols: ['Bauteil', 'Schichten (innen → außen)', 'Ergebnis', 'Wo', 'g/m² pro Tag', 'Monatsverfahren'],
     glaserElements: { wall: 'Wände', roof: 'Dach', floor: 'Boden' },
-    glaserStatus: { sealed: 'dampfdicht (Stahldeckschicht): keine Diffusion', none: 'kein Tauwasser', cond: 'Tauwasser', missing: 'Angabe fehlt', dries: (max) => `bis ${max} g/m², trocknet im Jahr aus`, notDry: (left) => `trocknet nicht aus: ${left} g/m² bleiben nach einem Jahr`, noneMonthly: 'kein Tauwasser' },
+    glaserStatus: { sealed: 'dampfdicht (Metalldeckschicht, Aluminiumkaschierung): keine Diffusion', barrier: 'kein Tauwasser (dampfdichte Schicht auf der Innenseite)', none: 'kein Tauwasser', cond: 'Tauwasser', missing: 'Angabe fehlt', dries: (max) => `bis ${max} g/m², trocknet im Jahr aus`, notDry: (left) => `trocknet nicht aus: ${left} g/m² bleiben nach einem Jahr`, noneMonthly: 'kein Tauwasser' },
     glaserAt: { surfaceIn: 'Innenoberfläche', surfaceOut: 'Außenoberfläche', between: (a, b) => `zwischen ${a} und ${b}`, in: (a) => `in ${a}` },
-    glaserMonths: (src) => `Monatsverfahren mit dem eingegebenen Monatsklima${src ? ` (${src})` : ''}.`,
+    glaserMonths: (src) => `Monatsverfahren mit dem Monatsklima des Ortes${src ? ` (${src})` : ''}.`,
+    powerSource: (a) =>
+      `NASA POWER (NASA LaRC), Klimatologie MERRA-2${a.period ? ` ${a.period}` : ''}, Monatsmittel T2M / RH2M am Punkt ${a.lat.toFixed(3)} / ${a.lon.toFixed(3)} (${a.found ? a.found.split(',').slice(0, 2).join(',').trim() : a.place}, Ort über OpenStreetMap)${a.elevation !== undefined ? `, Höhe der Gitterzelle ≈ ${a.elevation} m` : ''} — Mittelwerte einer Gitterzelle von etwa 50 km, keine Messstation: zu prüfen`,
     glaserNoMonths: 'Monatsklima des Ortes nicht eingegeben: Berechnung nur bei den Bemessungsbedingungen, die die Jahresmenge überschätzt — das Monatsverfahren zeigt, ob das Wasser austrocknet.',
     glaserMissing: (names) => `Angabe fehlt: ${names} (Datenblatt des Produkts).`,
     glaserVerify: (e) => `${e}: Tauwasser im Bauteil bei den Bemessungsbedingungen — mit dem Monatsklima des Ortes zu prüfen (§ 6.2)`,
+    foilVerify: (e, l) => `${e}: „${l}“ durch die Aluminiumkaschierung als dampfdicht gerechnet — Stöße zwischen den Platten und entlang der Pfetten mit Aluminiumklebeband zu schließen`,
     glaserNote: 'Wände im Bereich der Dämmung (zwischen den Ständern); was hinter einer belüfteten Luftschicht liegt, zählt nicht; eine Stahldeckschicht hält den Dampf auf, ebenso eine PIR-Platte mit Aluminiumkaschierung (das tatsächliche Produkt in der Bibliothek ändert das Ergebnis). μ der generischen Baustoffe: Werte zu prüfen.',
     glaserLegend: { psat: 'Sättigungsdruck', p: 'Dampfdruck', inside: 'innen', outside: 'außen' },
     riskLeft: (n) => `${n} Stelle${n > 1 ? 'n' : ''} weiterhin mit Risiko: siehe Spalte „Minimum“.`,
@@ -955,8 +979,8 @@ const DE: ThermalLabels = {
     dimsExt: 'Außenmaße',
   },
   warnings: [
-    [/^Installation sur plusieurs niveaux, vide entre les box ouvert.*/, () => 'Anlage auf mehreren Ebenen, Zwischenraum zwischen den Boxen zur Luft offen: unteres Dach und oberer Boden zählen als außen (oberer Randträger unten, unterer Randträger oben); Umriss der Randträger angenähert.'],
-    [/^Installation sur plusieurs niveaux.*/, () => 'Anlage auf mehreren Ebenen: Zwischenraum zwischen den gestapelten Boxen an der Fassade als geschlossen angenommen (Stoß zwischen den Ebenen berechnet), zu bestätigen; Umriss der Randträger angenähert.'],
+    [/^Installation sur plusieurs niveaux, vide entre les box derrière.*/, () => 'Anlage auf mehreren Ebenen, Zwischenraum zwischen den Boxen hinter einer ungedämmten Verkleidung (oder offen): unteres Dach und oberer Boden zählen als außen (oberer Randträger unten, unterer Randträger oben); Umriss der Randträger angenähert.'],
+    [/^Installation sur plusieurs niveaux.*/, () => 'Anlage auf mehreren Ebenen: Zwischenraum zwischen den gestapelten Boxen an der Fassade gedämmt (Stoß zwischen den Ebenen berechnet), zu bestätigen; Umriss der Randträger angenähert.'],
     [/^Box non chauffées : aucune paroi commune.*/, () => 'Unbeheizte Module: kein gemeinsames Bauteil mit einem beheizten Modul gefunden.'],
     [/^Hauteur de porte non lue dans le modèle : (\d+) mm par défaut\.$/, (m) => `Türhöhe nicht im Modell gelesen: ${m[1]} mm als Standard.`],
     [/^(.+) : les ouvertures dépassent la surface du mur$/, (m) => `${m[1]}: die Öffnungen übersteigen die Wandfläche`],
@@ -994,7 +1018,7 @@ export const DEFAULT_TEXTS: Array<{ fr: string; en: string; de: string }> = [
   // bibliothèque de départ : noms des produits et sources (annexe des rapports EN / DE)
   { fr: 'QuadCore — panneau de façade', en: 'QuadCore — façade panel', de: 'QuadCore — Fassadenpaneel' },
   { fr: 'Panneau sandwich de toiture 60 mm (Viewbox Light, entre traverses)', en: 'Roof sandwich panel 60 mm (Viewbox Light, between cross-members)', de: 'Dach-Sandwichpaneel 60 mm (Viewbox Light, zwischen den Querträgern)' },
-  { fr: 'Panneau sandwich de toiture 45 mm (Viewbox Light, sur traverses)', en: 'Roof sandwich panel 45 mm (Viewbox Light, on the cross-members)', de: 'Dach-Sandwichpaneel 45 mm (Viewbox Light, auf den Querträgern)' },
+  { fr: 'Panneau sandwich de toiture 45 mm à tôles aluminium (Viewbox, sur les gîtes)', en: 'Roof sandwich panel 45 mm with aluminium sheets (Viewbox, on the joists)', de: 'Dach-Sandwichpaneel 45 mm mit Aluminiumdeckschichten (Viewbox, auf den Pfetten)' },
   { fr: 'Mur Nidaplast (Viewbox)', en: 'Nidaplast wall (Viewbox)', de: 'Nidaplast-Wand (Viewbox)' },
   { fr: 'Porte extérieure Viewbox', en: 'Viewbox external door', de: 'Viewbox-Außentür' },
   { fr: 'EN ISO 10456:2007 tableau 3', en: 'EN ISO 10456:2007 table 3', de: 'EN ISO 10456:2007 Tabelle 3' },

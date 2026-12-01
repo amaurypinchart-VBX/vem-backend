@@ -1,10 +1,41 @@
 // Étape 2 « 💧 Condensation dans les parois » (T11, EN ISO 13788 § 7, Glaser) : murs, toiture, plancher ; diagramme
 // température / pression de saturation / pression de vapeur dans l'épaisseur, plans de condensation, sd manquants à
-// saisir (fiche du produit), climat mensuel du lieu pour le calcul mois par mois.
+// saisir (fiche du produit), climat mensuel du lieu pour le calcul mois par mois — cherché automatiquement quand le lieu
+// change (NASA POWER, lieu par OpenStreetMap ; pas d'IA) ou saisi à la main.
 import { useState } from 'react';
 import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study';
 import type { VapourCheck } from '../../thermal/core/vapour';
+import type { Climate } from '../../thermal/core/zones';
+import { coldestMonth, monthsComplete, monthsTyped } from '../../thermal/core/climateSearch';
 import { fmtNumber } from '../../thermal/core/units';
+
+/** Recherche du climat mensuel du lieu (écran). */
+export interface ClimateSearchState {
+  status: 'idle' | 'busy' | 'done' | 'error';
+  place?: string;
+  found?: string;
+  message?: string;
+}
+
+/** Ligne d'état de la recherche du climat mensuel (étape 1 et carte « Condensation »). */
+export function ClimateSearchLine({ climate, search }: { climate: Climate; search: ClimateSearchState }) {
+  const a = climate.monthsAuto;
+  let text = '';
+  let color = '#64748b';
+  if (search.status === 'busy') text = `🔎 Climat mensuel : recherche pour « ${search.place} »…`;
+  else if (search.status === 'error') {
+    text = `⚠ Climat mensuel non trouvé pour « ${search.place} » : ${search.message ?? 'erreur'} — saisir les mois à la main, ou préciser le lieu (ville, pays)`;
+    color = '#b45309';
+  } else if (a && monthsComplete(climate))
+    text = `✔ Climat mensuel trouvé pour « ${a.place} »${a.found ? ` (${a.found.split(',').slice(0, 2).join(',')})` : ''} : NASA POWER${a.period ? ` ${a.period}` : ''}, point ${a.lat.toFixed(2)} / ${a.lon.toFixed(2)}${a.elevation !== undefined ? `, maille à ≈ ${a.elevation} m` : ''} — moyennes de maille, à vérifier`;
+  else if (monthsTyped(climate)) text = 'Climat mensuel saisi à la main (pas remplacé quand le lieu change)';
+  if (!text) return null;
+  return (
+    <div className="hint" style={{ marginTop: 4, color }} data-testid="climate-search-status">
+      {text}
+    </div>
+  );
+}
 
 const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const ELEMENT = { wall: 'Murs', roof: 'Toiture', floor: 'Plancher' } as const;
@@ -56,10 +87,22 @@ function status(v: VapourCheck): { text: string; cls: 'ok' | 'ko' | 'warn' } {
   if (v.monthly && !v.monthly.none) return v.monthly.dries ? { text: `condense en hiver, sèche (max ${fmtNumber(v.monthly.max, 0)} g/m²)`, cls: 'warn' } : { text: `ne sèche pas (${fmtNumber(v.monthly.left, 0)} g/m² restent)`, cls: 'ko' };
   if (v.monthly?.none) return { text: 'pas de condensation (mois par mois)', cls: 'ok' };
   if (v.result.planes.length) return { text: `condensation ${fmtNumber(v.result.perDay, 1)} g/m² par jour`, cls: 'ko' };
-  return { text: 'pas de condensation', cls: 'ok' };
+  return { text: v.result.barrier ? 'pas de condensation (couche étanche côté intérieur)' : 'pas de condensation', cls: 'ok' };
 }
 
-export function VapourCard({ settings, set, result }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; result: StudyResult | null }) {
+export function VapourCard({
+  settings,
+  set,
+  result,
+  search = { status: 'idle' },
+  onSearch,
+}: {
+  settings: ThermalStudySettings;
+  set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
+  result: StudyResult | null;
+  search?: ClimateSearchState;
+  onSearch?: (force: boolean) => void;
+}) {
   const [monthsOpen, setMonthsOpen] = useState(!!settings.climate.months);
   const checks = result?.vapour ?? [];
   const c = settings.climate;
@@ -69,10 +112,18 @@ export function VapourCard({ settings, set, result }: { settings: ThermalStudySe
       const cur = s.climate.months ?? MONTHS.map(() => ({ theta: NaN, rh: NaN }));
       const next = cur.map((m, k) => (k === i ? { ...m, ...patch } : m));
       const full = next.every((m) => Number.isFinite(m.theta) && Number.isFinite(m.rh));
-      return { ...s, climate: { ...s.climate, months: full || next.some((m) => Number.isFinite(m.theta) || Number.isFinite(m.rh)) ? next : undefined } };
+      // une valeur changée à la main : les mois ne viennent plus de la recherche (et ne seront plus remplacés)
+      const { monthsAuto: _auto, ...rest } = s.climate;
+      void _auto;
+      return { ...s, climate: { ...rest, months: full || next.some((m) => Number.isFinite(m.theta) || Number.isFinite(m.rh)) ? next : undefined, ...(s.climate.monthsAuto ? { monthsSource: `${s.climate.monthsSource ?? ''} — modifié à la main` } : {}) } };
     });
-  const full = !!c.months && c.months.length === 12 && c.months.every((m) => Number.isFinite(m.theta) && Number.isFinite(m.rh));
+  const full = monthsComplete(c);
   const room = checks[0]?.room;
+  const cold = coldestMonth(c);
+  const search1 = () => {
+    if (monthsTyped(c) && !window.confirm(`Remplacer les mois saisis par le climat trouvé pour « ${c.place} » ?`)) return;
+    onSearch?.(true);
+  };
   return (
     <div className="card" data-testid="vapour-card">
       <div className="card-head">
@@ -143,9 +194,17 @@ export function VapourCard({ settings, set, result }: { settings: ThermalStudySe
           <button className="btn small" onClick={() => setMonthsOpen(!monthsOpen)} data-testid="vapour-months-toggle">
             {monthsOpen ? '▾' : '▸'} Climat mensuel du lieu (calcul mois par mois){full ? ' ✔' : ''}
           </button>
+          {onSearch && (
+            <button className="btn small" style={{ marginLeft: 8 }} disabled={search.status === 'busy' || !c.place.trim()} onClick={search1} data-testid="climate-search">
+              {search.status === 'busy' ? '🔎 Recherche…' : `🔎 Chercher le climat de « ${c.place.trim() || '—'} »`}
+            </button>
+          )}
+          <ClimateSearchLine climate={c} search={search} />
           {monthsOpen && (
             <div style={{ marginTop: 6 }} data-testid="vapour-months">
-              <div className="hint">Températures moyennes et humidités relatives de chaque mois, depuis une source (MétéoSuisse, SIA 2028, station la plus proche…). Le calcul mois par mois se fait quand les 12 mois sont remplis.</div>
+              <div className="hint">
+                Températures moyennes et humidités relatives de chaque mois : cherchées automatiquement quand le lieu change (NASA POWER, moyennes 2001–2020 d’une maille d’environ 50 km, lieu trouvé par OpenStreetMap — pas d’IA), ou saisies depuis une source (MétéoSuisse, SIA 2028, station la plus proche…) ; une valeur changée à la main n’est plus remplacée. Le calcul mois par mois se fait quand les 12 mois sont remplis.
+              </div>
               <table className="list" style={{ marginTop: 4 }}>
                 <thead>
                   <tr>
@@ -172,11 +231,21 @@ export function VapourCard({ settings, set, result }: { settings: ThermalStudySe
                 Source
                 <input type="text" style={{ flex: 1 }} value={c.monthsSource ?? ''} onChange={(e) => set((s) => ({ ...s, climate: { ...s.climate, monthsSource: e.target.value || undefined } }))} placeholder="ex. MétéoSuisse, normes 1991–2020, Berne-Zollikofen" data-testid="vapour-months-source" />
               </label>
+              {cold && Math.abs((c.thetaEMould ?? c.thetaE) - cold.theta) >= 0.05 && (
+                <button
+                  className="btn small"
+                  style={{ marginTop: 4 }}
+                  onClick={() => set((s) => ({ ...s, climate: { ...s.climate, thetaEMould: cold.theta, source: `${s.climate.source} ; mois le plus froid ${fmtNumber(cold.theta, 1)} °C (${MONTHS[cold.month]}) repris du climat mensuel` } }))}
+                  data-testid="months-mould"
+                >
+                  ↳ Moisissure : prendre le mois le plus froid ({MONTHS[cold.month]}, {fmtNumber(cold.theta, 1)} °C) au lieu de {fmtNumber(c.thetaEMould ?? c.thetaE, 1)} °C
+                </button>
+              )}
             </div>
           )}
         </div>
         <div className="hint" style={{ marginTop: 8 }}>
-          Murs au droit de l’isolant (entre les montants) ; ce qui est au-delà d’une lame d’air ventilée n’est pas compté. Une peau acier (panneau sandwich, tôle) arrête la vapeur, un PIR à parement aluminium aussi : le PIR générique (μ 60) laisse passer la vapeur — préciser le produit réel change le résultat. μ des matériaux génériques à vérifier ; sd des membranes : fiche du produit.
+          Murs au droit de l’isolant (entre les montants) ; ce qui est au-delà d’une lame d’air ventilée n’est pas compté. Une peau métallique (panneau sandwich, tôle) arrête la vapeur, un PIR à parement aluminium aussi (joints fermés au ruban aluminium) : le PIR générique (μ 60) laisse passer la vapeur — préciser le produit réel change le résultat. μ des matériaux génériques à vérifier ; sd des membranes : fiche du produit.
         </div>
       </div>
     </div>

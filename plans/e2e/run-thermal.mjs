@@ -155,12 +155,23 @@ await page.getByTestId('facades').waitFor();
 const facTxt = await page.getByTestId('facades-svg').textContent();
 check('élévations des façades (vues de l’extérieur, lettres A…)', /Façade A/.test(facTxt) && (await page.getByTestId('facades-svg').locator('rect').count()) > 4);
 await page.getByTestId('facades').screenshot({ path: SHOTS + 'thermal-facades.png' });
-// T10 : box posée sur une box (le fixture a VBX-04 sur VBX-01) — vide fermé par défaut, jonction entre niveaux calculée
+// climat mensuel du lieu cherché tout seul au chargement (serveur simulé : NASA POWER + OpenStreetMap)
+await page.waitForFunction(() => /Climat mensuel trouvé/.test(document.querySelector('[data-testid="climate-search-status"]')?.textContent ?? ''), null, { timeout: 30000 });
+check(`climat mensuel trouvé pour le lieu : « ${(await page.getByTestId('climate-search-status').textContent()).slice(0, 90)}… »`, /NASA POWER/.test(await page.getByTestId('climate-search-status').textContent()));
+// T10 : box posée sur une box (le fixture a VBX-04 sur VBX-01) — parement non isolé par défaut (vide froid), puis
+// réisolé par l'extérieur : jonction entre niveaux calculée
 await page.getByTestId('stack-choice').waitFor();
-check('entre niveaux : vide fermé par défaut', await page.getByTestId('stack-closed').isChecked());
+check('entre niveaux : parement non isolé par défaut (vide froid)', await page.getByTestId('stack-open').isChecked());
+const stackRow = page.getByTestId('quantities').locator('tr', { hasText: 'Jonctions entre niveaux' });
+check('vide froid : pas de jonction entre niveaux dans les quantités', (await stackRow.count()) === 0 || !(num(await stackRow.locator('td').nth(1).textContent()) > 0));
+await page.getByTestId('stack-insulated').check();
+await page.getByTestId('stack-band').waitFor();
+check('réisolé par l’extérieur : PIR 60 mm par défaut', (await page.getByTestId('stack-band').inputValue()) === '60');
 check('jonction entre niveaux comptée (quantités)', num(await page.getByTestId('quantities').locator('tr', { hasText: 'Jonctions entre niveaux' }).locator('td').nth(1).textContent()) > 0);
 const wallArea = num(await page.getByTestId('quantities').locator('tr', { hasText: 'Murs' }).locator('td').nth(1).textContent());
 check(`murs extérieurs lus dans le modèle : ${wallArea} m²`, wallArea > 10);
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
 const headline1 = await page.getByTestId('thermal-headline').textContent();
 const u1m = num(headline1.match(/U moyen ([\d,]+)/)[1]);
 check(`U moyen calculé : ${u1m} W/m²K (objectif 0,20 par défaut)`, u1m > 0.1 && u1m < 3);
@@ -172,20 +183,26 @@ await page.getByTestId('bridges-card').waitFor();
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
 check('ponts thermiques listés avec ψ', (await page.locator('[data-testid^="bridge-"]:not([data-testid^="bridge-detail"])').count()) >= 3);
 check('jonction entre niveaux calculée (ψ, plus « à dessiner »)', (await page.getByTestId('bridge-capped-stack-edge').count()) === 1 && !(await page.getByTestId('bridges-card').textContent()).includes('à dessiner'));
-// T11 : condensation dans les parois (Glaser)
+// T11 : condensation dans les parois (Glaser) — toiture : PIR à film alu entre les gîtes + panneau à tôles alu
 await page.getByTestId('vapour-card').waitFor();
 check('Glaser : mur QuadCore étanche', /étanche/.test(await page.getByTestId('vapour-wall').textContent()));
-check('Glaser : condensation sous le panneau de toiture, diagramme', /condensation/.test(await page.getByTestId('vapour-roof').textContent()) && (await page.getByTestId('glaser-roof').count()) === 1);
-await page.getByTestId('vapour-months-toggle').click();
-const synth = [-5, -3, 0, 5, 10, 15, 18, 17, 12, 7, 2, -2];
-for (let i = 0; i < 12; i++) {
-  await page.getByTestId(`month-${i}-t`).fill(String(synth[i]));
-  await page.getByTestId(`month-${i}-rh`).fill('80');
-}
-await page.waitForTimeout(800);
+check(`Glaser : toiture sans condensation (PIR à film alu) : « ${(await page.getByTestId('vapour-roof').textContent()).slice(0, 80)} »`, /pas de condensation/.test(await page.getByTestId('vapour-roof').textContent()) && /film aluminium/.test(await page.getByTestId('vapour-roof').textContent()));
+if (!(await page.getByTestId('month-0-t').count())) await page.getByTestId('vapour-months-toggle').click();
+check('climat mensuel rempli par la recherche (janvier −2 °C)', (await page.getByTestId('month-0-t').inputValue()) === '-2');
+check('mois le plus froid proposé pour la moisissure', (await page.getByTestId('months-mould').count()) === 1);
+// une valeur changée à la main : plus remplacée quand le lieu change
+await page.getByTestId('month-0-t').fill('-4');
+await page.waitForFunction(() => /saisi à la main/.test(document.querySelector('[data-testid="vapour-card"] [data-testid="climate-search-status"]')?.textContent ?? ''), null, { timeout: 10000 });
+check('mois modifié à la main : signalé', true);
+await page.getByTestId('thermal-step-envelope').click();
+await page.getByTestId('climate-place').fill('Lyon, France');
+await page.waitForTimeout(2500);
+await page.getByTestId('thermal-step-parts').click();
+await page.getByTestId('vapour-card').waitFor();
+if (!(await page.getByTestId('month-0-t').count())) await page.getByTestId('vapour-months-toggle').click();
+const calls = await (await fetch(`http://localhost:${process.env.PORT || 4173}/__test/thermal-climate`)).json().then((x) => x.data ?? x).catch(() => []);
+check(`lieu changé, mois saisis gardés (−4 °C ; recherches : ${JSON.stringify(calls)})`, (await page.getByTestId('month-0-t').inputValue()) === '-4' && !calls.includes('Lyon, France'));
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
-await page.waitForFunction(() => /Mois par mois/.test(document.querySelector('[data-testid="vapour-roof"]')?.textContent ?? ''), null, { timeout: 60000 });
-check(`Glaser mois par mois (climat saisi) : « ${(await page.getByTestId('vapour-roof').textContent()).match(/Mois par mois[^—]*—[^]*?(an|année)/)?.[0] ?? ''} »`, true);
 await page.getByTestId('vapour-card').screenshot({ path: SHOTS + 'thermal-vapour.png' });
 check('contrôle de moisissure par rapport aux douches', (await page.getByTestId('bridges-card').textContent()).includes('fRsi'));
 check('porte conseillée / nécessaire affichée', (await page.getByTestId('door-needed').count()) === 1);

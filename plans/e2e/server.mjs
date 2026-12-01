@@ -52,6 +52,7 @@ const loadingHistory = [];
 const loadingCatalogue = new Map();
 const loadingMatches = new Map();
 const loadingLists = new Map();
+const thermalClimateCalls = [];
 const loadingObs = [];
 let saves = 0;
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.rbz': 'application/zip', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
@@ -98,6 +99,7 @@ http.createServer(async (req, res) => {
   if (p === '/__test/linework') return json(res, { count: sharedLinework.size });
   if (p === '/__test/pdf-jobs') return json(res, pdfDone);
   if (p === '/__test/package-downloads') return json(res, { count: packageDownloads });
+  if (p === '/__test/thermal-climate') return json(res, thermalClimateCalls);
   if (p.startsWith('/api/v1/')) {
     if (req.headers.authorization !== 'Bearer tok') return json(res, 'Non autorisé', 401);
     const a = p.slice(7);
@@ -276,6 +278,24 @@ http.createServer(async (req, res) => {
     }
     // bibliothèque thermique (src/routes/thermal.ts)
     if (a === '/thermal/ai/status' && req.method === 'GET') return json(res, { enabled: true, model: 'mock' });
+    if (a === '/thermal/climate' && req.method === 'POST') {
+      // climat mensuel simulé (src/services/thermalClimate.ts : NASA POWER + OpenStreetMap) — valeurs synthétiques
+      const b = JSON.parse((await body(req)).toString() || '{}');
+      thermalClimateCalls.push(b.place ?? '');
+      if (/introuvable/i.test(b.place ?? '')) return json(res, `Lieu introuvable : « ${b.place} » — préciser (ville, pays)`, 404);
+      const T = [-2, -1, 3, 7, 12, 15, 18, 17, 13, 8, 3, -1];
+      return json(res, {
+        place: b.place,
+        found: `${b.place}, Testland`,
+        lat: 46.948,
+        lon: 7.447,
+        elevation: 800,
+        months: T.map((t, i) => ({ theta: t, rh: [0.85, 0.8, 0.75, 0.72, 0.72, 0.7, 0.7, 0.72, 0.78, 0.83, 0.86, 0.87][i] })),
+        period: '2001–2020',
+        source: 'NASA POWER (simulé, e2e)',
+        url: 'https://power.larc.nasa.gov/',
+      });
+    }
     if (a === '/thermal/ai/product' && req.method === 'POST') {
       // fiche simulée (src/services/thermalAi.ts) : une valeur retrouvée dans la page, une seulement dans l'extrait, une nulle part
       const b = JSON.parse((await body(req)).toString());

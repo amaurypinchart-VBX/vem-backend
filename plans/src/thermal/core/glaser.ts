@@ -15,6 +15,11 @@ export const DELTA0 = 2e-10;
 /** sd d'une couche étanche (acier, verre) : très grand, la vapeur ne passe pas (m) */
 export const SD_TIGHT = 1e4;
 const SLICE = 20;
+/**
+ * Débit en dessous duquel un plan ne compte pas (kg/(m²·s)) : 1e-11 ≈ 0,9 mg/m² par jour, 0,3 g/m² par an — ce qui
+ * passe au travers d'une couche étanche (sd 10 000 m) ; les limites usuelles se comptent en centaines de g/m².
+ */
+export const MIN_RATE = 1e-11;
 export const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 export interface VapourLayer {
@@ -72,6 +77,8 @@ export interface GlaserResult {
   perDay: number;
   /** pas de diffusion possible (couche étanche côté intérieur et côté extérieur) */
   sealed: boolean;
+  /** couche étanche côté intérieur (pare-vapeur, parement aluminium, peau métallique) : la vapeur du local n'entre pas */
+  barrier: boolean;
   missing: string[];
   suggested: boolean;
   pi: number;
@@ -185,14 +192,15 @@ export function glaser(layers: VapourLayer[], c: GlaserConditions): GlaserResult
   const pi = c.phiI * psat(c.thetaI);
   const pe = c.phiE * psat(c.thetaE);
   const last = pts.length - 1;
-  const sealed = layers.length > 0 && !!layers[0].tight && !!layers[layers.length - 1].tight;
-  if (missing.length || !layers.length) return { points: pts.map((q) => ({ name: q.name, at: q.at, sd: q.sd, x: q.x, theta: q.theta, psat: q.ps, p: NaN })), planes: [], perDay: 0, sealed, missing, suggested, pi, pe };
+  const barrier = layers.length > 0 && !!layers[0].tight;
+  const sealed = barrier && !!layers[layers.length - 1].tight;
+  if (missing.length || !layers.length) return { points: pts.map((q) => ({ name: q.name, at: q.at, sd: q.sd, x: q.x, theta: q.theta, psat: q.ps, p: NaN })), planes: [], perDay: 0, sealed, barrier, missing, suggested, pi, pe };
   const touched = tautString(pts, 0, last, pi, pe);
   const fixed = [{ i: 0, p: pi }, ...touched.map((i) => ({ i, p: pts[i].ps })), { i: last, p: pe }];
   const p = pressures(pts, fixed);
-  const planes: GlaserPlane[] = touched.map((i, j) => ({ index: i, name: pts[i].name, rate: netFlux(pts, fixed, j + 1) })).filter((x) => x.rate > 1e-15);
+  const planes: GlaserPlane[] = touched.map((i, j) => ({ index: i, name: pts[i].name, rate: netFlux(pts, fixed, j + 1) })).filter((x) => x.rate >= MIN_RATE);
   const perDay = planes.reduce((s, x) => s + x.rate, 0) * 86400 * 1000;
-  return { points: pts.map((q, k) => ({ name: q.name, at: q.at, sd: q.sd, x: q.x, theta: q.theta, psat: q.ps, p: p[k] })), planes, perDay, sealed, missing, suggested, pi, pe };
+  return { points: pts.map((q, k) => ({ name: q.name, at: q.at, sd: q.sd, x: q.x, theta: q.theta, psat: q.ps, p: p[k] })), planes, perDay, sealed, barrier, missing, suggested, pi, pe };
 }
 
 export interface MonthCondition {
@@ -271,8 +279,8 @@ export function glaserMonthly(layers: VapourLayer[], rs: { rsi: number; rse: num
       const i = fixed[j].i;
       const g = netFlux(pts, fixed, j) * secs;
       const before = wet.get(i) ?? 0;
-      // un plan sec qui n'est touché que par la tangente sans condensation nette ne compte pas
-      if (before <= 0 && g <= 0) continue;
+      // un plan sec qui n'est touché que par la tangente sans condensation nette (ou négligeable) ne compte pas
+      if (before <= 0 && g < MIN_RATE * secs) continue;
       const after = Math.max(0, before + g);
       wet.set(i, after);
       flow[pts[i].name] = (flow[pts[i].name] ?? 0) + (after - before) * 1000;

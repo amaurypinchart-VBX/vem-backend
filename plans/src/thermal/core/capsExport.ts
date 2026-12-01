@@ -6,7 +6,7 @@
 // Y en haut : point SketchUp = (X, −Z, Y)). Pur.
 import type { ModuleTopo, P2, Topology } from '../../loading/topology/types';
 import type { Cap, JunctionClass, ViewboxBuild } from './presets';
-import { STACK_FILL, stackLevels, wallInnerFace } from './presets';
+import { STACK_FILL, stackBandFaces, stackLevels, wallInnerFace } from './presets';
 import type { LocationResult } from './study';
 import { capCodes } from './caps';
 
@@ -124,7 +124,9 @@ function capRects(cls: JunctionClass, cap: Cap, b: ViewboxBuild): Array<[number,
       if (L.gap > 0) out.push([0, L.roofTop, STACK_FILL, L.yU], [w, L.yU, STACK_FILL, L.topU - b.floor.ins.t]);
       if (t > 0) out.push([w, 0, inner + t, L.insBottom], [inner, -ov, inner + t, 0]);
     }
-    if (isOut) out.push([-t, -ov, 0, L.topU + ov]);
+    // devant l'isolant extérieur de la jonction quand le vide est réisolé par l'extérieur
+    const { xo } = stackBandFaces(b);
+    if (isOut) out.push([xo - t, -ov, xo, L.topU + ov]);
   } else if (cls === 'floor-junction') {
     const ut = b.floor.under?.t ?? 0;
     if (isIn) out.push([-g - w, tf, -g - tw, h - tf], [g + tw, tf, g + w, h - tf]);

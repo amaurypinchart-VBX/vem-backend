@@ -13,16 +13,16 @@ export const CONSTRUCTIONS: Construction[] = [
   },
   {
     key: 'TOIT-VBX',
-    name: 'Toiture Viewbox : PIR 60 entre gîtes acier + panneau 45 + EPDM',
+    name: 'Toiture Viewbox : PIR 60 à film alu entre gîtes acier + panneau 45 à tôles alu + EPDM',
     element: 'roof',
     layers: [
-      { ref: { material: 'PIR-022' }, thickness: 60, role: 'insulation' },
+      { ref: { material: 'PIR-ALU-022' }, thickness: 60, role: 'insulation' },
       { ref: { product: 'PANNEAU-TOIT-45' }, thickness: 45, role: 'insulation' },
       { ref: { material: 'EPDM' }, thickness: 5, role: 'membrane' },
     ],
     framing: { material: 'ACIER', width: 60, depth: 90, spacing: 1000, layer: 0, wall: 3, shape: 'c' },
     placement: 'drawn',
-    note: 'Construction décrite par A. Pinchart le 30.11.2026 : PIR 60 entre les gîtes acier (C 60 × 90 × 3), panneau 45 mm dessus.',
+    note: 'Construction décrite par A. Pinchart les 30.11 et 01.12.2026 : PIR 60 à film aluminium entre les gîtes acier (C 60 × 90 × 3), panneau sandwich 45 mm à tôles aluminium dessus, EPDM.',
   },
   {
     key: 'PLANCHER-VBX',

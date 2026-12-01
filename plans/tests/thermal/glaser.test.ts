@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { DELTA0, glaser, glaserMonthly, psat } from '../../src/thermal/core/glaser';
 import type { VapourLayer } from '../../src/thermal/core/glaser';
 import { seedLibrary } from '../../src/thermal/library/seed';
-import { BUILD_VIEWBOX } from '../../src/thermal/core/presets';
+import { BUILD_VIEWBOX, upgradeBuild } from '../../src/thermal/core/presets';
 import { vapourChecks, vapourElements } from '../../src/thermal/core/vapour';
 import { DEFAULT_CLIMATE, zoneConditions } from '../../src/thermal/core/zones';
 import { DEFAULT_RECIPE, wallFromRecipe } from '../../src/thermal/core/wallRecipe';
@@ -109,17 +109,42 @@ describe('Glaser mois par mois', () => {
   });
 });
 
+// toiture avec un PIR générique (μ 60) entre les gîtes au lieu du PIR à film aluminium : la vapeur passe
+const GENERIC_PIR_ROOF = { ...BUILD_VIEWBOX, roof: { ...BUILD_VIEWBOX.roof, ins: { t: 60, lambda: 0.022, material: 'PIR-022', name: 'PIR 60 mm' } } };
+
 describe('parois de l’étude', () => {
   const room = zoneConditions({ use: 'bureau', heated: true });
-  it('Viewbox : mur QuadCore étanche, condensation sous le panneau de toiture, plancher sec', () => {
+  it('Viewbox : mur QuadCore étanche, toiture (PIR à film alu + panneau à tôles alu) sans condensation, plancher sec', () => {
     const els = vapourElements({ construction: lib.constructions.get('MUR-QUADCORE-100') }, BUILD_VIEWBOX, lib);
     const [wall, roof, floor] = vapourChecks(els, [room], DEFAULT_CLIMATE);
     expect(wall.result.sealed).toBe(true);
-    expect(roof.result.planes.length).toBe(1);
-    expect(roof.result.points[roof.result.planes[0].index].at).toEqual({ kind: 'between', layer: 0 });
+    expect(roof.layers[0].tight).toBe(true);
     expect(roof.layers[1].tight).toBe(true);
+    expect(roof.result.barrier).toBe(true);
+    expect(roof.result.planes).toEqual([]);
+    // même mois par mois avec un hiver rude : rien ne s'accumule (le débit au travers des couches étanches est négligeable)
+    const cold = { ...DEFAULT_CLIMATE, months: [-12, -10, -4, 3, 8, 13, 16, 15, 10, 4, -3, -9].map((t) => ({ theta: t, rh: 0.9 })) };
+    expect(vapourChecks(els, [zoneConditions({ use: 'douche', heated: true })], cold)[1].monthly?.none).toBe(true);
     expect(floor.result.planes).toEqual([]);
     expect(floor.result.missing).toEqual([]);
+  });
+
+  it('étude enregistrée avant le 01.12.2026 : toiture passée au PIR à film alu et au panneau à tôles alu', () => {
+    const old = { ...BUILD_VIEWBOX, rev: undefined, roof: { ...BUILD_VIEWBOX.roof, ins: { t: 80, lambda: 0.022, material: 'PIR-022', name: 'PIR 80 mm' }, panel: { t: 45, lambda: 0.022, material: 'PANNEAU-TOIT-45', name: 'Panneau sandwich 45', skins: true } } };
+    const up = upgradeBuild(old);
+    expect(up.rev).toBe(2);
+    expect(up.roof.ins).toMatchObject({ t: 80, material: 'PIR-ALU-022' });
+    expect(up.roof.panel.skin).toBe('ALU');
+    // une construction récente ou un autre type ne change pas
+    expect(upgradeBuild(GENERIC_PIR_ROOF)).toBe(GENERIC_PIR_ROOF);
+  });
+
+  it('avec un PIR générique (μ 60) entre les gîtes : condensation sous le panneau de toiture', () => {
+    const els = vapourElements({ construction: lib.constructions.get('MUR-QUADCORE-100') }, GENERIC_PIR_ROOF, lib);
+    const roof = vapourChecks(els, [room], DEFAULT_CLIMATE)[1];
+    expect(roof.result.barrier).toBe(false);
+    expect(roof.result.planes.length).toBe(1);
+    expect(roof.result.points[roof.result.planes[0].index].at).toEqual({ kind: 'between', layer: 0 });
   });
 
   it('mur KVH : sd du pare-vapeur et du pare-pluie à saisir, puis calculé ; mois par mois quand les 12 mois sont remplis', () => {
@@ -132,16 +157,16 @@ describe('parois de l’étude', () => {
     // ce qui est au-delà de la lame ventilée n'est pas compté (bardage)
     expect(ok.layers.some((l) => /Bois résineux|bardage/i.test(l.name))).toBe(false);
     const climate = { ...DEFAULT_CLIMATE, months: [-5, -3, 0, 5, 10, 15, 18, 17, 12, 7, 2, -2].map((t) => ({ theta: t, rh: 0.8 })) };
-    const roof = vapourChecks(vapourElements({ construction: KVH }, BUILD_VIEWBOX, lib), [room], climate)[1];
+    const roof = vapourChecks(vapourElements({ construction: KVH }, GENERIC_PIR_ROOF, lib), [room], climate)[1];
     expect(roof.monthly?.none).toBe(false);
     // une saisie incomplète n'est pas calculée
     const partial = { ...climate, months: climate.months.map((m, i) => (i === 3 ? { theta: NaN, rh: 0.8 } : m)) };
-    expect(vapourChecks(vapourElements({ construction: KVH }, BUILD_VIEWBOX, lib), [room], partial)[1].monthly).toBeUndefined();
+    expect(vapourChecks(vapourElements({ construction: KVH }, GENERIC_PIR_ROOF, lib), [room], partial)[1].monthly).toBeUndefined();
   });
 
   it('le local le plus humide décide', () => {
     const shower = zoneConditions({ use: 'douche', heated: true });
-    const els = vapourElements({ construction: lib.constructions.get('MUR-QUADCORE-100') }, BUILD_VIEWBOX, lib);
+    const els = vapourElements({ construction: lib.constructions.get('MUR-QUADCORE-100') }, GENERIC_PIR_ROOF, lib);
     const a = vapourChecks(els, [room], DEFAULT_CLIMATE)[1];
     const b = vapourChecks(els, [room, shower], DEFAULT_CLIMATE)[1];
     expect(b.room.use).toBe('douche');
@@ -161,9 +186,14 @@ describe('étude et rapport', () => {
     const index = { modules: [{ id: 'VBX-01', nodeId: 'VBX-01', name: 'VBX-01', level: 0, planDimsMm: [5900, 2500], heightMm: 3080, expected: { label: 'Viewbox 5900', long: 5900, short: 2500, source: 'standard' }, dimsOk: true, bboxMm: [0, 0, 0, 0, 0, 0], itemIds: [], detectedBy: 'name' }], nodes: [], levels: [] };
     const topo = buildTopology({ index: index as never, frames: new Map([['VBX-01', frame]]), catalogue: new Map(SEED_CATALOGUE.map((c) => [c.ref, c])) });
     const env = buildEnvelope(topo);
-    const s = defaultSettings();
+    // Viewbox : PIR à film aluminium compté étanche ⇒ joints à fermer, pas de condensation
+    const base = runThermalStudy(env, defaultSettings(), lib, { fast: true });
+    expect(base.vapour?.map((v) => v.element)).toEqual(['wall', 'roof', 'floor']);
+    expect(base.toVerify.some((t) => /la toiture : « PIR 60 mm à film aluminium » compté étanche/.test(t))).toBe(true);
+    expect(base.toVerify.some((t) => /condensation possible/.test(t))).toBe(false);
+    expect(base.records.some((x) => x.key === 'thermal.glaser.roof')).toBe(false);
+    const s = { ...defaultSettings(), build: GENERIC_PIR_ROOF };
     const r = runThermalStudy(env, s, lib, { fast: true });
-    expect(r.vapour?.map((v) => v.element)).toEqual(['wall', 'roof', 'floor']);
     expect(r.toVerify.some((t) => /condensation possible dans la toiture/.test(t))).toBe(true);
     expect(r.records.some((x) => x.key === 'thermal.glaser.roof')).toBe(true);
     const textOf = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join('\n');

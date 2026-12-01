@@ -9,7 +9,7 @@ import type { DetailResult, DetailSpec, MaterialLookup } from './detail';
 import { computeDetail } from './detail';
 import type { BridgeClass, Envelope, EnvelopeElement } from './envelope';
 import type { Cap, JunctionClass, ViewboxBuild, WallPose } from './presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, STACK_GAP, capLabel, floorPeriod, roofPeriod, wallPeriod } from './presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, STACK_BAND, STACK_GAP, capLabel, floorPeriod, roofPeriod, stackBand, wallPeriod } from './presets';
 import type { ThermalLibrary } from '../library/merge';
 import { materialLookup } from '../library/merge';
 import { computeConstruction } from './layers';
@@ -57,10 +57,15 @@ export interface ThermalStudySettings {
   /** capots posés aussi par l'extérieur (autour des poteaux, sur les rives) — absent = seulement par l'intérieur */
   capsOutside?: boolean;
   /**
-   * box posée sur une box : vide entre les deux fermé en façade (absent = fermé : jonction entre niveaux calculée) ou
-   * ouvert à l'air (toiture du bas et plancher du haut extérieurs) — passé à `buildEnvelope`
+   * box posée sur une box (A. Pinchart 01.12.2026 : « le vide n'est pas fermé réellement, un parement pas isolé la
+   * plupart du temps ; on peut réisoler par l'extérieur, et là on isole la totalité ») : absent / « open » = vide
+   * derrière un parement non isolé (ou ouvert) compté comme l'air extérieur (toiture du bas et plancher du haut
+   * extérieurs) ; « insulated » = isolant posé par l'extérieur sur toute la hauteur (rives + vide), vide chaud, jonction
+   * entre niveaux calculée. « closed » = ancienne valeur (vide fermé par une tôle), relue comme « open ».
    */
-  stackGap?: 'closed' | 'open';
+  stackGap?: 'open' | 'insulated' | 'closed';
+  /** épaisseur de l'isolant extérieur de la jonction entre niveaux (mm, absent = STACK_BAND) */
+  stackBand?: number;
   /** sd (m) saisis dans l'étude pour les couches sans μ / sd (pare-vapeur, pare-pluie…), par clé de matériau / produit */
   vapourSd?: Record<string, number>;
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
@@ -268,7 +273,7 @@ const WALL_CACHE: DetailCache = new Map();
  */
 export function studyBuild(settings: ThermalStudySettings, lib0: ThermalLibrary, cache?: DetailCache): { build: ViewboxBuild; wall: { spec: DetailSpec; d: DetailResult } } {
   const lib = studyLibrary(settings, lib0);
-  let build = withLining(withPose(buildWithWall(settings.build, lib.constructions.get(settings.wall), lib), settings.wallPose), settings.lining);
+  let build = withStack(withLining(withPose(buildWithWall(settings.build, lib.constructions.get(settings.wall), lib), settings.wallPose), settings.lining), settings);
   const spec = wallPeriod(build);
   if (WALL_CACHE.size > 40) WALL_CACHE.clear();
   const d = runDetail(spec, materialLookup(lib), cache ?? WALL_CACHE, true);
@@ -297,6 +302,19 @@ export function periodDetails(
 }
 
 /** Pose de la paroi dessinée (défaut : à fleur de la box). Sans effet sur un panneau sandwich (déjà au nu des poteaux). */
+/** Vide entre deux box superposées : parement non isolé (ouvert, défaut) ou isolé par l'extérieur sur toute la hauteur. */
+export type StackGapMode = 'open' | 'insulated';
+export const stackMode = (s: Pick<ThermalStudySettings, 'stackGap'>): StackGapMode => (s.stackGap === 'insulated' ? 'insulated' : 'open');
+/** Option de l'enveloppe : jonctions entre niveaux calculées (vide isolé) ou toiture / plancher extérieurs (vide froid). */
+export const envelopeStackGap = (s: Pick<ThermalStudySettings, 'stackGap'>): 'closed' | 'open' => (stackMode(s) === 'insulated' ? 'closed' : 'open');
+
+/** Isolant extérieur de la jonction entre niveaux dans la construction (vide isolé par l'extérieur). */
+export function withStack(b: ViewboxBuild, s: Pick<ThermalStudySettings, 'stackGap' | 'stackBand'>): ViewboxBuild {
+  if (stackMode(s) !== 'insulated') return b;
+  const t = Math.max(10, s.stackBand ?? STACK_BAND);
+  return { ...b, stack: { gap: b.stack?.gap ?? STACK_GAP, band: stackBand(t) } };
+}
+
 export function withPose(b: ViewboxBuild, pose?: WallPose): ViewboxBuild {
   if (!b.wall.draw) return b;
   const p: WallPose = pose && pose.out > 0 ? { out: Math.round(pose.out), overPosts: !!pose.overPosts, overRims: !!pose.overRims } : POSE_FLUSH;
@@ -327,7 +345,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.wallPose ?? null, s.capsOutside ?? false, s.stackGap ?? 'closed', s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -505,6 +523,8 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     if (v.result.missing.length) toVerify.push(`condensation dans ${nm} : ${v.result.missing.join(', ')} à saisir (fiche du produit)`);
     else if (v.monthly && !v.monthly.none && !v.monthly.dries) toVerify.push(`condensation dans ${nm} qui ne sèche pas en un an (${num(v.monthly.left, 0)} g/m² restent ${v.monthly.maxPlane})`);
     else if (!v.monthly && v.result.planes.length) toVerify.push(`condensation possible dans ${nm} (${v.result.planes[0].name}) aux conditions de calcul, ${num(v.result.perDay, 1)} g/m² par jour : à vérifier mois par mois avec le climat du lieu`);
+    // isolant compté étanche par ses parements aluminium : seulement si les joints sont fermés
+    for (const l of v.layers) if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') toVerify.push(`${nm} : « ${l.name} » compté étanche à la vapeur (parements aluminium) — joints entre plaques et le long des gîtes à fermer au ruban aluminium`);
     if (v.result.planes.length) {
       const pl = v.result.planes[0];
       const pt = v.result.points[pl.index];
@@ -712,9 +732,15 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     'Jonctions des parois intérieures (cloisons) avec l’enveloppe',
   ];
   if (stack > 0) {
-    toVerify.push(`jonctions entre niveaux : vide de ${num(build.stack?.gap ?? STACK_GAP, 0)} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande — hypothèse à confirmer`);
+    const band = build.stack?.band;
+    toVerify.push(
+      band
+        ? `jonctions entre niveaux : vide de ${num(build.stack?.gap ?? STACK_GAP, 0)} mm entre la toiture du bas et le plancher du haut, isolé par l’extérieur sur toute la hauteur (PIR ${num(band.t, 0)} mm) — hauteur du vide : hypothèse à confirmer`
+        : `jonctions entre niveaux : vide de ${num(build.stack?.gap ?? STACK_GAP, 0)} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande — hypothèse à confirmer`,
+    );
     if (points) notVerified.unshift('Ponts ponctuels aux jonctions entre niveaux (angles et poteaux × jonction entre niveaux) : pas encore calculés en 3D');
-  }
+  } else if (env.counts.levels > 1 && stackMode(settings) === 'open')
+    toVerify.push('box superposées : vide entre la toiture du bas et le plancher du haut derrière un parement non isolé, compté comme l’air extérieur (prudent) — ou l’isoler par l’extérieur (étape 1)');
   return {
     inputKey: studyKey(env, settings),
     vapour,

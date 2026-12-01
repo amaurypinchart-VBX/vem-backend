@@ -15,19 +15,21 @@ import { buildEnvelope } from '../../thermal/core/envelope';
 import type { FacadePartKind } from '../../thermal/core/envelope';
 import { FACADE_COLORS, FACADE_LABELS, facadeRuns, facadeStrips, facadesSvg } from '../../thermal/report/facades';
 import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study';
-import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, studyBuild, studyLibrary } from '../../thermal/core/study';
+import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, envelopeStackGap, stackMode, studyBuild, studyLibrary } from '../../thermal/core/study';
 import type { Construction } from '../../thermal/core/types';
 import { WallComposerDialog, WallSection, recipeOf, wallLegend } from './WallComposer';
 import type { ThermalLibraryState } from './useThermalLibrary';
 import type { LeverResult, Plan } from '../../thermal/core/levers';
 import { applyLever } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, STACK_GAP } from '../../thermal/core/presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, upgradeBuild } from '../../thermal/core/presets';
 import type { AutoCapsResult } from '../../thermal/core/caps';
 import { capAllowed, capText, capVariants, setClassCap } from '../../thermal/core/caps';
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
-import { VapourCard } from './VapourCard';
+import { ClimateSearchLine, VapourCard } from './VapourCard';
+import type { ClimateSearchState } from './VapourCard';
+import { applyClimateSearch, monthsTyped, needsClimateSearch, placeKey } from '../../thermal/core/climateSearch';
 import { capsForSketchup } from '../../thermal/core/capsExport';
 import { ReportStep } from './ReportStep';
 import { downloadBlob } from '../common';
@@ -93,7 +95,7 @@ function loadSettings(raw: Record<string, unknown> | undefined): ThermalStudySet
   const d = defaultSettings();
   if (!raw || raw.version !== 1) return d;
   const r = raw as unknown as Partial<ThermalStudySettings>;
-  return { ...d, ...r, build: r.build ?? d.build, door: { ...d.door, ...(r.door ?? {}) }, climate: { ...d.climate, ...(r.climate ?? {}) }, target: { ...d.target, ...(r.target ?? {}) }, overrides: r.overrides ?? {}, locks: r.locks ?? {}, prices: r.prices ?? {}, caps: r.caps ?? {}, capsAt: r.capsAt ?? {}, zones: r.zones ?? {} };
+  return { ...d, ...r, build: r.build ? upgradeBuild(r.build) : d.build, door: { ...d.door, ...(r.door ?? {}) }, climate: { ...d.climate, ...(r.climate ?? {}) }, target: { ...d.target, ...(r.target ?? {}) }, overrides: r.overrides ?? {}, locks: r.locks ?? {}, prices: r.prices ?? {}, caps: r.caps ?? {}, capsAt: r.capsAt ?? {}, zones: r.zones ?? {} };
 }
 
 export function ThermalPage({ scene, model, active, framesVersion }: Props) {
@@ -166,7 +168,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
     .sort()
     .join('|');
   const unheated = useMemo(() => new Set(unheatedKey ? unheatedKey.split('|') : []), [unheatedKey]);
-  const env: Envelope = useMemo(() => buildEnvelope(topology, { elementHeight: (id) => nodeHeight.get(id), elementSpan: (id) => nodeSpan.get(id), unheated, stackGap: settings.stackGap }), [topology, nodeHeight, nodeSpan, unheated, settings.stackGap]);
+  const env: Envelope = useMemo(() => buildEnvelope(topology, { elementHeight: (id) => nodeHeight.get(id), elementSpan: (id) => nodeSpan.get(id), unheated, stackGap: envelopeStackGap(settings) }), [topology, nodeHeight, nodeSpan, unheated, settings.stackGap]);
 
   // bilan recalculé 0,5 s après un changement
   useEffect(() => {
@@ -220,6 +222,32 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
   }, [settings, result, studyId, loaded]);
 
   const set = (f: (s: ThermalStudySettings) => ThermalStudySettings) => setSettings((s) => f(s));
+
+  // climat mensuel du lieu : cherché automatiquement quand le lieu change (NASA POWER, lieu par OpenStreetMap — pas
+  // d'IA) ; des mois saisis à la main ne sont jamais remplacés ; un échec n'est pas relancé en boucle pour ce lieu
+  const [climateSearch, setClimateSearch] = useState<ClimateSearchState>({ status: 'idle' });
+  const searchClimate = async (place: string, force = false) => {
+    setClimateSearch({ status: 'busy', place });
+    try {
+      const a = await vem.thermalClimate({ place });
+      set((s) => {
+        if (placeKey(s.climate.place) !== placeKey(place)) return s;
+        if (!force && monthsTyped(s.climate)) return s;
+        return { ...s, climate: applyClimateSearch(s.climate, a, new Date().toISOString()) };
+      });
+      setClimateSearch({ status: 'done', place, found: a.found });
+    } catch (e) {
+      setClimateSearch({ status: 'error', place, message: (e as Error).message });
+    }
+  };
+  useEffect(() => {
+    if (!loaded || !active || !needsClimateSearch(settings.climate)) return;
+    const place = settings.climate.place;
+    if (climateSearch.place !== undefined && placeKey(climateSearch.place) === placeKey(place) && (climateSearch.status === 'busy' || climateSearch.status === 'error')) return;
+    const t = setTimeout(() => void searchClimate(place), 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, active, settings.climate.place, settings.climate.months, settings.climate.monthsAuto, climateSearch.status, climateSearch.place]);
   const setZone = (id: string, patch: Partial<ZoneSetting>) =>
     set((s) => {
       const cur: ZoneSetting = s.zones[id] ?? { use: 'bureau', heated: true };
@@ -347,7 +375,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
               <h2>Locaux et climat</h2>
             </div>
             <div className="card-body">
-              <Climate settings={settings} set={set} />
+              <Climate settings={settings} set={set} search={climateSearch} />
               <table className="list" style={{ marginTop: 10 }} data-testid="zones">
                 <thead>
                   <tr>
@@ -420,7 +448,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
       {step === 'parts' && (
         <div style={{ display: 'grid', gap: 12 }}>
           <BuildCard settings={settings} set={set} result={result} lib={lib} state={state} />
-          <VapourCard settings={settings} set={set} result={result} />
+          <VapourCard settings={settings} set={set} result={result} search={climateSearch} onSearch={(force) => void searchClimate(settings.climate.place, force)} />
           <DoorsCard settings={settings} set={set} result={result} env={env} />
           <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](studyBuild(settings, lib).build, cap ?? undefined))} />
         </div>
@@ -570,43 +598,65 @@ function EnvelopePlan({ env, topology, zones }: { env: Envelope; topology: Retur
   );
 }
 
-/** Box posée sur une box : ce qu'il y a entre la toiture du bas et le plancher du haut. */
+/**
+ * Box posée sur une box : ce qu'il y a entre la toiture du bas et le plancher du haut (A. Pinchart 01.12.2026 : un
+ * parement pas isolé la plupart du temps, ou réisolé par l'extérieur sur toute la hauteur).
+ */
 function StackChoice({ settings, set }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void }) {
-  const open = settings.stackGap === 'open';
+  const insulated = stackMode(settings) === 'insulated';
   const gap = settings.build.stack?.gap ?? STACK_GAP;
+  const band = settings.stackBand ?? STACK_BAND;
   return (
     <div style={{ marginTop: 10, padding: 8, border: '1px solid var(--line, #e5e7eb)', borderRadius: 6 }} data-testid="stack-choice">
       <b>Entre deux niveaux (box posée sur une box)</b>
       <label className="row" style={{ marginTop: 4, gap: 6 }}>
-        <input type="radio" name="stack-gap" checked={!open} onChange={() => set((s) => ({ ...s, stackGap: undefined }))} data-testid="stack-closed" />
-        Vide fermé en façade (bande, bavette) : toiture du bas et plancher du haut entre deux locaux chauffés
+        <input type="radio" name="stack-gap" checked={!insulated} onChange={() => set((s) => ({ ...s, stackGap: undefined }))} data-testid="stack-open" />
+        Parement non isolé (ou rien) : le vide est froid, toiture du bas et plancher du haut comptés comme extérieurs
       </label>
       <label className="row" style={{ marginTop: 2, gap: 6 }}>
-        <input type="radio" name="stack-gap" checked={open} onChange={() => set((s) => ({ ...s, stackGap: 'open' }))} data-testid="stack-open" />
-        Vide ouvert à l’air : toiture du bas et plancher du haut comptés comme extérieurs
+        <input type="radio" name="stack-gap" checked={insulated} onChange={() => set((s) => ({ ...s, stackGap: 'insulated' }))} data-testid="stack-insulated" />
+        Réisolé par l’extérieur sur toute la hauteur (rive du bas, vide, rive du haut) : le vide est chaud
       </label>
-      {!open && (
-        <label className="row" style={{ marginTop: 4, gap: 6 }}>
-          Hauteur du vide entre la toiture du bas et la rive de plancher du haut
-          <input
-            type="number"
-            min={0}
-            step={5}
-            style={{ width: 70 }}
-            value={gap}
-            onChange={(e) => {
-              const v = Math.max(0, Number(e.target.value) || 0);
-              set((s) => ({ ...s, build: { ...s.build, stack: v === STACK_GAP ? undefined : { gap: v } } }));
-            }}
-            data-testid="stack-gap"
-          />
-          mm
-        </label>
+      {insulated && (
+        <div className="row" style={{ marginTop: 4, gap: 12, flexWrap: 'wrap' }}>
+          <label className="row" style={{ gap: 6 }}>
+            Isolant PIR
+            <input
+              type="number"
+              min={10}
+              step={10}
+              style={{ width: 70 }}
+              value={band}
+              onChange={(e) => {
+                const v = Math.max(10, Number(e.target.value) || STACK_BAND);
+                set((s) => ({ ...s, stackBand: v === STACK_BAND ? undefined : v }));
+              }}
+              data-testid="stack-band"
+            />
+            mm
+          </label>
+          <label className="row" style={{ gap: 6 }}>
+            Hauteur du vide entre la toiture du bas et la rive de plancher du haut
+            <input
+              type="number"
+              min={0}
+              step={5}
+              style={{ width: 70 }}
+              value={gap}
+              onChange={(e) => {
+                const v = Math.max(0, Number(e.target.value) || 0);
+                set((s) => ({ ...s, build: { ...s.build, stack: v === STACK_GAP ? undefined : { gap: v } } }));
+              }}
+              data-testid="stack-gap"
+            />
+            mm
+          </label>
+        </div>
       )}
       <div className="hint">
-        {open
-          ? 'Le vide laisse passer l’air extérieur : la box du bas a une toiture et une rive haute exposées, la box du haut un plancher et une rive basse exposés.'
-          : `Coupe « Jonction entre niveaux » calculée (étape 2). ${gap} mm = gabarit Viewbox (rives à 290 mm d’entraxe), à confirmer sur une installation à étages.`}
+        {insulated
+          ? `Coupe « Jonction entre niveaux » calculée (étape 2) avec ${band} mm de PIR devant les rives et le vide (débord de ${STACK_BAND_OVERLAP} mm sur les murs). Vide de ${gap} mm = gabarit Viewbox (rives à 290 mm d’entraxe), à confirmer sur une installation à étages.`
+          : 'Le parement abrite du vent mais n’isole pas : le vide est compté comme l’air extérieur (prudent). La box du bas a une toiture et une rive haute exposées, la box du haut un plancher et une rive basse exposés.'}
       </div>
     </div>
   );
@@ -675,7 +725,7 @@ function Quantities({ env, settings, set }: { env: Envelope; settings: ThermalSt
   );
 }
 
-function Climate({ settings, set }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void }) {
+function Climate({ settings, set, search }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; search: ClimateSearchState }) {
   const c = settings.climate;
   const upd = (patch: Partial<typeof c>) =>
     set((s) => ({ ...s, climate: { ...s.climate, ...patch, source: patch.thetaE !== undefined || patch.thetaEMould !== undefined ? 'saisi dans l’étude' : s.climate.source } }));
@@ -698,6 +748,7 @@ function Climate({ settings, set }: { settings: ThermalStudySettings; set: (f: (
       <div className="hint" style={{ marginTop: 4 }}>
         {c.source}. Le U et le R ne dépendent pas du climat ; θe de calcul sert à la condensation, la moyenne du mois le plus froid au risque de moisissure (EN ISO 13788).
       </div>
+      <ClimateSearchLine climate={c} search={search} />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { AppError } from '../utils/AppError';
 import { upload, uploadToCloudinary, deleteFromCloudinary, FILE_MAX_BYTES } from '../services/cloudinaryService';
 import { aiEnabled } from '../services/structureAi';
 import { THERMAL_MODEL, ThermalProductInput, searchThermalProduct } from '../services/thermalAi';
+import { searchClimate } from '../services/thermalClimate';
 
 const router = Router();
 const db = prisma as any; // modèle ajouté au schéma ; client typé régénéré au build Docker
@@ -243,6 +244,18 @@ router.post('/ai/product', async (req: AuthRequest, res: Response, next: NextFun
     const parsed = ThermalProductInput.safeParse(req.body);
     if (!parsed.success) throw new AppError('Décris le produit (marque, nom, épaisseur…)', 400);
     const data = await searchThermalProduct(parsed.data, { userId: req.user?.id });
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
+// POST /thermal/climate {place | lat, lon} — climat mensuel du lieu (NASA POWER, lieu par OpenStreetMap) ; ne crée rien
+router.post('/climate', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const b = req.body ?? {};
+    const place = typeof b.place === 'string' ? b.place : undefined;
+    const lat = typeof b.lat === 'number' ? b.lat : undefined;
+    const lon = typeof b.lon === 'number' ? b.lon : undefined;
+    const data = await searchClimate({ place, lat, lon });
     res.json({ success: true, data });
   } catch (err) { next(err); }
 });

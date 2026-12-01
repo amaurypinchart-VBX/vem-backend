@@ -424,8 +424,8 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
     const coverBy = (ids: string[]) => ids.filter((i) => !unheated.has(i)).reduce((s, i) => s + convexOverlapArea(m.outline, mod.get(i)!.outline), 0) / 1e6;
     const roof = a - coverBy(aboveOf(m));
     const floor = a - coverBy(belowOf(m));
-    if (roof > 0.05) surfaces.push({ id: `${m.id}:toit`, element: 'roof', moduleId: m.id, area: roof, label: `Toiture ${m.id}${openGap && m.above.length ? ' (sous la box du haut, vide ouvert)' : ''}` });
-    if (floor > 0.05) surfaces.push({ id: `${m.id}:plancher`, element: 'floor', moduleId: m.id, area: floor, label: `Plancher ${m.id}${m.below.length ? (openGap ? ' (sur la box du bas, vide ouvert)' : ' (porte-à-faux)') : ''}` });
+    if (roof > 0.05) surfaces.push({ id: `${m.id}:toit`, element: 'roof', moduleId: m.id, area: roof, label: `Toiture ${m.id}${openGap && m.above.length ? ' (sous la box du haut, vide froid)' : ''}` });
+    if (floor > 0.05) surfaces.push({ id: `${m.id}:plancher`, element: 'floor', moduleId: m.id, area: floor, label: `Plancher ${m.id}${m.below.length ? (openGap ? ' (sur la box du bas, vide froid)' : ' (porte-à-faux)') : ''}` });
   }
 
   // ─── jonctions de box : en façade (bouts du contact à l'extérieur), en toiture, en plancher ───
@@ -500,8 +500,8 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
   if (levels.length > 1)
     warnings.push(
       openGap
-        ? 'Installation sur plusieurs niveaux, vide entre les box ouvert à l’air : toiture du bas et plancher du haut comptés comme extérieurs (rive haute en bas, rive basse en haut) ; contour des rives approché.'
-        : 'Installation sur plusieurs niveaux : vide entre les box superposées supposé fermé en façade (jonction entre niveaux calculée), à confirmer ; contour des rives approché.',
+        ? 'Installation sur plusieurs niveaux, vide entre les box derrière un parement non isolé (ou ouvert) : toiture du bas et plancher du haut comptés comme extérieurs (rive haute en bas, rive basse en haut) ; contour des rives approché.'
+        : 'Installation sur plusieurs niveaux : vide entre les box superposées isolé en façade (jonction entre niveaux calculée), à confirmer ; contour des rives approché.',
     );
   if (topo.modules.some((m) => unheated.has(m.id)) && !surfaces.some((s) => s.b !== undefined)) warnings.push('Box non chauffées : aucune paroi commune avec une box chauffée trouvée.');
   if (surfaces.some((s) => s.heightFrom === 'defaut')) warnings.push(`Hauteur de porte non lue dans le modèle : ${opts.defaultDoorHeight ?? DOOR_H} mm par défaut.`);
