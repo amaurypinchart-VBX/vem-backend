@@ -68,6 +68,8 @@ await page.waitForFunction(() => !document.querySelector('[data-testid="detail-e
 const psi = num(await page.getByTestId('detail-psi').locator('.v').textContent());
 check(`jonction de 2 box : ψ = ${psi} W/mK (pont majeur)`, psi > 0.5 && psi < 2);
 check('point le plus froid affiché', (await page.getByTestId('cold-point').count()) === 1);
+check('coupe : « INTÉRIEUR » et « EXTÉRIEUR » écrits dans l’air', (await page.getByTestId('detail-air-in').count()) >= 1 && (await page.getByTestId('detail-air-out').count()) >= 1);
+await page.getByTestId('detail-canvas').screenshot({ path: SHOTS + 'thermal-detail-sides.png' });
 check('condensation signalée (θsi < rosée)', (await page.getByTestId('detail-editor').textContent()).includes('sous le point de rosée'));
 await page.screenshot({ path: SHOTS + 'thermal-junction.png' });
 

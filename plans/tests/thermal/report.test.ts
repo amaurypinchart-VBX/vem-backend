@@ -84,6 +84,10 @@ describe('rapport thermique', () => {
     expect(all).toContain('Synthèse');
     expect(all).toContain('Ponts thermiques');
     expect(all).toContain('Plan des capots');
+    // coupes : l'air de chaque côté est nommé (et l'échelle dit quel bout est dehors)
+    expect(all).toContain('INTÉRIEUR');
+    expect(all).toContain('EXTÉRIEUR');
+    expect(all).toMatch(/extérieur −?\d+ °C/);
     // U moyen imprimé comme le calcul (3 décimales, virgule)
     expect(all).toContain((result.Umean as number).toFixed(3).replace('.', ','));
     // sommaire : chaque section a une page
@@ -102,7 +106,13 @@ describe('rapport thermique', () => {
       if (lang === 'en') {
         expect(all).toContain((result.Umean as number).toFixed(3));
         expect(all).toContain('Thermal bridges');
-      } else expect(all).toContain('Wärmebrücken');
+        expect(all).toContain('OUTSIDE');
+        expect(all).toContain('INSIDE');
+      } else {
+        expect(all).toContain('Wärmebrücken');
+        expect(all).toContain('AUSSEN');
+        expect(all).toContain('INNEN');
+      }
     }
   });
   it('version détaillée : annexe B (formules, endroits, sources)', () => {

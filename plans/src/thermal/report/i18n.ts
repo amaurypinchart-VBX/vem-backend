@@ -121,6 +121,8 @@ export interface ThermalLabels {
     ventedLayer: (t: string) => string;
     notCalculated: string;
     sectionSides: { inside: string; outside: string };
+    /** étiquettes écrites dans l'air des coupes calculées */
+    airLabels: { inside: string; outside: string };
     roofIntro: string;
     floorIntro: string;
     periodLine: (u: string, w: string) => string;
@@ -365,6 +367,7 @@ const FR: ThermalLabels = {
     ventedLayer: (t) => `Lame d’air fortement ventilée ${t} mm (Rse = Rsi)`,
     notCalculated: 'dessiné, hors calcul',
     sectionSides: { inside: 'intérieur', outside: 'extérieur' },
+    airLabels: { inside: 'INTÉRIEUR', outside: 'EXTÉRIEUR' },
     roofIntro: 'La toiture est calculée en 2D sur une période de gîtes acier (U équivalent).',
     floorIntro: 'Le plancher est calculé en 2D sur une période de solives acier (U équivalent), dessous à l’air extérieur.',
     periodLine: (u, w) => `U équivalent = ${u} W/m²K (période de ${w} mm).`,
@@ -615,6 +618,7 @@ const EN: ThermalLabels = {
     ventedLayer: (t) => `Well-ventilated air layer ${t} mm (Rse = Rsi)`,
     notCalculated: 'drawn, not calculated',
     sectionSides: { inside: 'inside', outside: 'outside' },
+    airLabels: { inside: 'INSIDE', outside: 'OUTSIDE' },
     roofIntro: 'The roof is calculated in 2D over one period of steel joists (equivalent U).',
     floorIntro: 'The floor is calculated in 2D over one period of steel joists (equivalent U), underside open to outside air.',
     periodLine: (u, w) => `Equivalent U = ${u} W/m²K (period of ${w} mm).`,
@@ -871,6 +875,7 @@ const DE: ThermalLabels = {
     ventedLayer: (t) => `Stark belüftete Luftschicht ${t} mm (Rse = Rsi)`,
     notCalculated: 'gezeichnet, nicht berechnet',
     sectionSides: { inside: 'innen', outside: 'außen' },
+    airLabels: { inside: 'INNEN', outside: 'AUSSEN' },
     roofIntro: 'Das Dach wird zweidimensional über ein Feld der Stahlpfetten berechnet (äquivalenter U-Wert).',
     floorIntro: 'Der Boden wird zweidimensional über ein Feld der Stahlträger berechnet (äquivalenter U-Wert), Unterseite gegen Außenluft.',
     periodLine: (u, w) => `Äquivalenter U-Wert = ${u} W/m²K (Feldbreite ${w} mm).`,

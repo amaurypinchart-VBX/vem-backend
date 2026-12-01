@@ -519,7 +519,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         t: 'figure',
         h: detailFigureHeight(d.spec, 150),
         svg: (x, y, w, h) =>
-          detailSvg(d.spec, d.res, { x: x + (w - 150) / 2, y, w: 150, h }, { legend: L.t.tempLegend(N(theta.out, 0), N(theta.in, 0)), cold: L.t.coldPoint, thetaE: theta.out, thetaI: theta.in, fmt: (t) => N(t, 0), display: displayLegend }),
+          detailSvg(d.spec, d.res, { x: x + (w - 150) / 2, y, w: 150, h }, { legend: L.t.tempLegend(N(theta.out, 0), N(theta.in, 0)), cold: L.t.coldPoint, thetaE: theta.out, thetaI: theta.in, fmt: (t) => N(t, 0), display: displayLegend, air: L.t.airLabels, sides: L.t.sectionSides }),
         caption: L.t.detailCaption(name),
       });
       para(L.t.detailFacts(N(d.res.psiE, 3), N(d.res.fRsi, 2), N(d.res.thetaSiMin, 1)), { size: SIZE.small });

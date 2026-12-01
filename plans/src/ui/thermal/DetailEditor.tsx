@@ -11,6 +11,8 @@ import { libKey, materialLookup } from '../../thermal/library/merge';
 import { computeConstructionFull } from '../../thermal/core/period';
 import { computeDetailAsync } from '../../thermal/worker/detailClient';
 import { dewPoint, fmtNumber } from '../../thermal/core/units';
+import { airSpots, fitLabel } from '../../thermal/core/airZones';
+import { textWidth } from '../../structure/report/metrics';
 import type { ThermalLibraryState } from './useThermalLibrary';
 import { STATUS_BADGE, materialOptions } from './useThermalLibrary';
 import { Records, slugKey } from './ConstructionsPanel';
@@ -20,6 +22,8 @@ type View = { cx: number; cy: number; s: number };
 
 const W = 1000;
 const H = 560;
+/** air intérieur / extérieur sur fond sombre */
+const AIR_SCREEN = { in: { fill: 'rgba(239, 68, 68, 0.16)', text: '#fca5a5' }, out: { fill: 'rgba(59, 130, 246, 0.18)', text: '#93c5fd' } } as const;
 
 function regionBox(r: DetailRegion): [number, number, number, number] {
   if (r.rect) return [r.rect.x, r.rect.y, r.rect.x + r.rect.w, r.rect.y + r.rect.h];
@@ -274,17 +278,38 @@ export function DetailEditor({ lib, draft, setDraft, footer }: EditorProps) {
       if (sy1 < 0 || sy0 > H) continue;
       for (let i = 0; i < nx; i++) {
         const t = result.temps[j * nx + i];
-        if (Number.isNaN(t)) continue;
+        // air intérieur (−1) / extérieur (−2) teintés, autre vide laissé noir
+        const m = result.cellMat?.[j * nx + i];
+        if (Number.isNaN(t) && m !== -1 && m !== -2) continue;
         const [sx0] = toScreen(xs[i], 0);
         const [sx1] = toScreen(xs[i + 1], 0);
         if (sx1 < 0 || sx0 > W) continue;
-        const [r, g, b] = tempColor((t - theta.out) / dT);
-        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        if (Number.isNaN(t)) ctx.fillStyle = m === -1 ? AIR_SCREEN.in.fill : AIR_SCREEN.out.fill;
+        else {
+          const [r, g, b] = tempColor((t - theta.out) / dT);
+          ctx.fillStyle = `rgb(${r},${g},${b})`;
+        }
         ctx.fillRect(sx0, sy0, Math.max(1, sx1 - sx0 + 0.5), Math.max(1, sy1 - sy0 + 0.5));
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, mode, view, theta.in, theta.out]);
+
+  // « INTÉRIEUR » / « EXTÉRIEUR » dans l'air visible (calcul affiché)
+  const airLabels = useMemo(() => {
+    if (!result?.cellMat) return [];
+    const [x0, y1] = toWorld(0, 0);
+    const [x1, y0] = toWorld(W, H);
+    const blocked = (draft.display ?? []).filter((g) => g.rect).map((g) => [g.rect!.x, g.rect!.y, g.rect!.x + g.rect!.w, g.rect!.y + g.rect!.h] as [number, number, number, number]);
+    return airSpots(result, [x0, y0, x1, y1], blocked).flatMap((sp) => {
+      const label = sp.kind === 'in' ? 'INTÉRIEUR' : 'EXTÉRIEUR';
+      const [a, b] = toScreen(sp.rect[0], sp.rect[3]);
+      const [c, d] = toScreen(sp.rect[2], sp.rect[1]);
+      const fit = fitLabel(c - a, d - b, textWidth(label, 1, true), 22, 10);
+      return fit ? [{ kind: sp.kind, label, x: (a + c) / 2, y: (b + d) / 2, ...fit }] : [];
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result, view, draft.display]);
 
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
     const r = svg.current!.getBoundingClientRect();
@@ -522,6 +547,23 @@ export function DetailEditor({ lib, draft, setDraft, footer }: EditorProps) {
               const [x1, y0] = toScreen(Math.max(a, c), Math.max(b, d));
               return <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="rgba(255,255,255,0.15)" stroke="#fff" strokeDasharray="4 3" />;
             })()}
+            {airLabels.map((l, k) => (
+              <text
+                key={`air${k}`}
+                x={l.x}
+                y={l.y + l.size * 0.36}
+                fontSize={l.size}
+                fontWeight={700}
+                fill={AIR_SCREEN[l.kind].text}
+                textAnchor="middle"
+                letterSpacing={1}
+                transform={l.rotate ? `rotate(-90 ${l.x} ${l.y})` : undefined}
+                style={{ pointerEvents: 'none' }}
+                data-testid={`detail-air-${l.kind}`}
+              >
+                {l.label}
+              </text>
+            ))}
             {(['in', 'out'] as const).map((k) => {
               const [x, y] = toScreen(draft.seeds[k][0], draft.seeds[k][1]);
               return (

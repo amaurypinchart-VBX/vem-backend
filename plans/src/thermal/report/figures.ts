@@ -9,6 +9,10 @@ import { zoneConditions } from '../core/zones';
 import type { Poste } from '../core/study';
 import { FONT, esc, r2 } from '../../structure/report/doc';
 import { textWidth } from '../../structure/report/metrics';
+import { airSpots, fitLabel } from '../core/airZones';
+
+/** Air intérieur / extérieur des coupes : teinte de fond et couleur des étiquettes. */
+export const AIR_STYLE = { in: { fill: '#fdeaea', text: '#9f1239' }, out: { fill: '#e2edfb', text: '#1e40af' } } as const;
 
 type P2 = [number, number];
 const txt = (x: number, y: number, s: string, size: number, o: { bold?: boolean; color?: string; anchor?: 'start' | 'middle' | 'end' } = {}) =>
@@ -115,7 +119,7 @@ export function detailSvg(
   spec: DetailSpec,
   res: DetailResult,
   box: { x: number; y: number; w: number; h: number },
-  o: { legend: string; cold: string; thetaE: number; thetaI: number; fmt: (v: number) => string; display?: DisplayLegend },
+  o: { legend: string; cold: string; thetaE: number; thetaI: number; fmt: (v: number) => string; display?: DisplayLegend; air?: { inside: string; outside: string }; sides?: { inside: string; outside: string } },
 ): string {
   const [wx0, wy0, wx1, wy1] = detailWindow(spec);
   const hasDisplay = !!(spec.display?.length && o.display);
@@ -144,7 +148,7 @@ export function detailSvg(
       const y0 = Math.max(wy0, ys[j]);
       const y1 = Math.min(wy1, ys[j + 1]);
       if (x1 > x0 && y1 > y0)
-        out.push(`<rect x="${r2(X(x0))}" y="${r2(Y(y1))}" width="${r2((x1 - x0) * s + 0.05)}" height="${r2((y1 - y0) * s + 0.05)}" fill="${tempColor((run.band + 0.5) / BANDS)}"/>`);
+        out.push(`<rect x="${r2(X(x0))}" y="${r2(Y(y1))}" width="${r2((x1 - x0) * s + 0.05)}" height="${r2((y1 - y0) * s + 0.05)}" fill="${run.band === -1 ? AIR_STYLE.in.fill : run.band === -2 ? AIR_STYLE.out.fill : tempColor((run.band + 0.5) / BANDS)}"/>`);
       run = null;
     };
     for (let i = 0; i < nx; i++) {
@@ -153,11 +157,13 @@ export function detailSvg(
         continue;
       }
       const t = res.temps[j * nx + i];
-      if (Number.isNaN(t)) {
+      // air : intérieur (−1) / extérieur (−2) teintés, sinon rien
+      const m = res.cellMat?.[j * nx + i];
+      const band = Number.isNaN(t) ? (m === -1 ? -1 : m === -2 ? -2 : null) : Math.min(BANDS - 1, Math.max(0, Math.floor(((t - theta.out) / dT) * BANDS)));
+      if (band === null) {
         flush();
         continue;
       }
-      const band = Math.min(BANDS - 1, Math.max(0, Math.floor(((t - theta.out) / dT) * BANDS)));
       if (run && run.band === band && run.i1 === i - 1) run.i1 = i;
       else {
         flush();
@@ -177,6 +183,20 @@ export function detailSvg(
       out.push(`<polygon points="${r.poly.map((p) => `${r2(X(p[0]))},${r2(Y(p[1]))}`).join(' ')}" fill="none" stroke="#1f2937" stroke-width="0.12"/>`);
   }
   out.push(displaySvg(spec, X, Y, s));
+  // « INTÉRIEUR » / « EXTÉRIEUR » dans le plus grand rectangle d'air libre de chaque zone (deux étages = deux fois)
+  if (o.air) {
+    const blocked = (spec.display ?? []).filter((g) => g.rect).map((g) => [g.rect!.x, g.rect!.y, g.rect!.x + g.rect!.w, g.rect!.y + g.rect!.h] as [number, number, number, number]);
+    for (const sp of airSpots(res, [wx0, wy0, wx1, wy1], blocked)) {
+      const label = sp.kind === 'in' ? o.air.inside : o.air.outside;
+      const [x0, y0, x1, y1] = sp.rect;
+      const fit = fitLabel((x1 - x0) * s, (y1 - y0) * s, textWidth(label, 1, true), 3.2, 1.6);
+      if (!fit) continue;
+      const cx = X((x0 + x1) / 2);
+      const cy = Y((y0 + y1) / 2);
+      const t = `<text x="${r2(cx)}" y="${r2(cy + fit.size * 0.36)}" font-family="${FONT}" font-size="${r2(fit.size)}" font-weight="700" fill="${AIR_STYLE[sp.kind].text}" text-anchor="middle" letter-spacing="0.2"${fit.rotate ? ` transform="rotate(-90 ${r2(cx)} ${r2(cy)})"` : ''}>${esc(label)}</text>`;
+      out.push(t);
+    }
+  }
   out.push('</g>');
   out.push(`<rect x="${r2(ox)}" y="${r2(oy)}" width="${r2(dw)}" height="${r2(dh)}" fill="none" stroke="#9ca3af" stroke-width="0.2"/>`);
   // point le plus froid
@@ -193,8 +213,8 @@ export function detailSvg(
   const lw = Math.min(90, box.w);
   const lx = box.x + (box.w - lw) / 2;
   for (let k = 0; k < BANDS; k++) out.push(`<rect x="${r2(lx + (k * lw) / BANDS)}" y="${r2(ly)}" width="${r2(lw / BANDS + 0.05)}" height="2" fill="${tempColor((k + 0.5) / BANDS)}"/>`);
-  out.push(txt(lx - 1, ly + 1.7, `${o.fmt(o.thetaE)} °C`, 2.1, { anchor: 'end' }));
-  out.push(txt(lx + lw + 1, ly + 1.7, `${o.fmt(o.thetaI)} °C`, 2.1));
+  out.push(txt(lx - 1, ly + 1.7, o.sides ? `${o.sides.outside} ${o.fmt(o.thetaE)} °C` : `${o.fmt(o.thetaE)} °C`, 2.1, { anchor: 'end', color: o.sides ? AIR_STYLE.out.text : undefined }));
+  out.push(txt(lx + lw + 1, ly + 1.7, o.sides ? `${o.fmt(o.thetaI)} °C ${o.sides.inside}` : `${o.fmt(o.thetaI)} °C`, 2.1, { color: o.sides ? AIR_STYLE.in.text : undefined }));
   out.push(txt(box.x + box.w / 2, ly + 4.6, o.legend, 2.1, { anchor: 'middle', color: '#6b7280' }));
   if (hasDisplay && o.display) out.push(displayLegendSvg(spec, box.x + 4, ly + 8.2, box.w - 8, o.display));
   return out.join('');
@@ -233,8 +253,8 @@ export function layeredSectionSvg(spec: DetailSpec, box: { x: number; y: number;
     out.push(`<rect x="${r2(X(b[0]))}" y="${r2(Y(b[3]))}" width="${r2((b[2] - b[0]) * s)}" height="${r2((b[3] - b[1]) * s)}" fill="${fill}" stroke="#1f2937" stroke-width="0.12"/>`);
   }
   out.push(displaySvg(spec, X, Y, s));
-  out.push(txt(ox, oy - 1.5, labels.outside, 2.2, { color: '#1d4ed8' }));
-  out.push(txt(ox, oy + dh + 3.2, labels.inside, 2.2, { color: '#b91c1c' }));
+  out.push(txt(ox, oy - 1.5, labels.outside.toLocaleUpperCase(), 2.4, { color: AIR_STYLE.out.text, bold: true }));
+  out.push(txt(ox, oy + dh + 3.4, labels.inside.toLocaleUpperCase(), 2.4, { color: AIR_STYLE.in.text, bold: true }));
   // textes à droite, du haut (extérieur) vers le bas (intérieur), écartés d'au moins 3,4 mm
   const rows = callouts.map((c, i) => ({ ...c, n: i + 1, yy: Y(c.y) })).sort((a, b) => a.yy - b.yy);
   const gap = 3.4;
