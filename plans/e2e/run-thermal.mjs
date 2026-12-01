@@ -157,6 +157,18 @@ await page.getByTestId('facades').waitFor();
 const facTxt = await page.getByTestId('facades-svg').textContent();
 check('élévations des façades (vues de l’extérieur, lettres A…)', /Façade A/.test(facTxt) && (await page.getByTestId('facades-svg').locator('rect').count()) > 4);
 await page.getByTestId('facades').screenshot({ path: SHOTS + 'thermal-facades.png' });
+// murs façade par façade : la façade A contre un bâtiment chauffé et isolé ⇒ moins de pertes, puis retour dehors
+await page.getByTestId('sides-card').waitFor();
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+const uSideBefore = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+await page.getByTestId('side-A-exposure').selectOption('heated');
+await page.waitForTimeout(900);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+const hBefore = uSideBefore;
+const uSideAfter = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+check(`façade A contre un bâtiment chauffé : U moyen ${hBefore} → ${uSideAfter}`, uSideAfter !== hBefore);
+await page.getByTestId('side-A-exposure').selectOption('outside');
+await page.waitForTimeout(900);
 // climat mensuel du lieu cherché tout seul au chargement (serveur simulé : NASA POWER + OpenStreetMap)
 await page.waitForFunction(() => /Climat mensuel trouvé/.test(document.querySelector('[data-testid="climate-search-status"]')?.textContent ?? ''), null, { timeout: 30000 });
 check(`climat mensuel trouvé pour le lieu : « ${(await page.getByTestId('climate-search-status').textContent()).slice(0, 90)}… »`, /NASA POWER/.test(await page.getByTestId('climate-search-status').textContent()));
@@ -220,6 +232,14 @@ check('détail du capot ouvert (calcul 2D)', (await page.getByTestId('detail-psi
 await page.screenshot({ path: SHOTS + 'thermal-study-detail.png' });
 await page.getByTestId('detail-close').click();
 await page.screenshot({ path: SHOTS + 'thermal-study-parts.png', fullPage: true });
+// pieds et traversées : un tuyau acier Ø48 × 3 à travers un mur, χ calculé en 3D
+await page.getByTestId('element-add-through').click();
+const elId = (await page.locator('[data-testid^="element-"][data-testid$="-name"]').first().getAttribute('data-testid')).replace(/^element-|-name$/g, '');
+await page.getByTestId(`element-${elId}-d`).fill('48');
+await page.getByTestId(`element-${elId}-t`).fill('3');
+await page.waitForFunction((id) => /\d/.test(document.querySelector(`[data-testid="element-${id}-chi"]`)?.textContent ?? ''), elId, { timeout: 180000 });
+check(`traversée : χ = ${await page.getByTestId(`element-${elId}-chi`).textContent()} W/K (3D)`, num(await page.getByTestId(`element-${elId}-chi`).textContent()) > 0);
+await page.getByTestId(`element-${elId}-del`).click();
 // T9 : paroi composée (ossature KVH 60 × 140, laine de roche, pare-vapeur…) dessinée dans les détails
 check('coupe du mur courant dessinée (panneau QuadCore)', (await page.getByTestId('wall-section').count()) === 1);
 await page.getByTestId('wall-compose').click();
@@ -231,6 +251,18 @@ check(`paroi composée KVH 60 × 140 : U 2D ${u2d} W/m²K`, u2d > 0.2 && u2d < 0
 const prevLegend = await page.getByTestId('wc-preview-legend').textContent();
 check('aperçu : montants, laine de roche, pare-vapeur, bardage', /KVH 60 × 140/.test(prevLegend) && /Laine de roche/.test(prevLegend) && /Pare-vapeur/.test(prevLegend) && /hors calcul/.test(prevLegend));
 await page.screenshot({ path: SHOTS + 'thermal-wall-composer.png' });
+// couches libres : un vide technique ajouté ; conseils calculés (l'isoler, l'objectif, la vapeur)
+const nLayers = await page.locator('[data-testid^="wc-layer-"][data-testid$="-kind"]').count();
+await page.getByTestId('wc-add-air').click();
+check('couche ajoutée (vide technique)', (await page.locator('[data-testid^="wc-layer-"][data-testid$="-kind"]').count()) === nLayers + 1);
+await page.getByTestId('wc-advice-fill-void').waitFor({ timeout: 120000 });
+check(`conseil calculé : « ${(await page.getByTestId('wc-advice-fill-void').textContent()).slice(0, 70)}… »`, /Isoler le vide technique/.test(await page.getByTestId('wc-advice-fill-void').textContent()));
+check('conseil : effet sur le U moyen de l’enveloppe', (await page.getByTestId('wc-advice-effect').count()) === 1);
+await page.getByTestId('wc-trial').click();
+await page.getByTestId('wc-trial-result').waitFor({ timeout: 180000 });
+check(`essai sur l’étude : « ${(await page.getByTestId('wc-trial-result').textContent()).slice(0, 90)}… »`, /U moyen/.test(await page.getByTestId('wc-trial-result').textContent()));
+await page.screenshot({ path: SHOTS + 'thermal-wall-composer-layers.png' });
+
 await page.getByTestId('wc-use').click();
 await page.getByTestId('wall-drawn-note').waitFor();
 await page.waitForTimeout(800);
@@ -332,6 +364,28 @@ check('solutions classées par importance', (await page.locator('[data-testid^="
 await page.getByTestId('plan-impact').click();
 await page.getByTestId('plan').waitFor({ timeout: 180000 });
 await page.screenshot({ path: SHOTS + 'thermal-study-solutions.png', fullPage: true });
+// essayer une autre paroi partout (tout recalculé), sans l'appliquer
+await page.getByTestId('wall-trial').waitFor();
+const opt = await page.getByTestId('wall-trial-pick').locator('option').nth(1).getAttribute('value');
+await page.getByTestId('wall-trial-pick').selectOption(opt);
+await page.getByTestId('wall-trial-run').click();
+await page.waitForFunction(() => /\d/.test(document.querySelector('[data-testid="wall-trial-row"] td:nth-child(3)')?.textContent ?? ''), null, { timeout: 180000 });
+check(`essai d’une autre paroi partout : U moyen ${await page.locator('[data-testid="wall-trial-row"] td:nth-child(3)').first().textContent()}`, (await page.getByTestId('wall-trial-apply').count()) === 1);
+// son exemple : « un mur bois de 140 mm avec laine de roche, pare-vapeur, un vide technique de 40 mm, un MDF » décrit à l'IA, essayé partout
+await page.getByTestId('wall-trial-compose').click();
+await page.getByTestId('wall-composer').waitFor();
+// l'IA range une description en couches (réponse simulée : MDF sans épaisseur ⇒ question)
+await page.getByTestId('wc-ai-text').fill('Mur bois 140mm avec de la laine de roche dedans, pare vapeur, puis un vide de 40mm technique, puis un MDF en couche de fermeture');
+await page.getByTestId('wc-ai-run').click();
+await page.getByTestId('wc-ai-questions').waitFor({ timeout: 30000 });
+check('IA : couches proposées (MDF, vide 40, pare-vapeur, laine 140 entre montants) + question', (await page.getByTestId('wc-layer-1-t').inputValue()) === '40' && (await page.getByTestId('wc-insulation').inputValue()) === 'LAINE-ROCHE-035' && /MDF/.test(await page.getByTestId('wc-ai-questions').textContent()));
+check('IA : épaisseur manquante signalée', (await page.getByTestId('wc-problem').count()) >= 1);
+await page.getByTestId('wc-layer-0-t').fill('12');
+await page.waitForTimeout(300);
+await page.getByTestId('wc-use').click();
+await page.waitForFunction(() => document.querySelectorAll('[data-testid="wall-trial-row"]').length >= 2 && !/calcul/.test(document.querySelector('[data-testid="wall-trial-row"] td:nth-child(3)')?.textContent ?? 'calcul'), null, { timeout: 180000 });
+check(`paroi décrite à l’IA essayée partout : « ${await page.locator('[data-testid="wall-trial-row"] td').first().textContent()} » → U moyen ${await page.locator('[data-testid="wall-trial-row"] td:nth-child(3)').first().textContent()}`, true);
+await page.getByTestId('wall-trial').screenshot({ path: SHOTS + 'thermal-wall-trial.png' });
 await page.getByTestId('plan-apply').click();
 await page.waitForTimeout(800);
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
