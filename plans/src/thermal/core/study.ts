@@ -18,6 +18,8 @@ import type { Point3DResult, PointKind, PointZone } from './detail3d';
 import { computePoint3D, point3dSpec } from './detail3d';
 import type { Climate, ZoneSetting } from './zones';
 import { DEFAULT_CLIMATE, fRsiMin, zoneConditions } from './zones';
+import type { VapourCheck } from './vapour';
+import { vapourChecks, vapourElements } from './vapour';
 
 /** Portes : classes de performance à demander au fournisseur (W/m²K) — pas des produits. */
 export const DOOR_CLASSES = [2.0, 1.6, 1.3, 1.0, 0.8];
@@ -59,6 +61,8 @@ export interface ThermalStudySettings {
    * ouvert à l'air (toiture du bas et plancher du haut extérieurs) — passé à `buildEnvelope`
    */
   stackGap?: 'closed' | 'open';
+  /** sd (m) saisis dans l'étude pour les couches sans μ / sd (pare-vapeur, pare-pluie…), par clé de matériau / produit */
+  vapourSd?: Record<string, number>;
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
   caps: Partial<Record<JunctionClass, Cap | null>>;
   /**
@@ -217,6 +221,8 @@ export interface StudyResult {
   warnings: string[];
   records: CalcRecord[];
   notVerified: string[];
+  /** condensation dans les parois (Glaser) : murs, toiture, plancher */
+  vapour?: VapourCheck[];
 }
 
 export const BRIDGE_LABEL: Record<BridgeClass, string> = {
@@ -321,7 +327,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.wallPose ?? null, s.capsOutside ?? false, s.stackGap ?? 'closed', s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.wallPose ?? null, s.capsOutside ?? false, s.stackGap ?? 'closed', s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -489,6 +495,28 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     if (d.quality === 'suggested') toVerify.push(`${name} (λ à vérifier)`);
     const rec = d.records.find((x) => x.key === 'thermal.Ueq');
     if (rec) records.push({ ...rec, title: `${name} — ${rec.title}` });
+  }
+
+  // ─── condensation dans les parois (Glaser) : local le plus humide, conditions de calcul (+ mois par mois) ───
+  const heatedRooms = [...new Set(env.surfaces.map((x) => x.moduleId))].filter((id) => settings.zones[id]?.heated !== false).map((id) => zoneConditions(settings.zones[id]));
+  const vapour = vapourChecks(vapourElements({ construction: wc }, build, lib, settings.vapourSd ?? {}), heatedRooms.length ? heatedRooms : [zoneConditions(undefined)], settings.climate);
+  for (const v of vapour) {
+    const nm = v.element === 'wall' ? 'les murs' : v.element === 'roof' ? 'la toiture' : 'le plancher';
+    if (v.result.missing.length) toVerify.push(`condensation dans ${nm} : ${v.result.missing.join(', ')} à saisir (fiche du produit)`);
+    else if (v.monthly && !v.monthly.none && !v.monthly.dries) toVerify.push(`condensation dans ${nm} qui ne sèche pas en un an (${num(v.monthly.left, 0)} g/m² restent ${v.monthly.maxPlane})`);
+    else if (!v.monthly && v.result.planes.length) toVerify.push(`condensation possible dans ${nm} (${v.result.planes[0].name}) aux conditions de calcul, ${num(v.result.perDay, 1)} g/m² par jour : à vérifier mois par mois avec le climat du lieu`);
+    if (v.result.planes.length) {
+      const pl = v.result.planes[0];
+      const pt = v.result.points[pl.index];
+      records.push({
+        key: `thermal.glaser.${v.element}`,
+        title: `Condensation dans la paroi — ${v.name} (${pl.name})`,
+        clause: 'EN ISO 13788:2012 § 7 (Glaser)',
+        formula: 'g_c = δ0 · (Δp / Δsd entrant − Δp / Δsd sortant)',
+        withValues: `θi ${num(v.room.theta, 0)} °C / ${num(v.room.rh * 100, 0)} %, θe ${num(v.thetaE, 0)} °C / ${num(v.phiE * 100, 0)} % ; à l’interface : θ ${num(pt.theta, 1)} °C, psat ${num(pt.psat, 0)} Pa ; g_c = ${num(v.result.perDay, 1)} g/m² par jour`,
+        result: v.result.perDay,
+      });
+    }
   }
 
   // ─── quantités (modèle ou saisies) ───
@@ -689,6 +717,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   }
   return {
     inputKey: studyKey(env, settings),
+    vapour,
     ...(points ? { points, Hpoints } : {}),
     U: { wall: Uwall, roof: Uroof, floor: Ufloor, door: Udoor, doorFrom, glazing: area('glazing') > 0 ? glazingU : undefined },
     postes,

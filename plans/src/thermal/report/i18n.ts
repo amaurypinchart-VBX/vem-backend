@@ -55,6 +55,8 @@ export interface ThermalLabels {
     bridges: string;
     bridgeOverview: string;
     moisture: string;
+    surfaceMoisture: string;
+    interstitial: string;
     caps: string;
     capsPlan: string;
     balance: string;
@@ -148,6 +150,17 @@ export interface ThermalLabels {
     roomsMouldCols: string[];
     riskCols: string[];
     noRisk: string;
+    glaserIntro: (room: string, ti: string, phi: string, te: string, phe: string) => string;
+    glaserCols: string[];
+    glaserElements: { wall: string; roof: string; floor: string };
+    glaserStatus: { sealed: string; none: string; cond: string; missing: string; dries: (max: string) => string; notDry: (left: string) => string; noneMonthly: string };
+    glaserAt: { surfaceIn: string; surfaceOut: string; between: (a: string, b: string) => string; in: (a: string) => string };
+    glaserMonths: (src: string) => string;
+    glaserNoMonths: string;
+    glaserMissing: (names: string) => string;
+    glaserNote: string;
+    glaserVerify: (element: string) => string;
+    glaserLegend: { psat: string; p: string; inside: string; outside: string };
     riskLeft: (n: number) => string;
     capsIntro: string;
     capsCols: string[];
@@ -254,6 +267,8 @@ const FR: ThermalLabels = {
     bridges: 'Ponts thermiques',
     bridgeOverview: 'Vue d’ensemble',
     moisture: 'Humidité de surface et condensation',
+    surfaceMoisture: 'Humidité de surface (moisissure, condensation en surface)',
+    interstitial: 'Condensation dans les parois (Glaser)',
     caps: 'Capots isolants',
     capsPlan: 'Plan des capots',
     balance: 'Bilan de l’enveloppe',
@@ -372,6 +387,17 @@ const FR: ThermalLabels = {
     roomsMouldCols: ['Usage', 'θi (°C)', 'HR (%)', 'θsi min. moisissure (°C)', 'fRsi,min moisissure', 'fRsi,min rosée'],
     riskCols: ['Endroit', 'Capot', 'fRsi', 'Minimum', 'Local'],
     noRisk: 'Aucun endroit à risque.',
+    glaserIntro: (room, ti, phi, te, phe) => `Diffusion de vapeur à travers les parois courantes, en régime permanent aux conditions de calcul : local le plus humide « ${room} » (${ti} °C, ${phi} %), extérieur ${te} °C et ${phe} %. La pression de vapeur ne peut pas dépasser la pression de saturation : là où elle la touche, de l’eau condense.`,
+    glaserCols: ['Paroi', 'Couches (intérieur → extérieur)', 'Résultat', 'Où', 'g/m² par jour', 'Mois par mois'],
+    glaserElements: { wall: 'Murs', roof: 'Toiture', floor: 'Plancher' },
+    glaserStatus: { sealed: 'étanche (peau acier) : pas de diffusion', none: 'pas de condensation', cond: 'condensation', missing: 'donnée manquante', dries: (max) => `jusqu’à ${max} g/m², sèche dans l’année`, notDry: (left) => `ne sèche pas : ${left} g/m² restent après un an`, noneMonthly: 'pas de condensation' },
+    glaserAt: { surfaceIn: 'face intérieure', surfaceOut: 'face extérieure', between: (a, b) => `entre ${a} et ${b}`, in: (a) => `dans ${a}` },
+    glaserMonths: (src) => `Calcul mois par mois avec le climat mensuel saisi${src ? ` (${src})` : ''}.`,
+    glaserNoMonths: 'Climat mensuel du lieu non saisi : calcul aux seules conditions de calcul, qui surestime la quantité sur l’année — le calcul mois par mois dit si l’eau sèche.',
+    glaserMissing: (names) => `Donnée manquante : ${names} (fiche du produit).`,
+    glaserVerify: (e) => `${e} : condensation dans la paroi aux conditions de calcul — à vérifier mois par mois avec le climat du lieu (§ 6.2)`,
+    glaserNote: 'Murs au droit de l’isolant (entre les montants) ; ce qui est au-delà d’une lame d’air ventilée n’est pas compté ; une peau acier arrête la vapeur, un isolant PIR à parement aluminium aussi (préciser le produit dans la bibliothèque change le résultat). μ des matériaux génériques : valeurs à vérifier.',
+    glaserLegend: { psat: 'pression de saturation', p: 'pression de vapeur', inside: 'intérieur', outside: 'extérieur' },
     riskLeft: (n) => `${n} endroit${n > 1 ? 's' : ''} encore à risque : voir la colonne « Minimum ».`,
     capsIntro: 'Capots en PIR (λ 0,022 W/mK), débord de 50 mm sur les panneaux voisins. L’étude les pose là où il y a un risque d’humidité et, sur demande, endroit par endroit jusqu’à l’objectif.',
     capsCols: ['Code', 'Où / capot', 'Nb', 'Long. (m)'],
@@ -485,6 +511,8 @@ const EN: ThermalLabels = {
     bridges: 'Thermal bridges',
     bridgeOverview: 'Overview',
     moisture: 'Surface humidity and condensation',
+    surfaceMoisture: 'Surface humidity (mould, surface condensation)',
+    interstitial: 'Interstitial condensation (Glaser)',
     caps: 'Insulation caps',
     capsPlan: 'Insulation cap plan',
     balance: 'Envelope balance',
@@ -603,6 +631,17 @@ const EN: ThermalLabels = {
     roomsMouldCols: ['Use', 'θi (°C)', 'RH (%)', 'Min. θsi mould (°C)', 'fRsi,min mould', 'fRsi,min dew'],
     riskCols: ['Location', 'Cap', 'fRsi', 'Minimum', 'Room'],
     noRisk: 'No location at risk.',
+    glaserIntro: (room, ti, phi, te, phe) => `Vapour diffusion through the plain elements, steady state at the design conditions: most humid room “${room}” (${ti} °C, ${phi} %), outside ${te} °C and ${phe} %. The vapour pressure cannot exceed the saturation pressure: where it touches it, water condenses.`,
+    glaserCols: ['Element', 'Layers (inside → outside)', 'Result', 'Where', 'g/m² per day', 'Month by month'],
+    glaserElements: { wall: 'Walls', roof: 'Roof', floor: 'Floor' },
+    glaserStatus: { sealed: 'vapour-tight (steel skin): no diffusion', none: 'no condensation', cond: 'condensation', missing: 'missing data', dries: (max) => `up to ${max} g/m², dries within the year`, notDry: (left) => `does not dry: ${left} g/m² left after one year`, noneMonthly: 'no condensation' },
+    glaserAt: { surfaceIn: 'inner surface', surfaceOut: 'outer surface', between: (a, b) => `between ${a} and ${b}`, in: (a) => `within ${a}` },
+    glaserMonths: (src) => `Month-by-month calculation with the monthly climate entered${src ? ` (${src})` : ''}.`,
+    glaserNoMonths: 'Monthly climate of the place not entered: calculation at the design conditions only, which overestimates the amount over the year — the month-by-month calculation tells whether the water dries out.',
+    glaserMissing: (names) => `Missing data: ${names} (product data sheet).`,
+    glaserVerify: (e) => `${e}: interstitial condensation at the design conditions — to be checked month by month with the local climate (§ 6.2)`,
+    glaserNote: 'Walls through the insulation (between the studs); what lies beyond a ventilated air layer is not counted; a steel skin stops the vapour, and so does a PIR board with aluminium facings (entering the actual product in the library changes the result). μ of the generic materials: values to be verified.',
+    glaserLegend: { psat: 'saturation pressure', p: 'vapour pressure', inside: 'inside', outside: 'outside' },
     riskLeft: (n) => `${n} location${n > 1 ? 's' : ''} still at risk: see the “Minimum” column.`,
     capsIntro: 'PIR caps (λ 0.022 W/mK), overlapping the neighbouring panels by 50 mm. The study places them where there is a humidity risk and, on request, location by location up to the target.',
     capsCols: ['Code', 'Where / cap', 'Qty', 'Length (m)'],
@@ -722,6 +761,8 @@ const DE: ThermalLabels = {
     bridges: 'Wärmebrücken',
     bridgeOverview: 'Übersicht',
     moisture: 'Oberflächenfeuchte und Tauwasser',
+    surfaceMoisture: 'Oberflächenfeuchte (Schimmel, Oberflächentauwasser)',
+    interstitial: 'Tauwasser im Bauteil (Glaser)',
     caps: 'Dämmkappen',
     capsPlan: 'Plan der Dämmkappen',
     balance: 'Bilanz der Gebäudehülle',
@@ -840,6 +881,17 @@ const DE: ThermalLabels = {
     roomsMouldCols: ['Nutzung', 'θi (°C)', 'rF (%)', 'Min. θsi Schimmel (°C)', 'fRsi,min Schimmel', 'fRsi,min Taupunkt'],
     riskCols: ['Stelle', 'Kappe', 'fRsi', 'Minimum', 'Raum'],
     noRisk: 'Keine Stelle mit Risiko.',
+    glaserIntro: (room, ti, phi, te, phe) => `Dampfdiffusion durch die Regelbauteile, stationär bei den Bemessungsbedingungen: feuchtester Raum „${room}“ (${ti} °C, ${phi} %), außen ${te} °C und ${phe} %. Der Dampfdruck kann den Sättigungsdruck nicht überschreiten: wo er ihn berührt, fällt Tauwasser aus.`,
+    glaserCols: ['Bauteil', 'Schichten (innen → außen)', 'Ergebnis', 'Wo', 'g/m² pro Tag', 'Monatsverfahren'],
+    glaserElements: { wall: 'Wände', roof: 'Dach', floor: 'Boden' },
+    glaserStatus: { sealed: 'dampfdicht (Stahldeckschicht): keine Diffusion', none: 'kein Tauwasser', cond: 'Tauwasser', missing: 'Angabe fehlt', dries: (max) => `bis ${max} g/m², trocknet im Jahr aus`, notDry: (left) => `trocknet nicht aus: ${left} g/m² bleiben nach einem Jahr`, noneMonthly: 'kein Tauwasser' },
+    glaserAt: { surfaceIn: 'Innenoberfläche', surfaceOut: 'Außenoberfläche', between: (a, b) => `zwischen ${a} und ${b}`, in: (a) => `in ${a}` },
+    glaserMonths: (src) => `Monatsverfahren mit dem eingegebenen Monatsklima${src ? ` (${src})` : ''}.`,
+    glaserNoMonths: 'Monatsklima des Ortes nicht eingegeben: Berechnung nur bei den Bemessungsbedingungen, die die Jahresmenge überschätzt — das Monatsverfahren zeigt, ob das Wasser austrocknet.',
+    glaserMissing: (names) => `Angabe fehlt: ${names} (Datenblatt des Produkts).`,
+    glaserVerify: (e) => `${e}: Tauwasser im Bauteil bei den Bemessungsbedingungen — mit dem Monatsklima des Ortes zu prüfen (§ 6.2)`,
+    glaserNote: 'Wände im Bereich der Dämmung (zwischen den Ständern); was hinter einer belüfteten Luftschicht liegt, zählt nicht; eine Stahldeckschicht hält den Dampf auf, ebenso eine PIR-Platte mit Aluminiumkaschierung (das tatsächliche Produkt in der Bibliothek ändert das Ergebnis). μ der generischen Baustoffe: Werte zu prüfen.',
+    glaserLegend: { psat: 'Sättigungsdruck', p: 'Dampfdruck', inside: 'innen', outside: 'außen' },
     riskLeft: (n) => `${n} Stelle${n > 1 ? 'n' : ''} weiterhin mit Risiko: siehe Spalte „Minimum“.`,
     capsIntro: 'Kappen aus PIR (λ 0,022 W/mK), 50 mm Überlappung auf die Nachbarpaneele. Die Studie setzt sie dort, wo ein Feuchterisiko besteht, und auf Wunsch Stelle für Stelle bis zum Ziel.',
     capsCols: ['Code', 'Wo / Kappe', 'Anz.', 'Länge (m)'],

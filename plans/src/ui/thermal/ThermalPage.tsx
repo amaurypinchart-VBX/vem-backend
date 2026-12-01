@@ -27,6 +27,7 @@ import type { AutoCapsResult } from '../../thermal/core/caps';
 import { capAllowed, capText, capVariants, setClassCap } from '../../thermal/core/caps';
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
+import { VapourCard } from './VapourCard';
 import { capsForSketchup } from '../../thermal/core/capsExport';
 import { ReportStep } from './ReportStep';
 import { downloadBlob } from '../common';
@@ -419,6 +420,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
       {step === 'parts' && (
         <div style={{ display: 'grid', gap: 12 }}>
           <BuildCard settings={settings} set={set} result={result} lib={lib} state={state} />
+          <VapourCard settings={settings} set={set} result={result} />
           <DoorsCard settings={settings} set={set} result={result} env={env} />
           <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](studyBuild(settings, lib).build, cap ?? undefined))} />
         </div>

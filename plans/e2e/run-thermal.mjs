@@ -155,6 +155,10 @@ await page.getByTestId('facades').waitFor();
 const facTxt = await page.getByTestId('facades-svg').textContent();
 check('élévations des façades (vues de l’extérieur, lettres A…)', /Façade A/.test(facTxt) && (await page.getByTestId('facades-svg').locator('rect').count()) > 4);
 await page.getByTestId('facades').screenshot({ path: SHOTS + 'thermal-facades.png' });
+// T10 : box posée sur une box (le fixture a VBX-04 sur VBX-01) — vide fermé par défaut, jonction entre niveaux calculée
+await page.getByTestId('stack-choice').waitFor();
+check('entre niveaux : vide fermé par défaut', await page.getByTestId('stack-closed').isChecked());
+check('jonction entre niveaux comptée (quantités)', num(await page.getByTestId('quantities').locator('tr', { hasText: 'Jonctions entre niveaux' }).locator('td').nth(1).textContent()) > 0);
 const wallArea = num(await page.getByTestId('quantities').locator('tr', { hasText: 'Murs' }).locator('td').nth(1).textContent());
 check(`murs extérieurs lus dans le modèle : ${wallArea} m²`, wallArea > 10);
 const headline1 = await page.getByTestId('thermal-headline').textContent();
@@ -167,6 +171,22 @@ await page.getByTestId('thermal-step-parts').click();
 await page.getByTestId('bridges-card').waitFor();
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
 check('ponts thermiques listés avec ψ', (await page.locator('[data-testid^="bridge-"]:not([data-testid^="bridge-detail"])').count()) >= 3);
+check('jonction entre niveaux calculée (ψ, plus « à dessiner »)', (await page.getByTestId('bridge-capped-stack-edge').count()) === 1 && !(await page.getByTestId('bridges-card').textContent()).includes('à dessiner'));
+// T11 : condensation dans les parois (Glaser)
+await page.getByTestId('vapour-card').waitFor();
+check('Glaser : mur QuadCore étanche', /étanche/.test(await page.getByTestId('vapour-wall').textContent()));
+check('Glaser : condensation sous le panneau de toiture, diagramme', /condensation/.test(await page.getByTestId('vapour-roof').textContent()) && (await page.getByTestId('glaser-roof').count()) === 1);
+await page.getByTestId('vapour-months-toggle').click();
+const synth = [-5, -3, 0, 5, 10, 15, 18, 17, 12, 7, 2, -2];
+for (let i = 0; i < 12; i++) {
+  await page.getByTestId(`month-${i}-t`).fill(String(synth[i]));
+  await page.getByTestId(`month-${i}-rh`).fill('80');
+}
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+await page.waitForFunction(() => /Mois par mois/.test(document.querySelector('[data-testid="vapour-roof"]')?.textContent ?? ''), null, { timeout: 60000 });
+check(`Glaser mois par mois (climat saisi) : « ${(await page.getByTestId('vapour-roof').textContent()).match(/Mois par mois[^—]*—[^]*?(an|année)/)?.[0] ?? ''} »`, true);
+await page.getByTestId('vapour-card').screenshot({ path: SHOTS + 'thermal-vapour.png' });
 check('contrôle de moisissure par rapport aux douches', (await page.getByTestId('bridges-card').textContent()).includes('fRsi'));
 check('porte conseillée / nécessaire affichée', (await page.getByTestId('door-needed').count()) === 1);
 // un capot PIR 60 mm intérieur sur les angles sortants : le U moyen baisse
@@ -236,6 +256,7 @@ await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-
 await page.getByTestId('thermal-step-caps').click();
 await page.getByTestId('caps-card').waitFor();
 check('plan des capots dessiné', (await page.getByTestId('caps-plan').count()) === 1);
+check('vue « Entre niveaux » du plan des capots', (await page.getByTestId('caps-view-stack').count()) === 1);
 const riskTxt = await page.getByTestId('caps-risk').textContent();
 check(`endroits à risque signalés : « ${riskTxt} »`, /risque/.test(riskTxt));
 check('capots seulement par l’intérieur par défaut', !(await page.getByTestId('caps-outside').isChecked()));

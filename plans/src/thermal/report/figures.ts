@@ -357,3 +357,42 @@ export function postesBarsSvg(postes: Array<Poste & { label: string }>, box: { x
   });
   return out.join('');
 }
+
+/**
+ * Diagramme de Glaser d'une paroi (x = épaisseur depuis l'intérieur) : couches, pression de saturation (rouge),
+ * pression de vapeur (bleu), plans de condensation (points), légende.
+ */
+export function glaserSvg(
+  v: { result: { points: Array<{ x: number; psat: number; p: number }>; planes: Array<{ index: number }>; pi: number }; layers: Array<{ d: number }> },
+  box: { x: number; y: number; w: number; h: number },
+  o: { title: string; legend: { psat: string; p: string; inside: string; outside: string }; fmt: (v: number, d: number) => string },
+): string {
+  const pts = v.result.points;
+  if (pts.length < 2 || pts.some((p) => !Number.isFinite(p.p))) return '';
+  const X0 = box.x + 14;
+  const W = box.w * 0.62 - 14;
+  const top = box.y + 6;
+  const H = box.h - 14;
+  const xMax = pts[pts.length - 1].x || 1;
+  const pMax = Math.max(...pts.map((p) => Math.max(p.psat, p.p)), v.result.pi) * 1.05;
+  const X = (x: number) => X0 + (x / xMax) * W;
+  const Y = (p: number) => top + H - (p / pMax) * H;
+  const out: string[] = [txt(box.x, box.y + 3, o.title, 2.6, { bold: true })];
+  out.push(`<rect x="${r2(X0)}" y="${r2(top)}" width="${r2(W)}" height="${r2(H)}" fill="#ffffff" stroke="#9ca3af" stroke-width="0.15"/>`);
+  let x = 0;
+  for (const l of v.layers.slice(0, -1)) {
+    x += l.d;
+    out.push(`<line x1="${r2(X(x))}" y1="${r2(top)}" x2="${r2(X(x))}" y2="${r2(top + H)}" stroke="#d1d5db" stroke-width="0.15"/>`);
+  }
+  const poly = (f: (p: (typeof pts)[number]) => number, color: string) =>
+    `<polyline points="${pts.map((p) => `${r2(X(p.x))},${r2(Y(f(p)))}`).join(' ')}" fill="none" stroke="${color}" stroke-width="0.45"/>`;
+  out.push(poly((p) => p.psat, '#dc2626'), poly((p) => p.p, '#2563eb'));
+  for (const pl of v.result.planes) out.push(`<circle cx="${r2(X(pts[pl.index].x))}" cy="${r2(Y(pts[pl.index].psat))}" r="0.9" fill="#2563eb" stroke="#ffffff" stroke-width="0.2"/>`);
+  out.push(txt(X0 - 1, top + 2, `${o.fmt(pMax, 0)} Pa`, 1.9, { anchor: 'end', color: '#6b7280' }));
+  out.push(txt(X0, top + H + 3.2, o.legend.inside, 1.9, { color: '#b91c1c' }));
+  out.push(txt(X0 + W, top + H + 3.2, o.legend.outside, 1.9, { anchor: 'end', color: '#1d4ed8' }));
+  const lx = X0 + W + 5;
+  out.push(`<line x1="${r2(lx)}" y1="${r2(top + 4)}" x2="${r2(lx + 6)}" y2="${r2(top + 4)}" stroke="#dc2626" stroke-width="0.6"/>`, txt(lx + 8, top + 4.8, o.legend.psat, 2.2, { color: '#374151' }));
+  out.push(`<line x1="${r2(lx)}" y1="${r2(top + 9)}" x2="${r2(lx + 6)}" y2="${r2(top + 9)}" stroke="#2563eb" stroke-width="0.6"/>`, txt(lx + 8, top + 9.8, o.legend.p, 2.2, { color: '#374151' }));
+  return out.join('');
+}

@@ -49,6 +49,13 @@ export interface Climate {
   /** humidité relative extérieure (0–1) */
   rhE: number;
   source: string;
+  /**
+   * climat mensuel du lieu (janvier → décembre : température moyenne °C, humidité relative 0–1), saisi depuis une source
+   * (MétéoSuisse, SIA 2028…) — pour la condensation dans les parois mois par mois (EN ISO 13788 § 7) ; absent = calcul
+   * aux seules conditions de calcul
+   */
+  months?: Array<{ theta: number; rh: number }>;
+  monthsSource?: string;
 }
 
 export const DEFAULT_CLIMATE: Climate = {

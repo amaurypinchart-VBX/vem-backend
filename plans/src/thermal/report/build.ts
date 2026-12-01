@@ -29,7 +29,9 @@ import type { PlanModule } from './capPlan';
 import { CAP_LABELS } from './capPlan';
 import type { Lang, ThermalLabels } from './i18n';
 import { THERMAL_LABELS, defaultTextIn, nb, warningIn } from './i18n';
-import { detailFigureHeight, detailSvg, envelopePlanSvg, layeredSectionSvg, postesBarsSvg } from './figures';
+import { detailFigureHeight, detailSvg, envelopePlanSvg, glaserSvg, layeredSectionSvg, postesBarsSvg } from './figures';
+import type { VapourCheck } from '../core/vapour';
+import type { GlaserPoint, VapourLayer } from '../core/glaser';
 import type { FacadeRun } from './facades';
 import { FACADE_LABELS, facadeRuns, facadesLayout, facadesSvg } from './facades';
 import { FAMILY_COLOR } from '../core/detail';
@@ -574,6 +576,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
 
   // ─── 6 humidité ───
   h1('6', L.s.moisture);
+  const vap = r.vapour ?? [];
+  if (vap.length) h2('6.1', L.s.surfaceMoisture);
   para(L.t.moistureIntro);
   const usesHere = [...new Set(heated.map((m) => zoneConditions(s.zones[m.id]).use))];
   table(
@@ -595,6 +599,44 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         return [locationLabelIn(lang, l), capTextIn(lang, l.cls, l.cap), N(l.fRsi, 2), N(l.mould ? Math.max(l.mould.fMin, l.mould.fDew) : undefined, 2), room ? `${L.uses[room.use as keyof typeof L.uses]} (${room.id})` : '—'];
       }),
     );
+  }
+
+  // ─── 6.2 condensation dans les parois (Glaser) ───
+  if (vap.length) {
+    h2('6.2', L.s.interstitial);
+    const v0 = vap[0];
+    const roomName = v0.room.use && v0.room.use in L.uses ? L.uses[v0.room.use as keyof typeof L.uses] : v0.room.label;
+    para(L.t.glaserIntro(roomName, N(v0.room.theta, 0), N(v0.room.rh * 100, 0), N(v0.thetaE, 0), N(v0.phiE * 100, 0)));
+    const vName = (l: VapourLayer) => (l.key ? `${nameOf(wlib, l.key, lang)}${l.d >= 1 ? ` ${N(l.d, 0)} mm` : ''}` : /^Lame d/.test(l.name) ? L.t.layerAir : l.name);
+    const atName = (v: VapourCheck, at: GlaserPoint['at'] | undefined) => {
+      if (!at) return '—';
+      if (at.kind === 'surface-in') return L.t.glaserAt.surfaceIn;
+      if (at.kind === 'surface-out') return L.t.glaserAt.surfaceOut;
+      if (at.kind === 'in') return L.t.glaserAt.in(vName(v.layers[at.layer]));
+      return L.t.glaserAt.between(vName(v.layers[at.layer]), vName(v.layers[at.layer + 1]));
+    };
+    const G = L.t.glaserStatus;
+    table(
+      L.t.glaserCols.map((t, k) => ({ title: t, w: k === 1 ? 3.2 : k === 3 ? 2.4 : k === 2 || k === 5 ? 1.8 : 1, align: k === 4 ? ('end' as const) : undefined })),
+      vap.map((v) => {
+        const res = v.result;
+        const status: Cell = res.missing.length
+          ? { text: G.missing, color: VERDICT_COLORS.incomplete }
+          : res.sealed
+            ? { text: G.sealed, color: VERDICT_COLORS.ok }
+            : res.planes.length
+              ? { text: G.cond, color: VERDICT_COLORS.fail }
+              : { text: G.none, color: VERDICT_COLORS.ok };
+        const monthly = v.monthly ? (v.monthly.none ? G.noneMonthly : v.monthly.dries ? G.dries(N(v.monthly.max, 0)) : G.notDry(N(v.monthly.left, 0))) : '—';
+        return [L.t.glaserElements[v.element], v.layers.map(vName).join(' · '), status, res.planes.length ? atName(v, res.points[res.planes[0].index].at) : '—', res.planes.length ? N(res.perDay, 1) : '—', monthly];
+      }),
+    );
+    const miss = vap.flatMap((v) => v.layers.filter((l) => !l.tight && l.sd === undefined).map(vName));
+    if (miss.length) para(L.t.glaserMissing([...new Set(miss)].join(', ')), { size: SIZE.small, color: VERDICT_COLORS.incomplete });
+    para(vap.some((v) => v.monthly) ? L.t.glaserMonths(s.climate.monthsSource ?? '') : L.t.glaserNoMonths, { size: SIZE.small, color: GREY });
+    for (const v of vap.filter((x) => x.result.planes.length && !x.result.missing.length))
+      blocks.push({ t: 'figure', h: 46, svg: (x, y, w, h) => glaserSvg(v, { x, y, w, h }, { title: L.t.glaserElements[v.element], legend: L.t.glaserLegend, fmt: (n, d) => N(n, d) }) });
+    para(L.t.glaserNote, { size: SIZE.small, color: GREY });
   }
 
   // ─── 7 capots ───
@@ -695,6 +737,11 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   if (env.totals.door > 0 && !(s.door.mode === 'custom' && s.door.U)) verify.add(L.t.verifyDoorClass(N(r.U.door, 1)));
   if ((env.lengths['door-install'] ?? 0) > 0) verify.add(L.t.verifyDoorPsi(N(s.door.psi, 2)));
   if (stackL > 0) verify.add(L.t.verifyStack(stackGapMm));
+  for (const v of r.vapour ?? []) {
+    if (v.result.missing.length) continue;
+    if (!v.monthly && v.result.planes.length) verify.add(L.t.glaserVerify(L.t.glaserElements[v.element]));
+    else if (v.monthly && !v.monthly.none && !v.monthly.dries) verify.add(`${L.t.glaserElements[v.element]} : ${L.t.glaserStatus.notDry(N(v.monthly.left, 0))}`.replace(' : ', lang === 'fr' ? ' : ' : ': '));
+  }
   if (verify.size) {
     h2('10.1', L.s.toVerify);
     blocks.push({ t: 'bullets', items: [...verify], size: SIZE.small });
