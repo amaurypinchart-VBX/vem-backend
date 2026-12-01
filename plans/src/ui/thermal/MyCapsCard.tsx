@@ -110,7 +110,7 @@ export function MyCapsCard({
                 return (
                   <tr key={c.id ?? i} data-testid={`my-cap-${i}`}>
                     <td>
-                      <select value={c.material ?? 'PIR-022'} onChange={(e) => editCap(c, { material: e.target.value.replace(/^[mp]:/, '') })} data-testid={`my-cap-${i}-material`}>
+                      <select value={c.material ?? 'PIR-022'} onChange={(e) => editCap(c, { material: e.target.value.replace(/^[mp]:/, '') })} style={{ maxWidth: 320 }} data-testid={`my-cap-${i}-material`}>
                         {options.map((g) => (
                           <optgroup key={g.label} label={g.label}>
                             {g.items.map((o) => (
@@ -162,17 +162,18 @@ export function MyCapsCard({
             ＋ Ajouter un capot
           </button>
           {caps.length > 0 && classes.length > 0 && (
-            <label className="row" style={{ gap: 6 }}>
+            <label className="row" style={{ gap: 6, flexWrap: 'nowrap', alignItems: 'center' }}>
               Poser
-              <select id="my-cap-pose-cap" defaultValue={caps[caps.length - 1].id} data-testid="my-cap-pose-cap">
+              <select id="my-cap-pose-cap" defaultValue={caps[caps.length - 1].id} style={{ width: 'auto' }} data-testid="my-cap-pose-cap">
                 {caps.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} {c.t} mm ({SIDES.find((x) => x[0] === c.side)?.[1]})
                   </option>
                 ))}
               </select>
-              partout sur
+              <span style={{ whiteSpace: 'nowrap' }}>partout sur</span>
               <select
+                style={{ width: 'auto' }}
                 value=""
                 onChange={(e) => {
                   const cls = e.target.value as JunctionClass;

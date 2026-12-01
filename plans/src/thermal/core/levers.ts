@@ -6,7 +6,7 @@
 import type { Envelope } from './envelope';
 import type { Cap, JunctionClass } from './presets';
 import type { AutoCapsResult } from './caps';
-import { CAP_VARIANTS, PIR_LAMBDA, autoCaps, capPriceKey, capStrength, capText, capVariants, setClassCap } from './caps';
+import { CAP_VARIANTS, PIR_LAMBDA, autoCaps, capPriceKey, capStrength, capText, capVariants, setCapsAt, setClassCap } from './caps';
 import type { DetailCache, StudyResult, ThermalStudySettings } from './study';
 import { BRIDGE_LABEL, DOOR_CLASSES, runThermalStudy, studyBuild, studyLibrary } from './study';
 import type { ThermalLibrary } from '../library/merge';
@@ -51,6 +51,8 @@ export function applyLever(s: ThermalStudySettings, l: Pick<Lever, 'change'>): T
   return typeof l.change === 'function' ? l.change(s) : { ...s, ...l.change };
 }
 
+const pirBuild = (t: number, name: string) => ({ t, lambda: PIR, material: 'PIR-022', name });
+
 /** Le même capot sur tous les endroits du type (les réglages endroit par endroit de ce type sont retirés). */
 const withCap = (cls: JunctionClass, cap: Cap) => (s: ThermalStudySettings): ThermalStudySettings => setClassCap(s, cls, cap);
 
@@ -71,14 +73,14 @@ export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: St
         if (here.length && here.every((l) => l.cap && capStrength(l.cap) >= capStrength(cap))) continue;
         const fill = cap.t === 0;
         out.push({
-          id: `cap:${cls}:${cap.side}:${cap.t}`,
+          id: `cap:${cls}:${cap.side}:${cap.t}${cap.id ? `:${cap.id}` : ''}`,
           group: `cap:${cls}`,
           element: 'bridges',
           label: `${BRIDGE_LABEL[cls]} : ${capText(cls, cap)} (partout)`,
           qty: L,
           unit: 'm',
           priceKey: capPriceKey(cap),
-          priceLabel: fill ? 'Remplissage du canal de rive en PIR (par m)' : `Capot PIR ${cap.t} mm${cap.side === 'both' ? ' + canal' : ''} posé (par m)`,
+          priceLabel: fill ? `Remplissage du canal de rive en ${cap.name ?? 'PIR'} (par m)` : `Capot ${cap.name ?? 'PIR'} ${cap.t} mm${cap.side === 'both' ? ' + canal' : ''} posé (par m)`,
           change: withCap(cls, cap),
         });
       }
@@ -138,6 +140,34 @@ export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: St
         priceKey: `roof-panel-${t}`,
         priceLabel: `Supplément panneau de toiture ${t} mm (par m²)`,
         change: (x) => ({ ...x, build: { ...x.build, roof: { ...x.build.roof, panel: { ...x.build.roof.panel, t, name: `Panneau sandwich ${t}` } } } }),
+      });
+    }
+    // plafond isolé sous les gîtes (ferme le plénum : la pièce ne voit plus la rive) ; isolant par-dessus, rive comprise
+    for (const t of [40, 60]) {
+      if ((s.build.roof.below ?? []).some((l) => l.material === 'PIR-022' && l.t >= t)) continue;
+      out.push({
+        id: `ceiling:${t}`,
+        group: 'ceiling',
+        element: 'roof',
+        label: `Plafond isolé sous les gîtes : PIR ${t} mm (la pièce ne voit plus la rive)`,
+        qty: area('roof'),
+        unit: 'm²',
+        priceKey: `ceiling-${t}`,
+        priceLabel: `Plafond isolé PIR ${t} mm (par m²)`,
+        change: (x) => ({ ...x, build: { ...x.build, roof: { ...x.build.roof, below: [pirBuild(t, `PIR ${t} mm sous les gîtes`), ...(x.build.roof.below ?? [])] } } }),
+      });
+    }
+    for (const t of [60, 100]) {
+      out.push({
+        id: `roof-above:${t}`,
+        group: 'roof-above',
+        element: 'roof',
+        label: `Isolant PIR ${t} mm par-dessus la toiture (rive comprise)`,
+        qty: area('roof'),
+        unit: 'm²',
+        priceKey: `roof-above-${t}`,
+        priceLabel: `Isolant par-dessus la toiture PIR ${t} mm (par m²)`,
+        change: (x) => ({ ...x, build: { ...x.build, roof: { ...x.build.roof, above: [...(x.build.roof.above ?? []), pirBuild(t, `PIR ${t} mm par-dessus`)] } } }),
       });
     }
   }
@@ -302,25 +332,34 @@ export interface MouldRescue {
 export function rescueMould(env: Envelope, s0: ThermalStudySettings, lib: ThermalLibrary, cache: DetailCache, onProgress?: (f: number) => void): { settings: ThermalStudySettings; result: StudyResult; rescue: MouldRescue } {
   const run = (s: ThermalStudySettings) => runThermalStudy(env, s, lib, { cache, points: false });
   const risky = (r: StudyResult) => new Set(r.locations.filter((l) => l.mould && !l.mould.ok).map((l) => l.id));
+  // manque de facteur de température sur les endroits à risque (0 = tous passent) : progrès même sans régler un endroit
+  const deficit = (r: StudyResult) => r.locations.reduce((a, l) => (l.mould && !l.mould.ok ? a + Math.max(0, Math.max(l.mould.fMin, l.mould.fDew) - (l.fRsi ?? 0)) : a), 0);
+  const first = run(s0);
+  const start = risky(first);
   let s = s0;
-  let cur = run(s);
+  let cur = first;
   const steps: MouldRescue['steps'] = [];
   const used = new Set<string>();
   for (let round = 0; round < 4; round++) {
     const bad = risky(cur);
     if (!bad.size) break;
-    // les capots ont déjà été essayés endroit par endroit : les autres solutions seulement
-    const cands = leverCandidates(env, s, cur, lib).filter((l) => l.element !== 'bridges' && !used.has(l.group));
-    let best: { l: Lever; r: StudyResult; fixed: number; net: number; dH: number } | undefined;
+    const d0 = deficit(cur);
+    // les capots du catalogue ont déjà été essayés endroit par endroit : les autres solutions, et des solutions ciblées
+    const cands = [...leverCandidates(env, s, cur, lib).filter((l) => l.element !== 'bridges'), ...rescueCandidates(env, s, cur)].filter((l) => !used.has(l.group));
+    let best: { l: Lever; r: StudyResult; fixed: number; net: number; gain: number; dH: number } | undefined;
     cands.forEach((l, i) => {
       const r = run(applyLever(s, l));
       onProgress?.((round + (i + 1) / cands.length) / 4);
       const after = risky(r);
       const fixed = [...bad].filter((id) => !after.has(id)).length;
-      const net = fixed - [...after].filter((id) => !bad.has(id)).length;
-      const dH = (cur.H ?? NaN) - (r.H ?? NaN);
-      if (net <= 0) return;
-      if (!best || net > best.net || (net === best.net && (Number.isFinite(dH) ? dH : -Infinity) > best.dH)) best = { l, r, fixed, net, dH: Number.isFinite(dH) ? dH : -Infinity };
+      const created = [...after].filter((id) => !bad.has(id)).length;
+      const net = fixed - created;
+      const gain = d0 - deficit(r);
+      const dH = Number.isFinite((cur.H ?? NaN) - (r.H ?? NaN)) ? (cur.H as number) - (r.H as number) : -Infinity;
+      // un levier qui ne règle encore aucun endroit compte s'il rapproche nettement les endroits du seuil (combinaison)
+      if (created > 0 || (net <= 0 && gain < 0.02)) return;
+      const better = !best || net > best.net || (net === best.net && (gain > best.gain + 1e-9 || (Math.abs(gain - best.gain) <= 1e-9 && dH > best.dH)));
+      if (better) best = { l, r, fixed, net, gain, dH };
     });
     if (!best) break;
     const b = best as { l: Lever; r: StudyResult; fixed: number };
@@ -329,8 +368,56 @@ export function rescueMould(env: Envelope, s0: ThermalStudySettings, lib: Therma
     used.add(b.l.group);
     steps.push({ id: b.l.id, label: b.l.label, fixed: b.fixed });
   }
+  // rien de réglé au bout du compte : on ne change rien
+  if (risky(cur).size >= start.size) return { settings: s0, result: first, rescue: { steps: [], left: first.locations.filter((l) => l.mould && !l.mould.ok).map((l) => ({ id: l.id, label: l.label })) } };
   const left = cur.locations.filter((l) => l.mould && !l.mould.ok).map((l) => ({ id: l.id, label: l.label }));
   return { settings: s, result: cur, rescue: { steps, left } };
+}
+
+/**
+ * Solutions ciblées sur les endroits encore humides (en plus des leviers de « Solutions », dont le plafond isolé sous
+ * les gîtes et l'isolant par-dessus la toiture) : isolant continu plus épais sous le plancher, capots plus épais
+ * seulement à ces endroits.
+ */
+export function rescueCandidates(env: Envelope, s: ThermalStudySettings, base: StudyResult): Lever[] {
+  const risky = base.locations.filter((l) => l.mould && !l.mould.ok);
+  const cls = new Set(risky.map((l) => l.cls));
+  const out: Lever[] = [];
+  const floorA = s.overrides.areas?.floor ?? env.totals.floor;
+  if (!s.locks.floor && (cls.has('floor-edge') || cls.has('floor-junction'))) {
+    for (const t of [100, 120]) {
+      if ((s.build.floor.under?.t ?? 0) >= t) continue;
+      out.push({
+        id: `rescue:under:${t}`,
+        group: 'rescue-under',
+        element: 'floor',
+        label: `Isolant continu sous le plancher : PIR ${t} mm`,
+        qty: floorA,
+        unit: 'm²',
+        priceKey: `under-${t}`,
+        priceLabel: `Isolant sous le plancher PIR ${t} mm (par m²)`,
+        change: (x) => ({ ...x, build: { ...x.build, floor: { ...x.build.floor, under: pirBuild(t, `PIR ${t} mm sous le plancher`) } } }),
+      });
+    }
+  }
+  if (!s.locks.bridges)
+    for (const c of cls)
+      for (const t of [80, 100]) {
+        const cap: Cap = { t, side: 'inside', lambda: PIR, overlap: 50 };
+        const here = risky.filter((l) => l.cls === c);
+        out.push({
+          id: `rescue:cap:${c}:${t}`,
+          group: `rescue-cap-${c}`,
+          element: 'bridges',
+          label: `${BRIDGE_LABEL[c]} : capot PIR ${t} mm intérieur aux ${here.length} endroit${here.length > 1 ? 's' : ''} à risque`,
+          qty: here.reduce((a, l) => a + l.length, 0),
+          unit: 'm',
+          priceKey: `cap-${t}`,
+          priceLabel: `Capot PIR ${t} mm (par m)`,
+          change: (x) => setCapsAt(x, here.map((l) => ({ cls: l.cls, id: l.id, cap }))),
+        });
+      }
+  return out;
 }
 
 /** Pose automatique des capots, puis — s'il reste des endroits où aucun capot ne suffit — les autres solutions. */

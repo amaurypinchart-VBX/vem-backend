@@ -184,8 +184,37 @@ check('réisolé par l’extérieur : PIR 60 mm par défaut', (await page.getByT
 check('jonction entre niveaux comptée (quantités)', num(await page.getByTestId('quantities').locator('tr', { hasText: 'Jonctions entre niveaux' }).locator('td').nth(1).textContent()) > 0);
 const wallArea = num(await page.getByTestId('quantities').locator('tr', { hasText: 'Murs' }).locator('td').nth(1).textContent());
 check(`murs extérieurs lus dans le modèle : ${wallArea} m²`, wallArea > 10);
+// plan cliquable : une box (usage, numéro dans tous les plans), un mur extérieur (ce qu'il y a derrière)
+const boxId = (await page.locator('[data-testid^="plan-box-"]').first().getAttribute('data-testid')).replace('plan-box-', '');
+await page.getByTestId(`plan-box-${boxId}`).dispatchEvent('click');
+await page.getByTestId('plan-pick-box').waitFor();
+await page.getByTestId('plan-pick-use').selectOption('couloir');
+check('clic sur une box : usage « couloir » choisi sur le plan', (await page.getByTestId(`zone-${boxId}-use`).inputValue()) === 'couloir');
+await page.getByTestId('plan-pick-number').fill('42');
+await page.getByTestId('plan-pick-renumber').click();
+await page.getByTestId('plan-pick-note').waitFor();
+await page.waitForFunction(() => document.querySelector('[data-testid="thermal-plan"]')?.textContent?.includes('VBX-42'), null, { timeout: 15000 });
+check(`numéro changé depuis l’étude : « ${(await page.getByTestId('plan-pick-note').textContent()).slice(0, 60)} »`, /VBX-42/.test(await page.getByTestId('plan-pick-note').textContent()));
+await page.getByTestId('plan-pick-number').fill(boxId);
+await page.getByTestId('plan-pick-renumber').click();
+await page.waitForFunction((id) => document.querySelector('[data-testid="thermal-plan"]')?.textContent?.includes(id), boxId, { timeout: 15000 });
+await page.getByTestId('plan-pick-use').selectOption('bureau');
+const sideEl = page.locator('[data-testid^="plan-side-"]').first();
+const sideTid = await sideEl.getAttribute('data-testid');
+await sideEl.dispatchEvent('click');
+await page.getByTestId('plan-pick-side').waitFor();
+await page.getByTestId('plan-pick-side-exposure').selectOption('heated');
+check('clic sur un mur extérieur : « bâtiment chauffé » derrière', (await page.getByTestId(sideTid).getAttribute('data-exposure')) === 'heated');
+await page.getByTestId('thermal-plan').screenshot({ path: SHOTS + 'thermal-plan-pick.png' });
+await page.getByTestId('plan-pick-side-exposure').selectOption('outside');
+await page.getByTestId('plan-pick-close').click();
 await page.waitForTimeout(800);
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+// le verdict dit pourquoi
+await page.getByTestId('thermal-headline').click();
+await page.getByTestId('thermal-why').waitFor();
+check(`verdict expliqué : « ${(await page.getByTestId('thermal-why').textContent()).slice(0, 80)}… »`, /objectif|risque|vérifier|manque/.test(await page.getByTestId('thermal-why').textContent()));
+await page.getByTestId('thermal-headline').click();
 const headline1 = await page.getByTestId('thermal-headline').textContent();
 const u1m = num(headline1.match(/U moyen ([\d,]+)/)[1]);
 check(`U moyen calculé : ${u1m} W/m²K (objectif 0,20 par défaut)`, u1m > 0.1 && u1m < 3);
@@ -221,7 +250,7 @@ await page.getByTestId('vapour-card').screenshot({ path: SHOTS + 'thermal-vapour
 check('contrôle de moisissure par rapport aux douches', (await page.getByTestId('bridges-card').textContent()).includes('fRsi'));
 check('porte conseillée / nécessaire affichée', (await page.getByTestId('door-needed').count()) === 1);
 // un capot PIR 60 mm intérieur sur les angles sortants : le U moyen baisse
-await page.getByTestId('cap-corner-out').selectOption('inside:60');
+await page.getByTestId('cap-corner-out').selectOption('inside:60:PIR-022:0.022:50');
 await page.waitForTimeout(800);
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
 const u2m = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
@@ -240,6 +269,19 @@ await page.getByTestId(`element-${elId}-t`).fill('3');
 await page.waitForFunction((id) => /\d/.test(document.querySelector(`[data-testid="element-${id}-chi"]`)?.textContent ?? ''), elId, { timeout: 180000 });
 check(`traversée : χ = ${await page.getByTestId(`element-${elId}-chi`).textContent()} W/K (3D)`, num(await page.getByTestId(`element-${elId}-chi`).textContent()) > 0);
 await page.getByTestId(`element-${elId}-del`).click();
+// toiture par couches : un plafond sous les gîtes ajouté, U de la toiture recalculé
+await page.getByTestId('roof-editor').waitFor();
+const uRoof0 = num((await page.getByTestId('roof-editor').textContent()).match(/U = ([\d,]+)/)[1]);
+await page.getByTestId('roof-below-add').click();
+await page.getByTestId('roof-below-0-material').selectOption('PIR-022');
+await page.getByTestId('roof-below-0-t').fill('40');
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+const uRoof1 = num((await page.getByTestId('roof-editor').textContent()).match(/U = ([\d,]+)/)[1]);
+check(`plafond PIR 40 sous les gîtes : U toiture ${uRoof0} → ${uRoof1}`, uRoof1 < uRoof0);
+check('plancher par couches : solives, isolant dessous, couches sous le plancher', (await page.getByTestId('floor-joist-shape').count()) === 1 && (await page.getByTestId('floor-below-add').count()) === 1);
+await page.getByTestId('roof-below-0-del').click();
+await page.waitForTimeout(500);
 // T9 : paroi composée (ossature KVH 60 × 140, laine de roche, pare-vapeur…) dessinée dans les détails
 check('coupe du mur courant dessinée (panneau QuadCore)', (await page.getByTestId('wall-section').count()) === 1);
 await page.getByTestId('wall-compose').click();
@@ -290,6 +332,22 @@ check('détail : la paroi dépasse de 60 mm devant les poteaux', /dépasse de 60
 await page.screenshot({ path: SHOTS + 'thermal-wall-detail-out60.png' });
 await page.getByTestId('detail-close').click();
 await page.getByTestId('wall-pose-flush').check();
+// lattage + bardage posés par l'extérieur, tout autour (devant les poteaux et les rives)
+await page.getByTestId('wall-compose-edit').click();
+await page.getByTestId('wall-composer').waitFor();
+const nL = await page.locator('[data-testid^="wc-layer-"][data-testid$="-kind"]').count();
+await page.getByTestId(`wc-layer-${nL - 2}-outside`).check();
+await page.getByTestId('wc-outside-note').waitFor();
+check(`couches ${nL - 1} et ${nL} par l’extérieur, tout autour`, /tout autour/.test(await page.getByTestId('wc-outside-note').textContent()));
+await page.getByTestId('wc-use').click();
+await page.getByTestId('wall-pose-layers').waitFor({ timeout: 30000 });
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+await page.getByTestId('bridge-detail-box-junction').click();
+await page.getByTestId('detail-results').waitFor({ timeout: 60000 });
+check('jonction de box : le bardage passe devant les poteaux', /devant les poteaux/.test(await page.getByTestId('detail-note').textContent()) && /remonte|devant les rives|rives/.test(await page.getByTestId('detail-note').textContent()));
+await page.screenshot({ path: SHOTS + 'thermal-wall-outside.png' });
+await page.getByTestId('detail-close').click();
 await page.getByTestId('wall-construction').selectOption('MUR-QUADCORE-100');
 await page.waitForTimeout(800);
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
@@ -352,6 +410,27 @@ await dl3.saveAs(SHOTS + 'capots-thermiques.json');
 const skp = JSON.parse((await import('node:fs')).readFileSync(SHOTS + 'capots-thermiques.json', 'utf8'));
 const skpBoxes = skp.caps.reduce((a, c) => a + c.boxes.length, 0);
 check(`fichier SketchUp des capots : ${skp.caps.length} endroits, ${skpBoxes} blocs, codes ${skp.codes.map((c) => c.code).join(' ')}`, skp.format === 'vem-capots-thermiques' && skp.caps.length >= 1 && skpBoxes >= skp.caps.length && skp.codes.length === (await page.locator('[data-testid^="caps-code-C"]').count()));
+// mes capots : laine de roche 60 mm, posée partout sur un type ; puis retirée
+await page.getByTestId('my-caps-card').waitFor();
+await page.getByTestId('my-cap-add').click();
+await page.getByTestId('my-cap-0').waitFor();
+check('capot de l’étude ajouté (produit, épaisseur, côté)', (await page.getByTestId('my-cap-0-material').inputValue()).length > 0 && (await page.getByTestId('my-cap-0-t').inputValue()) === '60');
+const firstCls = await page.getByTestId('my-cap-pose-class').locator('option').nth(1).getAttribute('value');
+await page.getByTestId('my-cap-pose-class').selectOption(firstCls);
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 180000 });
+await page.waitForFunction(() => /endroit/.test(document.querySelector('[data-testid="my-cap-0"]')?.textContent ?? ''), null, { timeout: 60000 });
+check(`mon capot posé sur « ${firstCls} » : ${await page.getByTestId('my-cap-0').locator('td').nth(5).textContent()}`, true);
+await page.getByTestId('my-caps-card').screenshot({ path: SHOTS + 'thermal-my-caps.png' });
+await page.getByTestId('my-cap-0-del').click();
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 180000 });
+check('mon capot retiré', (await page.getByTestId('my-cap-0').count()) === 0);
+// formes dessinées : le détail d'un type s'ouvre avec « Garder ces formes »
+await page.locator('[data-testid^="shapes-draw-"]').first().click();
+await page.getByTestId('shapes-footer').waitFor({ timeout: 60000 });
+check('formes dessinées : bouton « Garder mes formes » (désactivé tant que rien n’est dessiné)', await page.getByTestId('shapes-apply').isDisabled());
+await page.getByTestId('detail-close').click();
 // bilan
 await page.getByTestId('thermal-step-bilan').click();
 check('bilan : ce qui pèse le plus', (await page.getByTestId('pareto').locator('tr').count()) >= 4);

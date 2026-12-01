@@ -83,10 +83,11 @@ export function vapourElements(
       });
     out.push({ element: 'wall', name: c.name, layers, rsi: r.rsi, rse: r.rse });
   }
-  const roof = [b(build.roof.ins), b(build.roof.panel), ...(build.roof.membrane ? [b(build.roof.membrane)] : [])];
+  // de l'intérieur vers l'extérieur : plafond sous les gîtes (dernière couche = la plus basse), isolant, panneau, couches en plus, membrane
+  const roof = [...[...(build.roof.below ?? [])].reverse().map(b), b(build.roof.ins), b(build.roof.panel), ...(build.roof.above ?? []).map(b), ...(build.roof.membrane ? [b(build.roof.membrane)] : [])];
   out.push({ element: 'roof', name: 'Toiture', layers: roof, rsi: RS.si.up, rse: RS.se });
   const fl = build.floor;
-  const floor = [...(fl.finish ? [b(fl.finish)] : []), b(fl.board), b(fl.ins), ...(fl.under ? [b(fl.under)] : [])];
+  const floor = [...(fl.finish ? [b(fl.finish)] : []), ...[...(fl.above ?? [])].reverse().map(b), b(fl.board), b(fl.ins), ...(fl.under ? [b(fl.under)] : []), ...(fl.below ?? []).map(b)];
   out.push({ element: 'floor', name: 'Plancher', layers: floor, rsi: RS.si.down, rse: RS.se });
   return out;
   function b(l: BuildLayer) {

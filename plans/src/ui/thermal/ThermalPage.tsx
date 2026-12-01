@@ -30,7 +30,7 @@ import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
 import { ClimateSearchLine, VapourCard } from './VapourCard';
 import { ElementsCard } from './ElementsCard';
-import { SidesCard } from './SidesCard';
+import { SideControls, SidesCard } from './SidesCard';
 import { WallTrialCard } from './WallTrialCard';
 import { useWallAi } from './wallAi';
 import type { ClimateSearchState } from './VapourCard';
@@ -49,6 +49,7 @@ import { useThermalLibrary } from './useThermalLibrary';
 import type { ThermalLibrary } from '../../thermal/library/merge';
 import { DetailEditor } from './DetailEditor';
 import { MyCapsCard } from './MyCapsCard';
+import { FloorEditor, RoofEditor } from './RoofFloorEditor';
 import { Records } from './ConstructionsPanel';
 
 type Step = 'envelope' | 'parts' | 'caps' | 'bilan' | 'solutions' | 'report';
@@ -63,6 +64,7 @@ const STEPS: Array<[Step, string]> = [
 const USE_COLOR: Record<UseKey, string> = {
   bureau: '#3b82f6',
   reunion: '#6366f1',
+  couloir: '#84cc16',
   vestiaire: '#14b8a6',
   douche: '#06b6d4',
   sport: '#f59e0b',
@@ -94,6 +96,10 @@ interface Props {
   model?: ModelVersion;
   active: boolean;
   framesVersion: number;
+  /** numéros affichés des Viewbox (renumérotées dans l'app) */
+  moduleLabels?: Record<string, string>;
+  /** donne un nouveau numéro à une Viewbox (toutes les planches suivent) ; rend le message à afficher */
+  onRenumber?: (moduleId: string, input: string) => string;
 }
 
 /** Réglages enregistrés relus (champs inconnus ignorés, valeurs par défaut sinon). */
@@ -104,7 +110,7 @@ function loadSettings(raw: Record<string, unknown> | undefined): ThermalStudySet
   return { ...d, ...r, build: r.build ? upgradeBuild(r.build) : d.build, door: { ...d.door, ...(r.door ?? {}) }, climate: { ...d.climate, ...(r.climate ?? {}) }, target: { ...d.target, ...(r.target ?? {}) }, overrides: r.overrides ?? {}, locks: r.locks ?? {}, prices: r.prices ?? {}, caps: r.caps ?? {}, capsAt: r.capsAt ?? {}, zones: r.zones ?? {} };
 }
 
-export function ThermalPage({ scene, model, active, framesVersion }: Props) {
+export function ThermalPage({ scene, model, active, framesVersion, moduleLabels, onRenumber }: Props) {
   const state = useThermalLibrary();
   const { lib } = state;
   const [step, setStep] = useState<Step>('envelope');
@@ -129,6 +135,8 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
   const [autoRes, setAutoRes] = useState<(AutoCapsResult & { rescue?: MouldRescue }) | null>(null);
   // réglages d'avant « Capoter là où il y a un risque » (bouton « ↩ Annuler »)
   const [capsUndo, setCapsUndo] = useState<ThermalStudySettings | null>(null);
+  // box ou côté cliqué sur le plan de l'étape 1
+  const [pick, setPick] = useState<PlanPick | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const firstSave = useRef(true);
 
@@ -361,7 +369,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
           ))}
         </nav>
         <div style={{ flex: 1 }} />
-        {result && <Headline r={result} target={settings.target.value} busy={busy} />}
+        {result && <Headline r={result} target={settings.target.value} busy={busy} onGo={setStep} />}
         <span className="hint">{saved}</span>
       </div>
       {error && <div className="error-box" style={{ marginBottom: 8 }}>{error}</div>}
@@ -373,7 +381,8 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
               <h2>Ce que l’app a compris du modèle</h2>
             </div>
             <div className="card-body">
-              <EnvelopePlan env={env} topology={topology} zones={settings.zones} />
+              <EnvelopePlan env={env} topology={topology} zones={settings.zones} labels={moduleLabels} sides={settings.sides} pick={pick} onPick={setPick} />
+              {pick && <PlanPickPanel pick={pick} env={env} topology={topology} settings={settings} set={set} lib={lib} labels={moduleLabels} onRenumber={onRenumber} setZone={setZone} onClose={() => setPick(null)} />}
               <FacadesView env={env} />
               <div className="hint" style={{ marginTop: 6 }}>
                 {env.counts.modules} box chauffées · {env.counts.levels} niveau(x) · {env.counts.facadeJunctions} jonctions de box en façade · {env.counts.outerCorners} angles sortants ·{' '}
@@ -411,7 +420,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
                       <tr key={m.id}>
                         <td>
                           <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: USE_COLOR[c.use], marginRight: 4 }} />
-                          {m.id}
+                          {moduleLabels?.[m.id] ?? m.id}
                         </td>
                         <td>
                           <select value={c.use} onChange={(e) => setZone(m.id, { use: e.target.value as UseKey, theta: undefined, rh: undefined })} data-testid={`zone-${m.id}-use`}>
@@ -570,16 +579,81 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
   );
 }
 
-function Headline({ r, target, busy }: { r: StudyResult; target: number; busy: boolean }) {
+/**
+ * Verdict en tête de l'étude ; un clic dit pourquoi (A. Pinchart 01.12.2026 : « je ne sais pas changer le fait que ce
+ * soit incomplet ») : ce qui manque et où le régler, l'objectif, les endroits à risque, ce qui est à vérifier.
+ */
+function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; busy: boolean; onGo: (s: Step) => void }) {
+  const [open, setOpen] = useState(false);
+  const risky = r.locations.filter((l) => l.mould && !l.mould.ok).length;
   return (
-    <span className={`badge ${r.verdict === 'ok' ? 'ok' : r.verdict === 'limit' ? 'orange' : 'ko'}`} style={{ fontSize: 13, padding: '4px 10px' }} data-testid="thermal-headline">
-      U moyen {n2(r.Umean, 3)} / objectif {n2(target, 2)} W/m²K · {VERDICT_LABEL[r.verdict]}
-      {busy ? ' · calcul…' : ''}
+    <span style={{ position: 'relative' }}>
+      <button className={`badge ${r.verdict === 'ok' ? 'ok' : r.verdict === 'limit' ? 'orange' : 'ko'}`} style={{ fontSize: 13, padding: '4px 10px', cursor: 'pointer', border: 'none' }} onClick={() => setOpen((o) => !o)} data-testid="thermal-headline" title="Pourquoi ?">
+        U moyen {n2(r.Umean, 3)} / objectif {n2(target, 2)} W/m²K · {VERDICT_LABEL[r.verdict]}
+        {busy ? ' · calcul…' : ''} ▾
+      </button>
+      {open && (
+        <div className="card" style={{ position: 'absolute', right: 0, top: '110%', zIndex: 30, width: 460, maxHeight: 420, overflow: 'auto' }} data-testid="thermal-why">
+          <div className="card-body">
+            {r.missing.length > 0 && (
+              <>
+                <b>Incomplet — il manque :</b>
+                <ul style={{ margin: '4px 0 8px 18px' }}>
+                  {r.missing.map((m) => (
+                    <li key={m}>{m}</li>
+                  ))}
+                </ul>
+                <button className="btn small" onClick={() => onGo('parts')}>
+                  Aller à l’étape 2
+                </button>
+              </>
+            )}
+            {r.Umean !== undefined && r.Umean > target + 1e-9 && (
+              <div style={{ marginTop: 6 }}>
+                U moyen {n2(r.Umean, 3)} &gt; objectif {n2(target, 2)} W/m²K.{' '}
+                <button className="btn small" onClick={() => onGo('solutions')}>
+                  Voir les solutions
+                </button>
+              </div>
+            )}
+            {risky > 0 && (
+              <div style={{ marginTop: 6 }}>
+                {risky} endroit{risky > 1 ? 's' : ''} avec risque de moisissure / condensation (ne rend pas l’étude incomplète).{' '}
+                <button className="btn small" onClick={() => onGo('caps')}>
+                  Étape 3 Capots
+                </button>
+              </div>
+            )}
+            {r.toVerify.length > 0 && (
+              <div className="hint" style={{ marginTop: 6 }}>
+                {r.toVerify.length} valeur{r.toVerify.length > 1 ? 's' : ''} à vérifier (rendent le verdict « limite » au mieux) — liste à l’étape 4 Bilan.
+              </div>
+            )}
+            {!r.missing.length && r.verdict === 'ok' && <div>Objectif atteint, rien ne manque.</div>}
+          </div>
+        </div>
+      )}
     </span>
   );
 }
 
-function EnvelopePlan({ env, topology, zones }: { env: Envelope; topology: ReturnType<typeof buildTopology>; zones: Record<string, ZoneSetting> }) {
+function EnvelopePlan({
+  env,
+  topology,
+  zones,
+  labels,
+  sides,
+  pick,
+  onPick,
+}: {
+  env: Envelope;
+  topology: ReturnType<typeof buildTopology>;
+  zones: Record<string, ZoneSetting>;
+  labels?: Record<string, string>;
+  sides?: ThermalStudySettings['sides'];
+  pick?: PlanPick | null;
+  onPick?: (p: PlanPick | null) => void;
+}) {
   const pts = topology.modules.flatMap((m) => m.outline);
   if (!pts.length) return <div className="hint">Aucune Viewbox dans le modèle.</div>;
   const x0 = Math.min(...pts.map((p) => p[0])) - 1500;
@@ -599,16 +673,40 @@ function EnvelopePlan({ env, topology, zones }: { env: Envelope; topology: Retur
         const c = m.outline.reduce((a, p) => [a[0] + p[0] / m.outline.length, a[1] + p[1] / m.outline.length], [0, 0]);
         return (
           <g key={m.id}>
-            <polygon points={m.outline.map((p) => p.join(',')).join(' ')} fill={heated ? USE_COLOR[z.use] : '#334155'} fillOpacity={heated ? 0.35 : 0.2} stroke="#475569" strokeWidth={sw} strokeDasharray={heated ? undefined : `${sw * 4} ${sw * 3}`} />
-            <text x={c[0]} y={c[1]} fontSize={Math.max(W, H) / 60} fill="#e2e8f0" textAnchor="middle" dominantBaseline="middle">
-              {m.id}
+            <polygon
+              points={m.outline.map((p) => p.join(',')).join(' ')}
+              fill={heated ? USE_COLOR[z.use] : '#334155'}
+              fillOpacity={heated ? 0.35 : 0.2}
+              stroke={pick?.kind === 'box' && pick.id === m.id ? '#facc15' : '#475569'}
+              strokeWidth={pick?.kind === 'box' && pick.id === m.id ? sw * 4 : sw}
+              strokeDasharray={heated ? undefined : `${sw * 4} ${sw * 3}`}
+              style={{ cursor: onPick ? 'pointer' : undefined }}
+              onClick={() => onPick?.({ kind: 'box', id: m.id })}
+              data-testid={`plan-box-${m.id}`}
+            />
+            <text x={c[0]} y={c[1]} fontSize={Math.max(W, H) / 60} fill="#e2e8f0" textAnchor="middle" dominantBaseline="middle" style={{ pointerEvents: 'none' }}>
+              {labels?.[m.id] ?? m.id}
             </text>
           </g>
         );
       })}
       {facadeStrips(env.facades, sw * 3).map((st) => (
-        <line key={st.key} x1={st.p0[0]} y1={st.p0[1]} x2={st.p1[0]} y2={st.p1[1]} stroke={st.color} strokeWidth={sw * 4} strokeDasharray={st.kind === 'ouvert' ? `${sw * 5} ${sw * 3}` : undefined} data-facade={st.kind} />
+        <line key={st.key} x1={st.p0[0]} y1={st.p0[1]} x2={st.p1[0]} y2={st.p1[1]} stroke={st.color} strokeWidth={sw * 4} strokeDasharray={st.kind === 'ouvert' ? `${sw * 5} ${sw * 3}` : undefined} data-facade={st.kind} style={{ pointerEvents: 'none' }} />
       ))}
+      {/* côtés extérieurs cliquables : ce qu'il y a derrière (dehors / bâtiment chauffé / local non chauffé) */}
+      {env.facades.map((f) => {
+        const ex = sides?.[f.id]?.exposure;
+        const sel = pick?.kind === 'side' && pick.id === f.id;
+        const o = sw * 10;
+        const a: [number, number] = [f.a[0] + f.normal[0] * o, f.a[1] + f.normal[1] * o];
+        const b: [number, number] = [f.b[0] + f.normal[0] * o, f.b[1] + f.normal[1] * o];
+        return (
+          <g key={`side-${f.id}`}>
+            {(ex || sel) && <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={sel ? '#facc15' : ex === 'heated' ? '#22c55e' : '#f59e0b'} strokeWidth={sw * 3} strokeDasharray={sel ? undefined : `${sw * 6} ${sw * 3}`} style={{ pointerEvents: 'none' }} />}
+            <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="transparent" strokeWidth={sw * 14} style={{ cursor: onPick ? 'pointer' : undefined }} onClick={() => onPick?.({ kind: 'side', id: f.id })} data-testid={`plan-side-${f.id}`} data-exposure={ex ?? 'outside'} />
+          </g>
+        );
+      })}
       {runs.map((r) => (
         <text key={r.letter} x={r.mid[0] + r.normal[0] * sw * 22} y={r.mid[1] + r.normal[1] * sw * 22} fontSize={Math.max(W, H) / 45} fontWeight={700} fill="#f8fafc" textAnchor="middle" dominantBaseline="middle" data-testid={`facade-letter-${r.letter}`}>
           {r.letter}
@@ -957,31 +1055,8 @@ function BuildCard({
             />
           )}
         </div>
-        <div>
-          <b>Toiture</b> — U = {n2(result?.U.roof, 3)} W/m²K <span className="hint">(gîtes acier comprises, calcul 2D)</span>
-          <div className="row" style={{ marginTop: 4 }}>
-            PIR entre gîtes {num(b.roof.ins.t, (t) => setB((x) => ({ ...x, roof: { ...x.roof, ins: { ...x.roof.ins, t, name: `PIR ${t} mm` } } })), 'roof-ins')} mm
-          </div>
-          <div className="row" style={{ marginTop: 4 }}>
-            Panneau dessus {num(b.roof.panel.t, (t) => setB((x) => ({ ...x, roof: { ...x.roof, panel: { ...x.roof.panel, t, name: `Panneau sandwich ${t}` } } })), 'roof-panel')} mm · gîtes C{' '}
-            {b.roof.joist.b} × {b.roof.joist.h} × {b.roof.joist.t} tous les {num(b.roof.joist.spacing, (v) => setB((x) => ({ ...x, roof: { ...x.roof, joist: { ...x.roof.joist, spacing: v } } })), undefined, 80)} mm
-          </div>
-        </div>
-        <div>
-          <b>Plancher</b> — U = {n2(result?.U.floor, 3)} W/m²K <span className="hint">(solives acier comprises, calcul 2D, dessous à l’air extérieur)</span>
-          <div className="row" style={{ marginTop: 4 }}>
-            {b.floor.board.name} · PIR entre solives {num(b.floor.ins.t, (t) => setB((x) => ({ ...x, floor: { ...x.floor, ins: { ...x.floor.ins, t, name: `PIR ${t} mm` } } })), 'floor-ins')} mm
-          </div>
-          <div className="row" style={{ marginTop: 4 }}>
-            Solives {num(b.floor.joist.b, (v) => setB((x) => ({ ...x, floor: { ...x.floor, joist: { ...x.floor.joist, b: v } } })), undefined, 60)} ×{' '}
-            {num(b.floor.joist.h, (v) => setB((x) => ({ ...x, floor: { ...x.floor, joist: { ...x.floor.joist, h: v } } })), 'floor-joist-h', 60)} mm, entraxe{' '}
-            {num(b.floor.joist.spacing, (v) => setB((x) => ({ ...x, floor: { ...x.floor, joist: { ...x.floor.joist, spacing: v } } })), undefined, 80)} mm
-          </div>
-          <div className="row" style={{ marginTop: 4 }}>
-            PIR continu sous le plancher{' '}
-            {num(b.floor.under?.t ?? 0, (t) => setB((x) => ({ ...x, floor: { ...x.floor, under: t > 0 ? { t, lambda: 0.022, material: 'PIR-022', name: `PIR ${t} mm sous le plancher` } : undefined } })), 'floor-under')} mm
-          </div>
-        </div>
+        <RoofEditor b={b} setB={setB} lib={wlib} U={result?.U.roof} />
+        <FloorEditor b={b} setB={setB} lib={wlib} U={result?.U.floor} />
         <div className="hint" style={{ gridColumn: '1 / -1' }}>
           Rives {b.rim.name}, poteaux {b.post.b} × {b.post.b} × {b.post.t} vides, {b.postJoint.name.toLowerCase()} entre les poteaux de deux box. Source : {b.source.ref}.
         </div>
@@ -1450,8 +1525,18 @@ function LEVER_CHANGE(l: LeverResult, s: ThermalStudySettings): ((x: ThermalStud
   const parts = id.split(':');
   if (parts[0] === 'cap') {
     const cls = parts[1] as JunctionClass;
-    const cap: Cap = { side: parts[2] as Cap['side'], t: Number(parts[3]), lambda: 0.022, overlap: 50 };
+    // capot de l'étude (« Mes capots ») : retrouvé par son identifiant, avec son produit
+    const own = parts[4] ? s.customCaps?.find((c) => c.id === parts[4]) : undefined;
+    const cap: Cap = own ?? { side: parts[2] as Cap['side'], t: Number(parts[3]), lambda: 0.022, overlap: 50 };
     return (x) => setClassCap(x, cls, cap);
+  }
+  if (parts[0] === 'ceiling') {
+    const t = Number(parts[1]);
+    return (x) => ({ ...x, build: { ...x.build, roof: { ...x.build.roof, below: [{ t, lambda: 0.022, material: 'PIR-022', name: `PIR ${t} mm sous les gîtes` }, ...(x.build.roof.below ?? [])] } } });
+  }
+  if (parts[0] === 'roof-above') {
+    const t = Number(parts[1]);
+    return (x) => ({ ...x, build: { ...x.build, roof: { ...x.build.roof, above: [...(x.build.roof.above ?? []), { t, lambda: 0.022, material: 'PIR-022', name: `PIR ${t} mm par-dessus` }] } } });
   }
   if (parts[0] === 'lining') return (x) => ({ ...x, lining: { t: Number(parts[1]), lambda: 0.022 } });
   if (parts[0] === 'wall') return (x) => ({ ...x, wall: parts.slice(1).join(':'), sides: wallsEverywhere(x.sides) });
@@ -1492,6 +1577,145 @@ function ShapesFooter({ cls, draft, count, onApply }: { cls: JunctionClass; draf
             Dessine avec « Rectangle » (capot sur mesure, cale, plaque… ; matériau « Vide » pour enlever une pièce) : les formes sont posées sur tous les endroits de ce type et l’étude est recalculée. Elles se règlent ensuite (produit, épaisseur, ✕) à l’étape 3 « Capots ».
           </span>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Box ou côté extérieur cliqué sur le plan de l'étape 1. */
+type PlanPick = { kind: 'box'; id: string } | { kind: 'side'; id: string };
+
+/**
+ * Ce qu'on règle en cliquant sur le plan (A. Pinchart 01.12.2026 : « je préférerais cliquer sur l'unité, pour aussi
+ * permettre de changer de numéro — ça changerait pour tous les plans ; dire l'affectation de la box ; cliquer sur le mur
+ * extérieur et dire : là il y a un bâtiment chauffé ou non ou autre ») : une box = numéro (toutes les planches), usage,
+ * chauffée, θi / HR ; un côté = son mur et ce qu'il y a derrière (ou toute sa façade).
+ */
+function PlanPickPanel({
+  pick,
+  env,
+  topology,
+  settings,
+  set,
+  lib,
+  labels,
+  onRenumber,
+  setZone,
+  onClose,
+}: {
+  pick: PlanPick;
+  env: Envelope;
+  topology: ReturnType<typeof buildTopology>;
+  settings: ThermalStudySettings;
+  set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
+  lib: ThermalLibrary;
+  labels?: Record<string, string>;
+  onRenumber?: (moduleId: string, input: string) => string;
+  setZone: (id: string, patch: Partial<ZoneSetting>) => void;
+  onClose: () => void;
+}) {
+  const [num, setNum] = useState('');
+  const [note, setNote] = useState('');
+  const runs = useMemo(() => facadeRuns(env.facades), [env]);
+  useEffect(() => {
+    setNum('');
+    setNote('');
+  }, [pick.kind, pick.id]);
+  const box = (
+    <button className="btn small" onClick={onClose} data-testid="plan-pick-close">
+      ✕
+    </button>
+  );
+  if (pick.kind === 'box') {
+    const m = topology.modules.find((x) => x.id === pick.id);
+    if (!m) return null;
+    const z = settings.zones[m.id];
+    const c = zoneConditions(z);
+    const label = labels?.[m.id] ?? m.id;
+    return (
+      <div className="card" style={{ marginTop: 8, border: '1px solid #facc15' }} data-testid="plan-pick-box">
+        <div className="card-body">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <b>
+              Box {label}
+              {label !== m.id ? <span className="hint"> (SketchUp : {m.id})</span> : null}
+            </b>
+            {box}
+          </div>
+          {onRenumber && (
+            <div className="row" style={{ marginTop: 6, gap: 6 }}>
+              Numéro
+              <input
+                style={{ width: 90 }}
+                placeholder={label}
+                value={num}
+                onChange={(e) => setNum(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && num.trim()) setNote(onRenumber(m.id, num));
+                }}
+                data-testid="plan-pick-number"
+              />
+              <button className="btn small" disabled={!num.trim()} onClick={() => setNote(onRenumber(m.id, num))} data-testid="plan-pick-renumber">
+                Changer le numéro
+              </button>
+              <span className="hint">dans tous les plans (planches, vues) ; un numéro déjà pris = les deux box échangent</span>
+            </div>
+          )}
+          {note && (
+            <div className="hint" style={{ marginTop: 4 }} data-testid="plan-pick-note">
+              {note}
+            </div>
+          )}
+          <div className="row" style={{ marginTop: 6, gap: 10, flexWrap: 'wrap' }}>
+            <label className="row" style={{ gap: 6 }}>
+              Usage
+              <select value={c.use} onChange={(e) => setZone(m.id, { use: e.target.value as UseKey, theta: undefined, rh: undefined })} data-testid="plan-pick-use">
+                {ZONE_USES.map((u) => (
+                  <option key={u.key} value={u.key}>
+                    {u.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="row" style={{ gap: 6 }}>
+              <input type="checkbox" checked={z?.heated !== false} onChange={(e) => setZone(m.id, { heated: e.target.checked })} data-testid="plan-pick-heated" /> chauffée
+            </label>
+            <label className="row" style={{ gap: 6 }}>
+              θi <input type="number" style={{ width: 60 }} value={c.theta} onChange={(e) => setZone(m.id, { theta: Number(e.target.value) })} /> °C
+            </label>
+            <label className="row" style={{ gap: 6 }}>
+              HR <input type="number" style={{ width: 60 }} value={Math.round(c.rh * 100)} onChange={(e) => setZone(m.id, { rh: Number(e.target.value) / 100 })} /> %
+            </label>
+          </div>
+          <div className="hint" style={{ marginTop: 4 }}>Clique sur un mur extérieur du plan pour dire ce qu’il y a derrière.</div>
+        </div>
+      </div>
+    );
+  }
+  const f = env.facades.find((x) => x.id === pick.id);
+  if (!f) return null;
+  const run = runs.find((r) => r.sides.includes(f.id));
+  return (
+    <div className="card" style={{ marginTop: 8, border: '1px solid #facc15' }} data-testid="plan-pick-side">
+      <div className="card-body">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <b>
+            Mur extérieur — {labels?.[f.moduleId] ?? f.moduleId}, {f.kind === 'long' ? 'grand' : 'petit'} côté {f.label}
+            {run ? ` (façade ${run.letter})` : ''} · {fmtNumber(f.length / 1000, 2)} m
+          </b>
+          {box}
+        </div>
+        <div style={{ marginTop: 6 }}>
+          <span className="hint">Ce côté : </span>
+          <SideControls ids={[f.id]} settings={settings} set={set} lib={lib} testid="plan-pick-side" />
+        </div>
+        {run && run.sides.length > 1 && (
+          <div style={{ marginTop: 6 }}>
+            <span className="hint">Toute la façade {run.letter} ({run.sides.length} côtés) : </span>
+            <SideControls ids={run.sides} settings={settings} set={set} lib={lib} testid="plan-pick-run" />
+          </div>
+        )}
+        <div className="hint" style={{ marginTop: 4 }}>« Bâtiment chauffé et isolé » : plus de perte par ce mur ni ses ponts thermiques ; « local non chauffé / autre » : pertes × b (0,5 par défaut).</div>
       </div>
     </div>
   );

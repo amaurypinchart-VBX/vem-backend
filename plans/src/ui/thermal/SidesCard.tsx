@@ -11,26 +11,85 @@ import { facadeRuns } from '../../thermal/report/facades';
 
 type Exposure = 'outside' | NonNullable<SideSetting['exposure']>;
 
-export function SidesCard({ env, settings, set, lib }: { env: Envelope; settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; lib: ThermalLibrary }) {
-  const runs = useMemo(() => facadeRuns(env.facades), [env]);
+type SetS = (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
+
+/** Valeur commune d'un réglage sur plusieurs côtés (« mixed » quand ils diffèrent). */
+function commonOf<K extends keyof SideSetting>(settings: ThermalStudySettings, ids: string[], k: K): SideSetting[K] | 'mixed' | undefined {
+  const vals = [...new Set(ids.map((id) => JSON.stringify(settings.sides?.[id]?.[k] ?? null)))];
+  if (vals.length > 1) return 'mixed';
+  return JSON.parse(vals[0]) ?? undefined;
+}
+
+/** Applique un réglage à des côtés (un réglage vide retire le côté de `settings.sides`). */
+export function applySides(set: SetS, ids: string[], patch: Partial<SideSetting>) {
+  set((s) => {
+    const sides = { ...(s.sides ?? {}) };
+    for (const id of ids) {
+      const next: SideSetting = { ...(sides[id] ?? {}), ...patch };
+      for (const k of Object.keys(next) as Array<keyof SideSetting>) if (next[k] === undefined) delete next[k];
+      if (Object.keys(next).length) sides[id] = next;
+      else delete sides[id];
+    }
+    return { ...s, sides: Object.keys(sides).length ? sides : undefined };
+  });
+}
+
+/** Choix du mur et de ce qu'il y a derrière, pour un ou plusieurs côtés (tableau des façades, clic sur le plan). */
+export function SideControls({ ids, settings, set, lib, testid }: { ids: string[]; settings: ThermalStudySettings; set: SetS; lib: ThermalLibrary; testid: string }) {
   const walls = useMemo(() => [...studyLibrary(settings, lib).constructions.values()].filter((c) => c.element === 'wall'), [settings, lib]);
+  const w = commonOf(settings, ids, 'wall');
+  const ex = commonOf(settings, ids, 'exposure');
+  const b = commonOf(settings, ids, 'b');
+  const exposure: Exposure | 'mixed' = ex === 'mixed' ? 'mixed' : (ex ?? 'outside');
+  return (
+    <>
+      <select value={w === 'mixed' ? '#mixed' : (w ?? '')} onChange={(e) => e.target.value !== '#mixed' && applySides(set, ids, { wall: e.target.value || undefined })} style={{ maxWidth: 320 }} data-testid={`${testid}-wall`}>
+        {w === 'mixed' && <option value="#mixed">(plusieurs)</option>}
+        <option value="">comme l’étude ({walls.find((c) => c.key === settings.wall)?.name ?? settings.wall})</option>
+        {walls
+          .filter((c) => c.key !== settings.wall)
+          .map((c) => (
+            <option key={c.key} value={c.key}>
+              {c.name}
+            </option>
+          ))}
+      </select>{' '}
+      <select
+        value={exposure}
+        onChange={(e) => {
+          const v = e.target.value as Exposure | 'mixed';
+          if (v === 'mixed') return;
+          applySides(set, ids, { exposure: v === 'outside' ? undefined : v, b: v === 'unheated' ? (typeof b === 'number' ? b : B_UNHEATED_SIDE) : undefined });
+        }}
+        data-testid={`${testid}-exposure`}
+      >
+        {exposure === 'mixed' && <option value="mixed">(plusieurs)</option>}
+        <option value="outside">dehors</option>
+        <option value="heated">bâtiment chauffé et isolé (pas de perte)</option>
+        <option value="unheated">local non chauffé / autre (facteur b)</option>
+      </select>
+      {exposure === 'unheated' && (
+        <label className="hint" style={{ marginLeft: 6 }}>
+          b{' '}
+          <input
+            type="number"
+            min={0}
+            max={1}
+            step={0.05}
+            style={{ width: 60 }}
+            value={typeof b === 'number' ? b : B_UNHEATED_SIDE}
+            onChange={(e) => applySides(set, ids, { b: Math.min(1, Math.max(0, Number(e.target.value))) })}
+            data-testid={`${testid}-b`}
+          />
+        </label>
+      )}
+    </>
+  );
+}
+
+export function SidesCard({ env, settings, set, lib }: { env: Envelope; settings: ThermalStudySettings; set: SetS; lib: ThermalLibrary }) {
+  const runs = useMemo(() => facadeRuns(env.facades), [env]);
   if (!runs.length) return null;
-  const common = <K extends keyof SideSetting>(ids: string[], k: K): SideSetting[K] | 'mixed' | undefined => {
-    const vals = [...new Set(ids.map((id) => JSON.stringify(settings.sides?.[id]?.[k] ?? null)))];
-    if (vals.length > 1) return 'mixed';
-    return JSON.parse(vals[0]) ?? undefined;
-  };
-  const apply = (ids: string[], patch: Partial<SideSetting>) =>
-    set((s) => {
-      const sides = { ...(s.sides ?? {}) };
-      for (const id of ids) {
-        const next: SideSetting = { ...(sides[id] ?? {}), ...patch };
-        for (const k of Object.keys(next) as Array<keyof SideSetting>) if (next[k] === undefined) delete next[k];
-        if (Object.keys(next).length) sides[id] = next;
-        else delete sides[id];
-      }
-      return { ...s, sides: Object.keys(sides).length ? sides : undefined };
-    });
   return (
     <div style={{ marginTop: 10, padding: 8, border: '1px solid var(--line, #e5e7eb)', borderRadius: 6 }} data-testid="sides-card">
       <b>Murs façade par façade</b> <span className="hint">— le type de mur de chaque façade (lettres du plan) et ce qu’il y a derrière</span>
@@ -45,65 +104,18 @@ export function SidesCard({ env, settings, set, lib }: { env: Envelope; settings
           </tr>
         </thead>
         <tbody>
-          {runs.map((r) => {
-            const w = common(r.sides, 'wall');
-            const ex = common(r.sides, 'exposure');
-            const b = common(r.sides, 'b');
-            const exposure: Exposure | 'mixed' = ex === 'mixed' ? 'mixed' : (ex ?? 'outside');
-            return (
-              <tr key={r.letter} data-testid={`side-${r.letter}`}>
-                <td>
-                  <b>{r.letter}</b>
-                </td>
-                <td className="hint">{r.modules.join(', ')}</td>
-                <td style={{ textAlign: 'right' }}>{(r.length / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} m</td>
-                <td>
-                  <select value={w === 'mixed' ? '#mixed' : (w ?? '')} onChange={(e) => e.target.value !== '#mixed' && apply(r.sides, { wall: e.target.value || undefined })} style={{ maxWidth: 320 }} data-testid={`side-${r.letter}-wall`}>
-                    {w === 'mixed' && <option value="#mixed">(plusieurs)</option>}
-                    <option value="">comme l’étude ({walls.find((c) => c.key === settings.wall)?.name ?? settings.wall})</option>
-                    {walls
-                      .filter((c) => c.key !== settings.wall)
-                      .map((c) => (
-                        <option key={c.key} value={c.key}>
-                          {c.name}
-                        </option>
-                      ))}
-                  </select>
-                </td>
-                <td>
-                  <select
-                    value={exposure}
-                    onChange={(e) => {
-                      const v = e.target.value as Exposure | 'mixed';
-                      if (v === 'mixed') return;
-                      apply(r.sides, { exposure: v === 'outside' ? undefined : v, b: v === 'unheated' ? (typeof b === 'number' ? b : B_UNHEATED_SIDE) : undefined });
-                    }}
-                    data-testid={`side-${r.letter}-exposure`}
-                  >
-                    {exposure === 'mixed' && <option value="mixed">(plusieurs)</option>}
-                    <option value="outside">dehors</option>
-                    <option value="heated">bâtiment chauffé et isolé (pas de perte)</option>
-                    <option value="unheated">local non chauffé</option>
-                  </select>
-                  {exposure === 'unheated' && (
-                    <label className="hint" style={{ marginLeft: 6 }}>
-                      b{' '}
-                      <input
-                        type="number"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        style={{ width: 60 }}
-                        value={typeof b === 'number' ? b : B_UNHEATED_SIDE}
-                        onChange={(e) => apply(r.sides, { b: Math.min(1, Math.max(0, Number(e.target.value))) })}
-                        data-testid={`side-${r.letter}-b`}
-                      />
-                    </label>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
+          {runs.map((r) => (
+            <tr key={r.letter} data-testid={`side-${r.letter}`}>
+              <td>
+                <b>{r.letter}</b>
+              </td>
+              <td className="hint">{r.modules.join(', ')}</td>
+              <td style={{ textAlign: 'right' }}>{(r.length / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} m</td>
+              <td colSpan={2}>
+                <SideControls ids={r.sides} settings={settings} set={set} lib={lib} testid={`side-${r.letter}`} />
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
       <div className="hint" style={{ marginTop: 4 }}>

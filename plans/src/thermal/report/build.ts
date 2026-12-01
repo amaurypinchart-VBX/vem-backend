@@ -97,7 +97,7 @@ const HUM: Record<Lang, { ok: string; mould: string; dew: string }> = {
   de: { ok: 'kein Risiko', mould: 'Schimmel', dew: 'Tauwasser' },
 };
 
-const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel: (t: number, from: number) => string; door: (u: string) => string; glazing: (u: string) => string; under: (t: number) => string; lining: (t: number) => string }> = {
+const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel: (t: number, from: number) => string; door: (u: string) => string; glazing: (u: string) => string; under: (t: number) => string; lining: (t: number) => string; ceiling: (t: number) => string; roofAbove: (t: number) => string }> = {
   fr: {
     everywhere: 'partout',
     wall: (n) => `Murs en « ${n} »`,
@@ -106,6 +106,8 @@ const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel
     glazing: (u) => `Vitrages Uw ≤ ${u} W/m²K`,
     under: (t) => `Isolant continu sous le plancher : PIR ${t} mm`,
     lining: (t) => `Doublage intérieur des murs en PIR ${t} mm`,
+    ceiling: (t) => `Plafond isolé sous les gîtes : PIR ${t} mm`,
+    roofAbove: (t) => `Isolant PIR ${t} mm par-dessus la toiture (rive comprise)`,
   },
   en: {
     everywhere: 'everywhere',
@@ -115,6 +117,8 @@ const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel
     glazing: (u) => `Glazing Uw ≤ ${u} W/m²K`,
     under: (t) => `Continuous insulation under the floor: PIR ${t} mm`,
     lining: (t) => `Internal PIR wall lining ${t} mm`,
+    ceiling: (t) => `Insulated ceiling under the joists: PIR ${t} mm`,
+    roofAbove: (t) => `PIR ${t} mm on top of the roof (rim included)`,
   },
   de: {
     everywhere: 'überall',
@@ -124,13 +128,15 @@ const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel
     glazing: (u) => `Verglasungen Uw ≤ ${u} W/m²K`,
     under: (t) => `Durchgehende Dämmung unter dem Boden: PIR ${t} mm`,
     lining: (t) => `Innendämmung der Wände PIR ${t} mm`,
+    ceiling: (t) => `Gedämmte Decke unter den Pfetten: PIR ${t} mm`,
+    roofAbove: (t) => `PIR ${t} mm auf dem Dach (Randträger inbegriffen)`,
   },
 };
 
-const BUILD_WORDS: Record<Lang, { panel: string; tube: string; channel: string; joistC: string }> = {
-  fr: { panel: 'panneau sandwich', tube: 'tube', channel: 'C', joistC: 'acier' },
-  en: { panel: 'sandwich panel', tube: 'tube', channel: 'C', joistC: 'steel' },
-  de: { panel: 'Sandwichpaneel', tube: 'Rohr', channel: 'C', joistC: 'Stahl' },
+const BUILD_WORDS: Record<Lang, { panel: string; tube: string; channel: string; joistC: string; solid: string; ceiling: string; underAll: string }> = {
+  fr: { panel: 'panneau sandwich', tube: 'tube', channel: 'C', joistC: 'acier', solid: 'section pleine', ceiling: 'plafond sous les gîtes', underAll: 'sous tout le plancher' },
+  en: { panel: 'sandwich panel', tube: 'tube', channel: 'C', joistC: 'steel', solid: 'solid section', ceiling: 'ceiling under the joists', underAll: 'under the whole floor' },
+  de: { panel: 'Sandwichpaneel', tube: 'Rohr', channel: 'C', joistC: 'Stahl', solid: 'Vollquerschnitt', ceiling: 'Decke unter den Pfetten', underAll: 'unter dem ganzen Boden' },
 };
 
 function fmtDate(d: Date): string {
@@ -156,9 +162,12 @@ export function leverLabelIn(lang: Lang, l: Pick<LeverResult['lever'], 'id' | 'l
   const L = THERMAL_LABELS[lang];
   if (p[0] === 'cap') {
     const cls = p[1] as JunctionClass;
-    const cap: Cap = { side: p[2] as Cap['side'], t: Number(p[3]), lambda: 0.022, overlap: 50 };
+    const own = p[4] ? s.customCaps?.find((c) => c.id === p[4]) : undefined;
+    const cap: Cap = own ?? { side: p[2] as Cap['side'], t: Number(p[3]), lambda: 0.022, overlap: 50 };
     return `${L.classes[cls]}: ${capTextIn(lang, cls, cap)} (${V.everywhere})`;
   }
+  if (p[0] === 'ceiling') return V.ceiling(Number(p[1]));
+  if (p[0] === 'roof-above') return V.roofAbove(Number(p[1]));
   if (p[0] === 'lining') return V.lining(Number(p[1]));
   if (p[0] === 'under') return V.under(Number(p[1]));
   if (p[0] === 'roof-panel') return V.panel(Number(p[1]), s.build.roof.panel.t);
@@ -462,12 +471,20 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   });
   h2('4.2', L.s.roof);
   para(L.t.roofIntro);
+  // couches libres (toiture / plancher composés dans l'étude) : nom du matériau dans la langue + épaisseur
+  const lay = (l: { material: string; t: number }) => `${nameOf(lib, l.material, lang)} ${N(l.t, l.t < 1 ? 1 : 0)} mm`;
+  const joistText = (j: { b: number; h: number; t: number; shape?: string; material?: string }, def: 'c' | 'tube') => {
+    const shape = j.shape ?? def;
+    if (shape === 'solid') return `${j.material ? nameOf(lib, j.material, lang) : W.solid} ${j.b} × ${j.h}`;
+    return `${shape === 'tube' ? W.tube : W.channel} ${j.b} × ${j.h} × ${j.t}${j.material && j.material !== 'ACIER' ? ` (${nameOf(lib, j.material, lang)})` : ''}`;
+  };
+  const panelIsSandwich = !!bw.roof.panel.skins;
   para(
     L.t.roofBuild(
       `${nameOf(lib, bw.roof.ins.material, lang)} ${bw.roof.ins.t} mm`,
-      `${W.channel} ${bw.roof.joist.b} × ${bw.roof.joist.h} × ${bw.roof.joist.t} @ ${N(bw.roof.joist.spacing, 0)} mm`,
-      `${W.panel} ${bw.roof.panel.t} mm`,
-      bw.roof.membrane ? `${nameOf(lib, bw.roof.membrane.material, lang)} ${bw.roof.membrane.t} mm` : '',
+      `${joistText(bw.roof.joist, 'c')} @ ${N(bw.roof.joist.spacing, 0)} mm`,
+      [panelIsSandwich ? `${W.panel} ${bw.roof.panel.t} mm` : lay(bw.roof.panel), ...(bw.roof.above ?? []).map(lay)].join(', '),
+      [bw.roof.membrane ? lay(bw.roof.membrane) : '', (bw.roof.below ?? []).length ? `${W.ceiling} : ${(bw.roof.below ?? []).map(lay).join(' + ')}`.replace(' : ', lang === 'fr' ? ' : ' : ': ') : ''].filter(Boolean).join(' ; '),
     ),
   );
   if (inp.periods.roof) {
@@ -480,10 +497,10 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   para(L.t.floorIntro);
   para(
     L.t.floorBuild(
-      `${nameOf(lib, bw.floor.board.material, lang)} ${bw.floor.board.t} mm`,
+      [...(bw.floor.finish ? [lay(bw.floor.finish)] : []), ...[...(bw.floor.above ?? [])].reverse().map(lay), lay(bw.floor.board)].join(', '),
       `${nameOf(lib, bw.floor.ins.material, lang)} ${bw.floor.ins.t} mm`,
-      `${W.tube} ${bw.floor.joist.b} × ${bw.floor.joist.h} × ${bw.floor.joist.t} @ ${N(bw.floor.joist.spacing, 0)} mm`,
-      bw.floor.under ? L.t.under(bw.floor.under.t) : '',
+      `${joistText(bw.floor.joist, 'tube')} @ ${N(bw.floor.joist.spacing, 0)} mm`,
+      [bw.floor.under ? L.t.under(bw.floor.under.t) : '', (bw.floor.below ?? []).length ? `${W.underAll} : ${(bw.floor.below ?? []).map(lay).join(' + ')}`.replace(' : ', lang === 'fr' ? ' : ' : ': ') : ''].filter(Boolean).join(', '),
       bw.floor.channel === 'filled' ? L.t.floorChannel.filled : L.t.floorChannel.underFlange,
     ),
   );

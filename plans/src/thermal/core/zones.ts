@@ -4,7 +4,7 @@
 // d'humidité intérieure d'EN ISO 13788 annexe A — saisies sans relecture des textes, donc « à confirmer ». Pur.
 import { dewPoint } from './units';
 
-export type UseKey = 'bureau' | 'vestiaire' | 'douche' | 'sport' | 'reunion' | 'stockage' | 'technique' | 'autre';
+export type UseKey = 'bureau' | 'vestiaire' | 'douche' | 'sport' | 'reunion' | 'couloir' | 'stockage' | 'technique' | 'autre';
 
 export interface ZoneUse {
   key: UseKey;
@@ -18,11 +18,12 @@ export interface ZoneUse {
 }
 
 export const USE_SOURCE =
-  'Valeurs de base : température standard de la catégorie SIA 380/1 (bureaux, locaux de réunion 20 °C, installations sportives 18 °C, dépôts 15 °C), humidité relative moyenne du mois froid (locaux humides ventilés : 55–60 %), classe d’humidité EN ISO 13788 annexe A — à confirmer sur les textes';
+  'Valeurs de base : température standard de la catégorie SIA 380/1 (bureaux, locaux de réunion 20 °C, couloirs / circulations à la température de la catégorie du bâtiment, 20 °C pour des bureaux, installations sportives 18 °C, dépôts 15 °C), humidité relative moyenne du mois froid (locaux humides ventilés : 55–60 %), classe d’humidité EN ISO 13788 annexe A — à confirmer sur les textes';
 
 export const ZONE_USES: ZoneUse[] = [
   { key: 'bureau', label: 'Bureau / accueil', theta: 20, rh: 0.5, humidityClass: 3 },
   { key: 'reunion', label: 'Salle de réunion / lounge', theta: 20, rh: 0.5, humidityClass: 3 },
+  { key: 'couloir', label: 'Couloir / circulation', theta: 20, rh: 0.5, humidityClass: 3 },
   { key: 'vestiaire', label: 'Vestiaire', theta: 22, rh: 0.55, humidityClass: 4 },
   { key: 'douche', label: 'Douches / sanitaires', theta: 22, rh: 0.6, humidityClass: 4 },
   { key: 'sport', label: 'Salle de sport / force', theta: 18, rh: 0.55, humidityClass: 4 },

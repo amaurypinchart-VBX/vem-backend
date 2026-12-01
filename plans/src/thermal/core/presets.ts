@@ -841,8 +841,9 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
   const inner = wallT(b);
   const ext = wallExt(b);
   const insBottom = b.roof.flush ? top - b.roof.ins.t : top - tf - b.roof.ins.t;
-  // plafond sous les gîtes : depuis le bout des ailes de la rive, il ferme le plénum
-  const ceil = Math.min(insBottom, top - b.roof.joist.h);
+  // plafond sous les gîtes : accroché au mur, pas plus haut que le bas de la rive — il ferme le plénum (la rive est
+  // alors dans le plénum, la pièce ne voit que le plafond)
+  const ceil = Math.min(insBottom, top - b.roof.joist.h, 0);
   const wall = dw
     ? drawnWall(dw, {
         // le mur s'arrête sous la rive ; ce qui dépasse dehors monte devant la rive seulement si on le décide
@@ -865,7 +866,7 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
     ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], -dw.framing.width, sb[1], 0], 'y', `Lisse haute ${dw.framing.name}`) : []),
     ...insAgainstRim(b, b.roof.ins.skins && !b.roof.flush ? b.wall.recess - tw : 0, 1, cutX, top, b.roof.ins, b.roof.flush, b.roof.ins.name),
     ...roofTopRegions(b, 0, cutX, top),
-    ...stackDown(w, cutX, ceil, b.roof.below),
+    ...stackDown(inner + lt(b), cutX, ceil, b.roof.below),
     ...rimRegions(b, 0, 0, 1, `Rive haute ${b.rim.name}`),
   ];
   if (lt(b)) regions.push(liningRegion(b, [inner, cutY, inner + lt(b), 0]));
@@ -977,13 +978,13 @@ export function roofJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): Detail
   const cut = 1200;
   const top = h;
   const { roofTop } = roofLevels(b, top);
-  const ceil = Math.min(b.roof.flush ? top - b.roof.ins.t : top - tf - b.roof.ins.t, top - b.roof.joist.h);
+  const ceil = Math.min(b.roof.flush ? top - b.roof.ins.t : top - tf - b.roof.ins.t, top - b.roof.joist.h, 0);
   const regions: DetailRegion[] = [
     ...insAgainstRim(b, -g, -1, cut, top, b.roof.ins, b.roof.flush, `${b.roof.ins.name} (box A)`),
     ...insAgainstRim(b, g, 1, cut, top, b.roof.ins, b.roof.flush, `${b.roof.ins.name} (box B)`),
     ...roofTopRegions(b, -cut, cut, top),
-    ...stackDown(-cut, -g - w, ceil, b.roof.below, ' (box A)'),
-    ...stackDown(g + w, cut, ceil, b.roof.below, ' (box B)'),
+    // plafond continu sous les deux rives (il ferme le plénum des deux box)
+    ...stackDown(-cut, cut, ceil, b.roof.below),
     ...rimRegions(b, -g, 0, -1, `Rive box A ${b.rim.name}`),
     ...rimRegions(b, g, 0, 1, `Rive box B ${b.rim.name}`),
     rect([-g, 0, g, top], b.postJoint.material, b.postJoint.name, b.postJoint.lambda),
@@ -1282,7 +1283,7 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
     ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], -dw.framing.width, sb[1], 0], 'y', `Lisse haute ${dw.framing.name} (étage du bas)`) : []),
     ...insAgainstRim(b, b.roof.ins.skins && !b.roof.flush ? b.wall.recess - tw : 0, 1, cutX, top, b.roof.ins, b.roof.flush, `${b.roof.ins.name} (toiture du bas)`),
     ...roofTopRegions(b, 0, cutX, top, ' (toiture du bas)'),
-    ...stackDown(w, cutX, Math.min(insBottom, top - b.roof.joist.h), b.roof.below, ' (box du bas)'),
+    ...stackDown(inner + lt(b), cutX, Math.min(insBottom, top - b.roof.joist.h, 0), b.roof.below, ' (box du bas)'),
     ...rimRegions(b, 0, 0, 1, `Rive de toiture ${b.rim.name} (box du bas)`),
     // étage du haut : plancher, rive de plancher, mur
     ...(b.floor.under && ut > 0

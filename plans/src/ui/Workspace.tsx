@@ -29,7 +29,7 @@ import { bigModel, lowPowerDevice } from './useDevice';
 import { StructurePage } from './structure/StructurePage';
 import { LoadingPage } from './loading/LoadingPage';
 import { ThermalPage } from './thermal/ThermalPage';
-import { cleanModuleNumbers, resolveModuleLabels } from '../core/moduleNumbers';
+import { cleanModuleNumbers, entriesFromLabels, formatModuleLabel, labelOf, parseModuleNumber, resolveModuleLabels, setModuleNumber } from '../core/moduleNumbers';
 
 /** téléphone : une vue de plus de triangles n'est pas calculée ici sans le demander (iOS fermerait la page) */
 const HEAVY_TRIANGLES_PHONE = 80_000;
@@ -77,6 +77,23 @@ export function Workspace({ index, model, glb, rules, busy, onRebuild, onBack, i
   const glassTest = useMemo(() => makeGlassTest(compileRules(rules).glassMaterial), [rules]);
   // numéros des Viewbox changés dans la Vue 3D (« 🔢 Numéros ») : repris par les planches
   const moduleLabels = useMemo(() => resolveModuleLabels(index.modules, cleanModuleNumbers(settings.moduleNumbers)), [index, settings.moduleNumbers]);
+  /**
+   * Nouveau numéro d'une Viewbox depuis une autre page que la Vue 3D (étude thermique, A. Pinchart 01.12.2026 : « cliquer
+   * sur l'unité pour changer de numéro, ça changerait pour tous les plans ») : même règle que la bulle de la Vue 3D
+   * (numéro déjà pris = échange), enregistré dans les réglages du modèle ; les planches proposent de se mettre à jour.
+   */
+  const renumberModule = (moduleId: string, input: string): string => {
+    const n = parseModuleNumber(input);
+    if (n === null) return 'Numéro invalide : tape un nombre (ex. 5 ou VBX-05).';
+    const r = setModuleNumber(index.modules, moduleLabels, moduleId, n);
+    const name = formatModuleLabel(n);
+    if (!r.changed) return `${name} : inchangé.`;
+    void saveSettings((cur) => {
+      const now = resolveModuleLabels(index.modules, cleanModuleNumbers(cur.moduleNumbers));
+      return { moduleNumbers: entriesFromLabels(index.modules, setModuleNumber(index.modules, now, moduleId, n).labels) };
+    });
+    return r.swappedWith ? `${labelOf(moduleLabels, moduleId)} → ${name} ; ${name} était pris : l’autre box devient ${labelOf(moduleLabels, moduleId)}. Les planches proposeront de se mettre à jour.` : `${labelOf(moduleLabels, moduleId)} → ${name}. Les planches proposeront de se mettre à jour.`;
+  };
   const categoryColors = useMemo(() => {
     const colors: Record<string, string> = {};
     for (const [k, v] of Object.entries(LEGEND)) colors[k] = v.color;
@@ -289,7 +306,7 @@ export function Workspace({ index, model, glb, rules, busy, onRebuild, onBack, i
       )}
       {scene && visited.has('thermal') && (
         <div style={{ display: tab === 'thermal' ? 'block' : 'none' }}>
-          <ThermalPage scene={scene} model={model} active={tab === 'thermal'} framesVersion={framesVersion} />
+          <ThermalPage scene={scene} model={model} active={tab === 'thermal'} framesVersion={framesVersion} moduleLabels={moduleLabels} onRenumber={renumberModule} />
         </div>
       )}
       {scene && provider && visited.has('2d') && (

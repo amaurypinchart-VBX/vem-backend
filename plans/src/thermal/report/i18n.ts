@@ -265,7 +265,7 @@ const FR: ThermalLabels = {
     'stack-edge': 'Jonctions entre niveaux',
     'door-install': 'Pose des portes',
   },
-  uses: { bureau: 'Bureau / accueil', reunion: 'Salle de réunion / lounge', vestiaire: 'Vestiaire', douche: 'Douches / sanitaires', sport: 'Salle de sport', stockage: 'Stockage', technique: 'Local technique', autre: 'Autre' },
+  uses: { bureau: 'Bureau / accueil', reunion: 'Salle de réunion / lounge', couloir: 'Couloir / circulation', vestiaire: 'Vestiaire', douche: 'Douches / sanitaires', sport: 'Salle de sport', stockage: 'Stockage', technique: 'Local technique', autre: 'Autre' },
   s: {
     summary: 'Synthèse',
     basis: 'Bases et hypothèses',
@@ -531,7 +531,7 @@ const EN: ThermalLabels = {
     'stack-edge': 'Junctions between levels',
     'door-install': 'Door installation',
   },
-  uses: { bureau: 'Office / reception', reunion: 'Meeting room / lounge', vestiaire: 'Changing room', douche: 'Showers / toilets', sport: 'Gym', stockage: 'Storage', technique: 'Plant room', autre: 'Other' },
+  uses: { bureau: 'Office / reception', reunion: 'Meeting room / lounge', couloir: 'Corridor', vestiaire: 'Changing room', douche: 'Showers / toilets', sport: 'Gym', stockage: 'Storage', technique: 'Plant room', autre: 'Other' },
   s: {
     summary: 'Summary',
     basis: 'Basis and assumptions',
@@ -803,7 +803,7 @@ const DE: ThermalLabels = {
     'stack-edge': 'Stöße zwischen Ebenen',
     'door-install': 'Türeinbau',
   },
-  uses: { bureau: 'Büro / Empfang', reunion: 'Besprechungsraum / Lounge', vestiaire: 'Umkleide', douche: 'Duschen / Sanitär', sport: 'Fitnessraum', stockage: 'Lager', technique: 'Technikraum', autre: 'Sonstiges' },
+  uses: { bureau: 'Büro / Empfang', reunion: 'Besprechungsraum / Lounge', couloir: 'Flur / Verkehrsfläche', vestiaire: 'Umkleide', douche: 'Duschen / Sanitär', sport: 'Fitnessraum', stockage: 'Lager', technique: 'Technikraum', autre: 'Sonstiges' },
   s: {
     summary: 'Zusammenfassung',
     basis: 'Grundlagen und Annahmen',
