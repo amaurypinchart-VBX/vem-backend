@@ -278,6 +278,22 @@ http.createServer(async (req, res) => {
     }
     // bibliothèque thermique (src/routes/thermal.ts)
     if (a === '/thermal/ai/status' && req.method === 'GET') return json(res, { enabled: true, model: 'mock' });
+    if (a === '/thermal/ai/wall' && req.method === 'POST') {
+      // paroi décrite en texte (src/services/thermalAi.ts describeWall), réponse simulée déjà contrôlée
+      return json(res, {
+        system: 'timber',
+        stud: { width: null, spacing: null, wall: null },
+        layers: [
+          { kind: 'board', material: 'MDF-600', t: null, framed: false, label: 'MDF' },
+          { kind: 'air', material: null, t: 40, framed: false, label: 'vide technique' },
+          { kind: 'vapour', material: 'PARE-VAPEUR', t: null, framed: false, label: 'pare-vapeur' },
+          { kind: 'insulation', material: 'LAINE-ROCHE-035', t: 140, framed: true, label: 'laine de roche' },
+        ],
+        questions: ['épaisseur du MDF : à préciser'],
+        notes: '',
+        removed: [],
+      });
+    }
     if (a === '/thermal/climate' && req.method === 'POST') {
       // climat mensuel simulé (src/services/thermalClimate.ts : NASA POWER + OpenStreetMap) — valeurs synthétiques
       const b = JSON.parse((await body(req)).toString() || '{}');

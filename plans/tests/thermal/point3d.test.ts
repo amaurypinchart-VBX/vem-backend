@@ -85,8 +85,10 @@ describe('dans l’étude', () => {
     expect(on.H as number).toBeCloseTo((off.H as number) + (on.Hpoints as number), 9);
     expect(on.postes.some((p) => p.key === 'points3d')).toBe(true);
     expect(on.records.some((r) => r.key.startsWith('thermal.chi.'))).toBe(true);
-    expect(on.notVerified[0]).toMatch(/calculé en 3D/);
+    // ponts ponctuels calculés : plus dans « non vérifié » ; sans l'option : signalés non comptés
+    expect(on.notVerified.some((t) => /angles et jonctions de poteaux/.test(t))).toBe(false);
     expect(off.notVerified[0]).toMatch(/non comptés/);
+    expect(on.notVerified.some((t) => /Pieds et traversées/.test(t))).toBe(true);
     // les solutions et la pose automatique ne relancent pas le 3D : un appel rapide n'a pas de points
     expect(runThermalStudy(env, { ...defaultSettings(), points3d: true }, lib, { cache, fast: true }).points).toBeUndefined();
   }, 300000);

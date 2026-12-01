@@ -10,16 +10,21 @@ import { autoCaps } from '../core/caps';
 import type { ThermalReportData } from '../report/data';
 import { thermalReportData } from '../report/data';
 import type { ThermalLibrary } from '../library/merge';
+import type { WallRecipe } from '../core/wallRecipe';
+import type { WallAdvice } from '../core/wallAdvice';
+import { adviceFor } from './advice';
 
 export interface StudyRequest {
   id: number;
-  kind: 'run' | 'levers' | 'plan' | 'caps' | 'report';
+  kind: 'run' | 'levers' | 'plan' | 'caps' | 'report' | 'advice' | 'trial';
   env: Envelope;
   settings: ThermalStudySettings;
   lib: ThermalLibrary;
   mode?: 'impact' | 'price';
   /** capots : aussi jusqu'à l'objectif U */
   toTarget?: boolean;
+  /** conseils sur une paroi composée */
+  recipe?: WallRecipe;
 }
 export interface StudyResponse {
   id: number;
@@ -28,11 +33,13 @@ export interface StudyResponse {
   plan?: Plan;
   caps?: AutoCapsResult;
   report?: ThermalReportData;
+  advice?: WallAdvice[];
   progress?: number;
   error?: string;
 }
 export interface StudyAnswer {
   result: StudyResult;
+  advice?: WallAdvice[];
   levers?: LeverResult[];
   plan?: Plan;
   caps?: AutoCapsResult;
@@ -53,7 +60,7 @@ function getWorker(): Worker | null {
       if (!p) return;
       if (ev.data.progress !== undefined && !ev.data.result) return p.progress?.(ev.data.progress);
       pending.delete(ev.data.id);
-      if (ev.data.result) p.resolve({ result: ev.data.result, levers: ev.data.levers, plan: ev.data.plan, caps: ev.data.caps, report: ev.data.report });
+      if (ev.data.result) p.resolve({ result: ev.data.result, levers: ev.data.levers, plan: ev.data.plan, caps: ev.data.caps, report: ev.data.report, advice: ev.data.advice });
       else p.reject(new Error(ev.data.error ?? 'calcul impossible'));
     };
   }
@@ -65,7 +72,7 @@ export function studyAsync(
   env: Envelope,
   settings: ThermalStudySettings,
   lib: ThermalLibrary,
-  opts: { mode?: 'impact' | 'price'; progress?: (f: number) => void; toTarget?: boolean } = {},
+  opts: { mode?: 'impact' | 'price'; progress?: (f: number) => void; toTarget?: boolean; recipe?: WallRecipe } = {},
 ): Promise<StudyAnswer> {
   const w = getWorker();
   if (!w) {
@@ -77,8 +84,12 @@ export function studyAsync(
       const d = thermalReportData(env, settings, lib, inlineCache);
       return Promise.resolve({ result: d.result, report: d });
     }
+    if (kind === 'advice' && opts.recipe) {
+      const base = runThermalStudy(env, settings, lib, { cache: inlineCache, fast: true });
+      return Promise.resolve({ result: base, advice: adviceFor(base, settings, lib, opts.recipe) });
+    }
     const result = runThermalStudy(env, settings, lib, { cache: inlineCache });
-    if (kind === 'run') return Promise.resolve({ result });
+    if (kind === 'run' || kind === 'trial') return Promise.resolve({ result });
     if (kind === 'levers') return Promise.resolve({ result, levers: evaluateLevers(env, settings, lib, result, inlineCache) });
     return Promise.resolve({ result, plan: planToTarget(env, settings, lib, opts.mode ?? 'impact', inlineCache) });
   }
@@ -90,6 +101,6 @@ export function studyAsync(
     }
   return new Promise((resolve, reject) => {
     pending.set(id, { kind, resolve, reject, progress: opts.progress });
-    w.postMessage({ id, kind, env, settings, lib, mode: opts.mode, toTarget: opts.toTarget } satisfies StudyRequest);
+    w.postMessage({ id, kind, env, settings, lib, mode: opts.mode, toTarget: opts.toTarget, recipe: opts.recipe } satisfies StudyRequest);
   });
 }

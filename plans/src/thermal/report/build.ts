@@ -211,12 +211,13 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const framingIn = (t: string) => L.t.framingWords.reduce((a, [fr, x]) => a.replace(new RegExp(`(^|\\s)${fr}(\\s|$)`, 'g'), `$1${x}$2`), t);
   const displayLegend = L.t.displayLegend;
   // paroi composée sans nom saisi : son nom refait dans la langue du rapport
-  const recipe = (wc as (typeof wc & { recipe?: WallRecipe }) | undefined)?.recipe;
-  const wallName = wc
-    ? lang !== 'fr' && recipe && !recipe.name?.trim()
-      ? recipeName(recipe, (k) => nameOf(lib, k, lang).replace(/\s*\((générique|generisch|generic)[^)]*\)/i, ''), lang)
-      : (CONSTRUCTION_NAMES[s.wall]?.[lang as 'en' | 'de'] ?? wc.name)
-    : s.wall;
+  const wallNameOf = (key: string) => {
+    const c = wlib.constructions.get(key);
+    const rc = (c as (typeof c & { recipe?: WallRecipe }) | undefined)?.recipe;
+    if (!c) return key;
+    return lang !== 'fr' && rc && !rc.name?.trim() ? recipeName(rc, (k) => nameOf(lib, k, lang).replace(/\s*\((générique|generisch|generic)[^)]*\)/i, ''), lang) : (CONSTRUCTION_NAMES[key]?.[lang as 'en' | 'de'] ?? c.name);
+  };
+  const wallName = wc ? wallNameOf(s.wall) : s.wall;
   const capped = r.locations.filter((l) => l.cap).length;
   const risky = r.locations.filter((l) => l.mould && !l.mould.ok);
   const codes = capCodes(r.locations);
@@ -224,7 +225,10 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const levels = [...new Set(inp.modules.map((m) => m.level))].length;
   const bridgesH = r.postes.filter((p) => p.kind === 'bridge').reduce((a, p) => a + (p.H ?? 0), 0);
   const posteLabel = (key: string, kind: 'surface' | 'bridge'): string => {
+    if (kind === 'surface' && key.startsWith('wall:')) return `${elementLabel('wall')} — ${wallNameOf(key.slice(5))}`;
     if (kind === 'surface') return elementLabel(key as EnvelopeElement);
+    if (key === 'points3d') return L.t.pointsTitle;
+    if (key === 'elements') return L.t.elementsTitle;
     const b = r.bridges.find((x) => x.cls === key);
     const base = L.classes[key as JunctionClass] ?? key;
     if (!b) return base;
@@ -429,6 +433,23 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     record(recW);
     records.push(recW);
   }
+  // murs façade par façade : autres types de mur, côtés contre un bâtiment chauffé / un local non chauffé
+  const otherWalls = r.postes.filter((p) => p.key.startsWith('wall:'));
+  if (otherWalls.length) {
+    para(L.t.otherWalls);
+    table(
+      L.t.otherWallsCols.map((t, k) => ({ title: t, w: k === 0 ? 3 : 1, align: k ? ('end' as const) : undefined })),
+      otherWalls.map((p) => [wallNameOf(p.key.slice(5)), N(p.value, 3), N(p.qty, 1), N(p.H, 1)]),
+    );
+  }
+  const runsS = facadeRuns(env.facades);
+  const exposed = runsS.flatMap((run) => {
+    const ex = run.sides.map((id) => s.sides?.[id]?.exposure).find(Boolean);
+    if (!ex) return [];
+    const b = s.sides?.[run.sides[0]]?.b;
+    return [ex === 'heated' ? L.t.sideHeated(run.letter) : L.t.sideUnheated(run.letter, N(b ?? 0.5, 2))];
+  });
+  if (exposed.length) blocks.push({ t: 'bullets', items: exposed, size: SIZE.small });
   const bw = s.build;
   const W = BUILD_WORDS[lang];
   const periodRecord = (name: string, p: { spec: DetailSpec; res: DetailResult }): CalcRecord => ({
@@ -552,7 +573,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     h2(`5.${n5 + 1}`, L.t.pointsTitle);
     para(L.t.pointsIntro);
     const capsOf = (p: NonNullable<typeof r.points>[number]) =>
-      [p.capPlan ? capTextIn(lang, p.kind, p.capPlan) : '', p.capRim ? `${L.t.pointZones[p.zone]} : ${capTextIn(lang, p.zone === 'top' ? 'roof-edge' : 'floor-edge', p.capRim)}`.replace(' : ', lang === 'fr' ? ' : ' : ': ') : '']
+      [p.capPlan ? capTextIn(lang, p.kind, p.capPlan) : '', p.capRim ? `${L.t.pointZones[p.zone]} : ${capTextIn(lang, p.zone === 'top' ? 'roof-edge' : p.zone === 'bottom' ? 'floor-edge' : 'stack-edge', p.capRim)}`.replace(' : ', lang === 'fr' ? ' : ' : ': ') : '']
         .filter(Boolean)
         .join(' ; ') || L.t.noCap;
     table(
@@ -574,6 +595,15 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         records.push(rec);
         if (inp.variant === 'detailed') record(rec);
       }
+  }
+  if (r.elements?.length) {
+    h2(`5.${n5 + (r.points?.length ? 2 : 1)}`, L.t.elementsTitle);
+    para(L.t.elementsIntro);
+    table(
+      L.t.elementsCols.map((t, k) => ({ title: t, w: k === 0 ? 2 : k === 1 ? 2.6 : 1, align: k >= 2 ? ('end' as const) : undefined })),
+      r.elements.map((e) => [e.name === THERMAL_LABELS.fr.t.elementDefault[e.kind] ? L.t.elementDefault[e.kind] : e.name, e.kind === 'foot' ? L.t.elementWhere.foot : L.t.elementWhere[e.element ?? 'wall'], String(e.count), e.missing.length ? L.t.elementMissing : N(e.chi, 4), N(e.H, 2)]),
+    );
+    para(L.t.elementsTotal(N(r.Helements, 2)), { size: SIZE.small });
   }
 
   // ─── 6 humidité ───
@@ -727,7 +757,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
 
   // ─── 10 non vérifié ───
   h1('10', L.s.notVerified);
-  blocks.push({ t: 'bullets', items: [r.points ? L.t.pointsNotVerified.done : L.t.pointsNotVerified.off, ...L.t.notVerifiedList] });
+  blocks.push({ t: 'bullets', items: [r.points ? L.t.pointsNotVerified.done : L.t.pointsNotVerified.off, r.elements?.length ? L.t.elementsNotVerified.done : L.t.elementsNotVerified.off, ...L.t.notVerifiedList] });
   // à vérifier : matériaux et produits « suggested » utilisés, portes, vitrages
   const verify = new Set<string>();
   if (wr && wc) wr.layers.forEach((l, k) => l.status === 'suggested' && verify.add(L.t.verifyMaterial(nameOf(lib, wc.layers[k]?.ref ?? {}, lang) || l.name)));

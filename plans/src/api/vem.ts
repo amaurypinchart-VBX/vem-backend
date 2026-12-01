@@ -450,6 +450,8 @@ export const vem = {
   thermalLibrary: () => api<ThermalLibraryRow[]>('GET', '/thermal/library'),
   thermalAiStatus: () => api<{ enabled: boolean; model: string }>('GET', '/thermal/ai/status'),
   searchThermalProduct: (body: { query: string; kind?: string; thickness?: number }) => api<AiProductAnswer>('POST', '/thermal/ai/product', body),
+  /** paroi décrite en texte → couches (IA ; matériaux de la bibliothèque, nombres du texte) ; ne crée rien */
+  thermalWallAi: (body: { text: string; materials: Array<{ key: string; name: string; family?: string; product?: boolean }> }) => api<import('../thermal/core/wallAi').WallAiAnswer>('POST', '/thermal/ai/wall', body),
   /** climat mensuel d'un lieu (NASA POWER, lieu par OpenStreetMap — pas d'IA) ; ne crée rien */
   thermalClimate: (body: { place?: string; lat?: number; lon?: number }) => api<import('../thermal/core/climateSearch').ClimateSearchAnswer>('POST', '/thermal/climate', body),
   saveThermalEntry: (p: ThermalLibraryPayload) => api<ThermalLibraryRow>('POST', '/thermal/library', p),

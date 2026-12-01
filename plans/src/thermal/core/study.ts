@@ -16,6 +16,8 @@ import { computeConstruction } from './layers';
 import { buildWithWall, drawWithLining } from './wallDraw';
 import type { Point3DResult, PointKind, PointZone } from './detail3d';
 import { computePoint3D, point3dSpec } from './detail3d';
+import type { ElementResult, PointElement } from './pointElements';
+import { computeElement, elementCount } from './pointElements';
 import type { Climate, ZoneSetting } from './zones';
 import { DEFAULT_CLIMATE, fRsiMin, zoneConditions } from './zones';
 import type { VapourCheck } from './vapour';
@@ -38,6 +40,43 @@ export interface Lining {
   lambda: number;
 }
 
+/** Réglage d'un côté de box (mur de ce côté, ce qu'il y a derrière). */
+export interface SideSetting {
+  wall?: string;
+  exposure?: 'heated' | 'unheated';
+  /** contre un local non chauffé : facteur b (EN ISO 13789) */
+  b?: number;
+}
+/** b par défaut d'un côté contre un local non chauffé (comme une box non chauffée voisine). */
+export const B_UNHEATED_SIDE = 0.5;
+
+/** Facteur b d'un côté (1 dehors, 0 contre un bâtiment chauffé). */
+export function sideB(s: Pick<ThermalStudySettings, 'sides'>, sideId: string | undefined): number {
+  const x = sideId ? s.sides?.[sideId] : undefined;
+  if (!x?.exposure) return 1;
+  return x.exposure === 'heated' ? 0 : Math.min(1, Math.max(0, x.b ?? B_UNHEATED_SIDE));
+}
+
+/** Type de mur d'un côté. */
+export const sideWall = (s: Pick<ThermalStudySettings, 'sides' | 'wall'>, sideId: string | undefined) => (sideId ? s.sides?.[sideId]?.wall : undefined) ?? s.wall;
+
+/** Côtés d'un endroit (rive / jonction entre niveaux : son côté ; poteaux et angles : côtés de ses box qui passent à moins de 200 mm). */
+export function locationSides(env: Envelope, l: { id: string; at: [number, number]; modules: string[] }): string[] {
+  const m = l.id.match(/^(?:rive-haute|rive-basse|etage):(.+)$/);
+  if (m) return [m[1]];
+  const out: string[] = [];
+  for (const f of env.facades) {
+    if (l.modules.length && !l.modules.includes(f.moduleId)) continue;
+    const [ax, ay] = f.a;
+    const dx = f.b[0] - ax;
+    const dy = f.b[1] - ay;
+    const L2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((l.at[0] - ax) * dx + (l.at[1] - ay) * dy) / L2));
+    if (Math.hypot(l.at[0] - (ax + t * dx), l.at[1] - (ay + t * dy)) < 200) out.push(f.id);
+  }
+  return out;
+}
+
 export interface ThermalStudySettings {
   version: 1;
   build: ViewboxBuild;
@@ -47,6 +86,14 @@ export interface ThermalStudySettings {
   customWalls?: Construction[];
   /** ponts ponctuels χ (angles et jonctions de poteaux × rives haute / basse) calculés en 3D — plus long */
   points3d?: boolean;
+  /** pieds sous la rive basse et traversées (gaines, tuyaux, fixations) saisis : χ calculé en 3D */
+  pointElements?: PointElement[];
+  /**
+   * côté par côté (id du côté de box, « VBX-01:+x ») : type de mur de ce côté (absent = `wall`) et ce qu'il y a
+   * derrière (absent = dehors ; « heated » = contre un bâtiment / local chauffé et isolé ⇒ pas de perte, b = 0 ;
+   * « unheated » = contre un local non chauffé ⇒ b saisi, 0,5 par défaut)
+   */
+  sides?: Record<string, SideSetting>;
   /** doublage intérieur des murs (isolant ajouté sur toute la face intérieure, poteaux compris) */
   lining?: Lining;
   /**
@@ -152,6 +199,10 @@ export interface LocationResult {
   /** contrôle par rapport au local le plus exigeant des box de cet endroit */
   mould?: MouldCheck;
   quality: DetailResult['quality'];
+  /** côté contre un bâtiment chauffé / local non chauffé : facteur b appliqué à H */
+  b?: number;
+  /** paroi type des murs de cet endroit quand elle n'est pas celle de l'étude */
+  wall?: string;
 }
 
 /** Un type de jonction (tous ses endroits). */
@@ -205,6 +256,10 @@ export interface StudyResult {
   points?: PointResult[];
   /** W/K des ponts ponctuels (déjà dans H) */
   Hpoints?: number;
+  /** pieds et traversées saisis (χ en 3D) */
+  elements?: ElementResult[];
+  /** W/K des pieds et traversées (déjà dans H) */
+  Helements?: number;
   U: { wall?: number; roof?: number; floor?: number; door?: number; doorFrom: string; glazing?: number };
   postes: Poste[];
   bridges: BridgeResult[];
@@ -345,7 +400,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -424,18 +479,19 @@ function distSeg(p: [number, number], s: [[number, number], [number, number]]): 
  * combinaison (type × haut / bas × capot du poteau × capot de la rive), mis en cache.
  */
 export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lookup: MaterialLookup): PointResult[] {
-  const rims = locations.filter((l) => (l.cls === 'roof-edge' || l.cls === 'floor-edge') && l.segment);
+  const rims = locations.filter((l) => (l.cls === 'roof-edge' || l.cls === 'floor-edge' || l.cls === 'stack-edge') && l.segment);
   const groups = new Map<string, PointResult>();
   for (const l of locations) {
     if (l.cls !== 'corner-out' && l.cls !== 'corner-in' && l.cls !== 'box-junction') continue;
-    for (const zone of ['top', 'bottom'] as const) {
-      const rimCls = zone === 'top' ? 'roof-edge' : 'floor-edge';
+    // jonction entre niveaux : l'angle / la jonction de la box du haut au-dessus de sa jonction avec la box du bas
+    for (const zone of ['top', 'bottom', 'stack'] as const) {
+      const rimCls = zone === 'top' ? 'roof-edge' : zone === 'bottom' ? 'floor-edge' : 'stack-edge';
       const rim = rims.find((r) => r.cls === rimCls && r.modules.some((m) => l.modules.includes(m)) && distSeg(l.at, r.segment as [[number, number], [number, number]]) < 200);
       if (!rim) continue;
       const key = `${l.cls}|${zone}|${capId(l.cap)}|${capId(rim.cap)}`;
       let g = groups.get(key);
       if (!g) {
-        g = { kind: l.cls, zone, label: `${POINT_LABEL[l.cls]} × ${zone === 'top' ? 'rive haute' : 'rive basse'}`, count: 0, capPlan: l.cap, capRim: rim.cap, cells: 0, locations: [], quality: 'ok' };
+        g = { kind: l.cls, zone, label: `${POINT_LABEL[l.cls]} × ${zone === 'top' ? 'rive haute' : zone === 'bottom' ? 'rive basse' : 'jonction entre niveaux'}`, count: 0, capPlan: l.cap, capRim: rim.cap, cells: 0, locations: [], quality: 'ok' };
         groups.set(key, g);
       }
       g.count++;
@@ -461,6 +517,34 @@ export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lo
   return [...groups.values()].sort((a, b) => Math.abs(b.H ?? 0) - Math.abs(a.H ?? 0));
 }
 
+/** U d'une paroi type de murs (2D d'une période pour une paroi à montants dessinée, sinon 1D) avec sa construction. */
+function wallU(c: Construction, sb: ReturnType<typeof studyBuild>, lib: ThermalLibrary): { U?: number; missing: string[]; toVerify: string[]; record?: CalcRecord } {
+  const dw = sb.build.wall.draw;
+  const numerical =
+    dw?.framing && c.framing && dw.Ueq !== undefined
+      ? { U: dw.Ueq, record: { key: 'thermal.periodU', title: 'U équivalent du mur (calcul 2D d’une période des montants)', clause: 'EN ISO 10211:2017 (calcul numérique) ; EN ISO 6946:2017 § 6.7.1', formula: 'U = L2D / entraxe', withValues: `U = ${num(sb.wall.d.L2D, 4)} / ${num((dw.framing.spacing ?? 0) / 1000, 3)} = ${num(dw.Ueq, 3)} W/m²K`, result: dw.Ueq } }
+      : undefined;
+  const r = computeConstruction(c, lib, numerical ? { numerical } : {});
+  return { U: r.Uc, missing: r.missing, toVerify: r.toVerify, record: r.records.find((x) => x.key === 'thermal.U') };
+}
+
+const ELEMENT_CACHE = new Map<string, ReturnType<typeof computeElement>>();
+
+/** Pieds et traversées saisis : χ de chacun (3D, même construction que l'étude), nombre, H. */
+export function studyElements(list: PointElement[], build: ViewboxBuild, lookup: MaterialLookup, groundBoxes: number): ElementResult[] {
+  return list.map((el) => {
+    const ck = JSON.stringify([el.kind, el.element ?? 'wall', el.material, el.shape, el.d, el.w, el.h, el.t, el.out, el.in, el.offset, build.key, build.rev, build.wall, build.roof, build.floor, build.stack]);
+    let r = ELEMENT_CACHE.get(ck);
+    if (!r) {
+      r = computeElement(el, build, lookup);
+      if (ELEMENT_CACHE.size > 60) ELEMENT_CACHE.clear();
+      if (!r.missing.length || r.cells) ELEMENT_CACHE.set(ck, r);
+    }
+    const count = elementCount(el, groundBoxes);
+    return { id: el.id, name: el.name || (el.kind === 'foot' ? 'Pieds' : 'Traversée'), kind: el.kind, element: el.element, count, chi: r.chi, H: r.chi !== undefined ? r.chi * count : undefined, fRsiCalc: r.fRsiCalc, cells: r.cells, missing: r.missing, quality: r.quality, note: r.note };
+  });
+}
+
 /** Calcule toute l'étude. */
 export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, lib0: ThermalLibrary, opts: RunOptions = {}): StudyResult {
   const lib = studyLibrary(settings, lib0);
@@ -471,6 +555,30 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const records: CalcRecord[] = [];
   const sb = studyBuild(settings, lib, opts.cache);
   const build = sb.build;
+  // ─── types de murs : celui de l'étude, et ceux choisis côté par côté ───
+  const wallKeys = [...new Set([settings.wall, ...Object.values(settings.sides ?? {}).map((x) => x.wall).filter((k): k is string => !!k)])];
+  const builds = new Map<string, ReturnType<typeof studyBuild>>([[settings.wall, sb]]);
+  const buildOf = (key: string) => {
+    let b = builds.get(key);
+    if (!b) {
+      b = studyBuild({ ...settings, wall: key }, lib, opts.cache);
+      builds.set(key, b);
+    }
+    return b;
+  };
+  const wallTypes = new Map<string, { name: string; U?: number }>();
+  for (const key of wallKeys.slice(1)) {
+    const c = lib.constructions.get(key);
+    if (!c) {
+      missing.push(`paroi type « ${key} » (choisie pour un côté) absente de la bibliothèque`);
+      continue;
+    }
+    const w = wallU(c, buildOf(key), lib);
+    wallTypes.set(key, { name: c.name, U: w.U });
+    missing.push(...w.missing.map((m) => `Murs ${c.name} : ${m}`));
+    toVerify.push(...w.toVerify);
+    if (w.record) records.push({ ...w.record, title: `Murs — ${c.name}` });
+  }
 
   // ─── U des parois ───
   const wc = wallConstruction(settings, lib);
@@ -543,10 +651,14 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const area = (e: EnvelopeElement) => settings.overrides.areas?.[e] ?? env.totals[e];
   const length = (c: BridgeClass) => settings.overrides.lengths?.[c] ?? env.lengths[c] ?? 0;
   const bWeighted = (e: EnvelopeElement) => {
-    // parois vers une box non chauffée : b < 1
+    // parois vers une box non chauffée : b < 1 ; côté contre un bâtiment chauffé : b = 0 ; contre un local non chauffé : b saisi
     if (settings.overrides.areas?.[e] !== undefined) return area(e);
-    return sum(env.surfaces.filter((s) => s.element === e).map((s) => s.area * (s.b ?? 1)));
+    return sum(env.surfaces.filter((s) => s.element === e).map((s) => s.area * (s.b ?? 1) * sideB(settings, s.sideId)));
   };
+  // murs d'un autre type choisi côté par côté : leur aire (pondérée par b) sort du type de l'étude
+  const wallAreaOf = (key: string) => (settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key).map((x) => x.area * (x.b ?? 1) * sideB(settings, x.sideId))));
+  const wallQtyOf = (key: string) => (settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key).map((x) => x.area)));
+  const Hwalls = (Uwall ?? NaN) * wallAreaOf(settings.wall) + sum([...wallTypes].map(([k, t]) => (t.U ?? NaN) * wallAreaOf(k)));
   const Atot = (['wall', 'roof', 'floor', 'door', 'glazing'] as EnvelopeElement[]).reduce((s, e) => s + area(e), 0);
 
   // ─── ponts thermiques : endroit par endroit ───
@@ -571,7 +683,11 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     const out: LocationResult[] = [];
     const missingCls = new Set<string>();
     for (const l of locs) {
-      const spec = JUNCTION_PRESET[cls](build, l.cap ?? undefined);
+      // côté(s) de l'endroit : le mur de ce côté, et rien n'est perdu si tous ses côtés sont contre un bâtiment chauffé
+      const lsides = settings.sides ? locationSides(env, l) : [];
+      const wkey = lsides.map((id) => settings.sides?.[id]?.wall).find((k): k is string => !!k && lib.constructions.has(k)) ?? settings.wall;
+      const lb = lsides.length ? Math.max(...lsides.map((id) => sideB(settings, id))) : 1;
+      const spec = JUNCTION_PRESET[cls](wkey === settings.wall ? build : buildOf(wkey).build, l.cap ?? undefined);
       const d = runDetail(spec, lookup, opts.cache, !!opts.fast);
       d.missing.forEach((m) => missingCls.add(m));
       const z = worstOf(l.modules);
@@ -580,7 +696,9 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
         ...l,
         detailKey: spec.key,
         psi: d.psiE,
-        H: d.psiE !== undefined ? d.psiE * l.length : undefined,
+        H: d.psiE !== undefined ? d.psiE * l.length * lb : undefined,
+        ...(lb < 1 ? { b: lb } : {}),
+        ...(wkey !== settings.wall ? { wall: wkey } : {}),
         fRsi: d.fRsi,
         thetaSi: d.fRsi !== undefined ? climate.thetaE + d.fRsi * (z.theta - climate.thetaE) : undefined,
         mould,
@@ -624,7 +742,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   // ─── portes ───
   const Adoor = area('door');
   const Lpose = length('door-install');
-  const H0 = (Uwall ?? NaN) * bWeighted('wall') + (Uroof ?? NaN) * bWeighted('roof') + (Ufloor ?? NaN) * bWeighted('floor');
+  const H0 = Hwalls + (Uroof ?? NaN) * bWeighted('roof') + (Ufloor ?? NaN) * bWeighted('floor');
   // simple vitrage 10 mm (EN ISO 6946) tant que l'Uw du produit n'est pas saisi
   const glazingU = settings.glazingU ?? 1 / (0.13 + 0.01 / 1.0 + 0.04);
   const Hglazing = area('glazing') > 0 ? glazingU * bWeighted('glazing') : 0;
@@ -636,8 +754,16 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const points = settings.points3d && !opts.fast && opts.points !== false ? studyPoints(locResults, build, lookup) : undefined;
   const Hpoints = points ? sum(points.map((p) => p.H ?? 0)) : 0;
   if (points?.some((p) => p.chi === undefined)) missing.push('ponts ponctuels 3D : donnée manquante dans une coupe');
-  const Hrest = H0 + Hglazing + Hbridges + HdoorPose + Hpoints;
-  const doorNeeded = Adoor > 0 ? (target * Atot - Hrest) / Adoor : undefined;
+  // ─── pieds et traversées saisis (χ en 3D, pas en calcul rapide) ───
+  const elements = settings.pointElements?.length && !opts.fast ? studyElements(settings.pointElements, build, lookup, env.counts.ground ?? env.counts.modules) : undefined;
+  const Helements = elements ? sum(elements.map((e) => e.H ?? 0)) : 0;
+  for (const e of elements ?? []) {
+    if (e.missing.length) toVerify.push(`${e.name} : ${e.missing.join(', ')} à saisir — pas compté`);
+    else if (e.quality === 'suggested') toVerify.push(`${e.name} : λ du matériau à vérifier`);
+  }
+  const Hrest = H0 + Hglazing + Hbridges + HdoorPose + Hpoints + Helements;
+  const AdoorB = bWeighted('door');
+  const doorNeeded = Adoor > 0 && AdoorB > 0 ? (target * Atot - Hrest) / AdoorB : undefined;
   const doorRecommended = doorNeeded === undefined || !Number.isFinite(doorNeeded) ? undefined : (DOOR_CLASSES.find((u) => u <= doorNeeded + 1e-9) ?? DOOR_CLASSES[DOOR_CLASSES.length - 1]);
   let Udoor: number | undefined;
   let doorFrom: string;
@@ -659,7 +785,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     if (Adoor > 0) toVerify.push(`portes : U ≤ ${num(Udoor, 1)} conseillé — à demander au fournisseur`);
   }
   if (Lpose > 0) toVerify.push(`pose des portes : ψ ${num(settings.door.psi, 2)} W/mK supposé (pré-calcul de Berne), à calculer avec le dormant réel`);
-  const Hdoor = Adoor * Udoor;
+  const Hdoor = bWeighted('door') * Udoor;
 
   // ─── bilan ───
   const H = Hrest + Hdoor;
@@ -672,7 +798,14 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   };
   pushS('floor', Ufloor, floorD.quality === 'ok' ? 'ok' : floorD.quality === 'suggested' ? 'suggested' : 'missing', 'avec les solives acier (calcul 2D)');
   pushS('roof', Uroof, roofD.quality === 'ok' ? 'ok' : roofD.quality === 'suggested' ? 'suggested' : 'missing', 'avec les gîtes acier (calcul 2D)');
-  pushS('wall', Uwall, Uwall === undefined ? 'missing' : 'suggested', wc?.name);
+  // murs : le type de l'étude, puis chaque type choisi côté par côté
+  const pushWall = (key: string, U: number | undefined, name: string | undefined) => {
+    const A = wallQtyOf(key);
+    if (!(A > 0)) return;
+    postes.push({ key: key === settings.wall ? 'wall' : `wall:${key}`, label: key === settings.wall ? ELEMENT_LABEL.wall : `Murs — ${name ?? key}`, kind: 'surface', qty: A, value: U, H: U !== undefined ? U * wallAreaOf(key) : undefined, status: U === undefined ? 'missing' : 'suggested', note: name });
+  };
+  pushWall(settings.wall, Uwall, wc?.name);
+  for (const [k, t] of wallTypes) pushWall(k, t.U, t.name);
   pushS('door', Udoor, 'suggested', doorFrom);
   pushS('glazing', glazingU, 'suggested', settings.glazingU ? 'Uw saisi' : 'simple vitrage 10 mm (à remplacer)');
   for (const b of bridges) {
@@ -695,6 +828,20 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
           result: p.chi,
         });
       }
+  }
+  if (elements?.length) {
+    const n = sum(elements.map((e) => e.count));
+    postes.push({ key: 'elements', label: 'Pieds et traversées (3D)', kind: 'bridge', qty: n, value: n ? Helements / n : undefined, H: Helements, status: elements.some((e) => e.chi === undefined) ? 'missing' : elements.some((e) => e.quality === 'suggested') ? 'suggested' : 'ok', note: `${n} élément${n > 1 ? 's' : ''}` });
+    for (const e of elements)
+      if (e.chi !== undefined)
+        records.push({
+          key: `thermal.chi.element.${e.id}`,
+          title: `χ — ${e.name}`,
+          clause: 'EN ISO 10211:2017 § 10.4 (calcul numérique 3D)',
+          formula: 'χ = L3D (avec l’élément) − L3D (sans l’élément), même modèle',
+          withValues: `χ = ${num(e.chi, 4)} W/K ; × ${e.count} = ${num(e.H ?? 0, 2)} W/K${e.note ? ` (${e.note})` : ''}`,
+          result: e.chi,
+        });
   }
   for (const p of postes) if (p.H !== undefined && Number.isFinite(H)) p.share = p.H / H;
   postes.sort((a, b) => (b.H ?? 0) - (a.H ?? 0));
@@ -725,9 +872,10 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     });
   }
   const notVerified = [
-    points
-      ? 'Ponts ponctuels des pieds, platines et traversées techniques (χ des angles et jonctions de poteaux × rives calculé en 3D)'
-      : 'Ponts ponctuels (angles et jonctions de poteaux × rives, pieds, platines, traversées techniques) : non comptés — option « Ponts ponctuels 3D » à l’étape 2',
+    ...(points ? [] : ['Ponts ponctuels des angles et jonctions de poteaux × rives / jonctions entre niveaux : non comptés — option « Ponts ponctuels 3D » à l’étape 2']),
+    elements?.length
+      ? 'Platines, fixations et traversées non saisies dans « Pieds et traversées »'
+      : 'Pieds, platines et traversées techniques (gaines, tuyaux, fixations) : non comptés — à saisir dans « Pieds et traversées » (étape 2)',
     'Étanchéité à l’air, ventilation, apports solaires, régime dynamique, besoins de chauffage',
     'Jonctions des parois intérieures (cloisons) avec l’enveloppe',
   ];
@@ -738,13 +886,13 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
         ? `jonctions entre niveaux : vide de ${num(build.stack?.gap ?? STACK_GAP, 0)} mm entre la toiture du bas et le plancher du haut, isolé par l’extérieur sur toute la hauteur (PIR ${num(band.t, 0)} mm) — hauteur du vide : hypothèse à confirmer`
         : `jonctions entre niveaux : vide de ${num(build.stack?.gap ?? STACK_GAP, 0)} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande — hypothèse à confirmer`,
     );
-    if (points) notVerified.unshift('Ponts ponctuels aux jonctions entre niveaux (angles et poteaux × jonction entre niveaux) : pas encore calculés en 3D');
   } else if (env.counts.levels > 1 && stackMode(settings) === 'open')
     toVerify.push('box superposées : vide entre la toiture du bas et le plancher du haut derrière un parement non isolé, compté comme l’air extérieur (prudent) — ou l’isoler par l’extérieur (étape 1)');
   return {
     inputKey: studyKey(env, settings),
     vapour,
     ...(points ? { points, Hpoints } : {}),
+    ...(elements ? { elements, Helements } : {}),
     U: { wall: Uwall, roof: Uroof, floor: Ufloor, door: Udoor, doorFrom, glazing: area('glazing') > 0 ? glazingU : undefined },
     postes,
     bridges,

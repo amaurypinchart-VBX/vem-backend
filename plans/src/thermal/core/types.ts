@@ -119,6 +119,8 @@ export interface ConstructionLayer {
   gapLevel?: 0 | 1 | 2;
   /** sandwich : utiliser les couches du produit au lieu de son U déclaré */
   ignoreDeclaredU?: boolean;
+  /** résistance à la vapeur de cette couche (m), saisie depuis la fiche du produit (prime sur μ de la bibliothèque) */
+  sd?: number;
   note?: string;
 }
 
