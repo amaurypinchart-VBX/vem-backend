@@ -26,9 +26,9 @@ function sleep(ms: number) {
 // le tool-use de l'assistant, qui a besoin des blocs `tool_use`, pas juste du texte).
 export async function anthropicRequest(
   body: Record<string, any>,
-  opts: { timeoutMs?: number; retries?: number; betas?: string[] } = {}
+  opts: { timeoutMs?: number; retries?: number; betas?: string[]; signal?: AbortSignal } = {}
 ): Promise<any> {
-  const { timeoutMs = 30000, retries = 1, betas } = opts;
+  const { timeoutMs = 30000, retries = 1, betas, signal } = opts;
   const apiKey = getApiKey();
 
   let lastErr: any;
@@ -43,7 +43,8 @@ export async function anthropicRequest(
           ...(betas?.length ? { 'anthropic-beta': betas.join(',') } : {}),
         },
         body: JSON.stringify({ model: DEFAULT_MODEL, ...body }),
-        signal: AbortSignal.timeout(timeoutMs),
+        // annulation par l'appelant (bouton « Annuler ») en plus du délai maximal
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       });
 
       if (!response.ok) {
@@ -60,6 +61,7 @@ export async function anthropicRequest(
       return await response.json();
     } catch (e: any) {
       lastErr = e;
+      if (signal?.aborted) throw new AppError('Analyse annulée', 499);
       if (e.name === 'AbortError' || e.name === 'TimeoutError') {
         lastErr = new AppError('Délai dépassé en attendant la réponse de Claude', 504);
       }

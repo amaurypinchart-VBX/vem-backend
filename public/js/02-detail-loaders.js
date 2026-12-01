@@ -32,6 +32,8 @@ async function loadProjectDetail(id) {
   if (typeof loadInfoRequestsCard === 'function') loadInfoRequestsCard(id);
   // Planning estimatif de montage / démontage (js/19-assembly-plan.js)
   if (typeof loadAssemblyPlanCard === 'function') loadAssemblyPlanCard(id);
+  // État du projet par volet, clôture, suivi, analyse (js/24-project-review.js)
+  if (typeof loadProjectStateCard === 'function') loadProjectStateCard(id);
 
   document.getElementById('detail-name').textContent = p.name;
   document.getElementById('detail-sub').textContent = `${p.internalNumber} · ${p.client?.name||''}`;

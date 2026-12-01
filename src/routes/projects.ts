@@ -7,8 +7,7 @@ import { io } from '../index';
 import { notifyTubizeTruckMovement } from '../services/telegramService';
 import { createWarehouseTask, updateWarehouseTask } from '../services/warehouseAppService';
 import { sendMail } from '../services/emailService';
-import { generateProjectReport } from '../services/projectReportService';
-import { generateProjectReportPdf } from '../services/pdfService';
+import { buildProjectReportPdf, reportOptions } from '../services/projectReportPdf';
 import { checklistProgress } from '../services/checklistService';
 import { deleteFromCloudinary } from '../services/cloudinaryService';
 import { saveProjectFilePdf } from '../utils/saveProjectFile';
@@ -613,32 +612,28 @@ router.get('/:id/trucks', async (req: AuthRequest, res: Response, next: NextFunc
   } catch (err) { next(err); }
 });
 
-// GET /projects/:id/report/pdf — rapport complet du projet (même contenu que
-// celui produit par l'assistant IA en chat, voir services/projectReportService.ts)
+// Rapport de projet en PDF vectoriel (services/projectReportPdf.ts) : état par volet, chronologie, analyse opérationnelle
+// ENREGISTRÉE (aucun appel IA à l'export), détails, limites des données. Audience interne / client (?audience=client).
+// GET /projects/:id/report/pdf?lang=fr|en|nl&audience=internal|client&sections=a,b — lien direct (assistant) : archivé dans les fichiers.
 router.get('/:id/report/pdf', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const lang = req.query.lang === 'en' ? 'en' : 'fr';
-    const report = await generateProjectReport(req.params.id);
-    const pdf = await generateProjectReportPdf({
-      project: report.data.project,
-      client: report.data.client,
-      technicalManager: report.data.technicalManager,
-      team: report.data.team,
-      trucks: report.data.trucks,
-      teamBookings: report.data.teamBookings,
-      hotelBookings: report.data.hotelBookings,
-      tasks: report.data.tasks,
-      tickets: report.data.tickets,
-      dailyReports: report.data.dailyReports,
-      narrative: report.narrative,
-      lang,
-    });
-    saveProjectFilePdf(req.params.id, pdf, `Rapport_${report.data.project.internalNumber}.pdf`, 'rapport_projet', req.user?.id);
-    res.set({
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="Rapport_${report.data.project.internalNumber}.pdf"`,
-    });
-    res.send(pdf);
+    const opts = reportOptions(req.query as Record<string, any>, req.user);
+    const r = await buildProjectReportPdf(req.params.id, opts);
+    saveProjectFilePdf(req.params.id, r.buffer, r.fileName, 'rapport_projet', req.user?.id);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="${r.fileName}"` });
+    res.send(r.buffer);
+  } catch (err) { next(err); }
+});
+
+// POST /projects/:id/report/pdf { lang, audience, sections[], comment, analysisId, timeAnalysis, save } — fenêtre « 📊 Rapport »
+// (aperçu : save absent ; « Générer PDF » : save = true → copie dans les fichiers du projet).
+router.post('/:id/report/pdf', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const opts = reportOptions(req.body || {}, req.user);
+    const r = await buildProjectReportPdf(req.params.id, opts);
+    if (req.body?.save === true) saveProjectFilePdf(req.params.id, r.buffer, r.fileName, opts.audience === 'client' ? 'rapport_client' : 'rapport_projet', req.user?.id);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${req.body?.save ? 'attachment' : 'inline'}; filename="${r.fileName}"`, 'X-Report-Pages': String(r.pages), 'X-Report-Analysis': r.analysisId || '' });
+    res.send(r.buffer);
   } catch (err) { next(err); }
 });
 

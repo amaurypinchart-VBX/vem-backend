@@ -362,7 +362,8 @@
     <div class="pg-actions">
       <button class="btn btn-ghost btn-sm" onclick="openEditProjectModal(CURRENT_PROJECT_ID)" title="Modifier les infos du projet">✏️ Modifier</button>
       <button class="btn btn-ghost btn-sm" id="detail-info-req-btn" onclick="openInfoRequestModal(CURRENT_PROJECT_ID)" title="Envoyer par mail les questions sur les infos qui manquent (réponse au mail = projet rempli, rappels automatiques)" style="display:none;">📨 Demander des infos</button>
-      <button class="btn btn-ghost btn-sm" onclick="showReportModal()">📊 Rapport IA</button>
+      <button class="btn btn-ghost btn-sm" id="detail-analysis-btn" onclick="openProjectAnalysis(CURRENT_PROJECT_ID)" title="Analyse opérationnelle : constats, causes probables, actions — brouillon jusqu'à validation" style="display:none;">🔎 Analyser</button>
+      <button class="btn btn-ghost btn-sm" onclick="showReportModal()" title="Rapport PDF du projet (version interne ou client)">📊 Rapport</button>
       <button class="btn btn-ghost btn-sm" onclick="goto('handover')">🧾 Handover</button>
       <button class="btn btn-ghost btn-sm" onclick="showModal('modal-ticket')">🛠️ Ticket</button>
       <button class="btn btn-ghost btn-sm" onclick="openTemplateTasksModal()" title="Ajouter plusieurs tâches d'un coup depuis le template">📋 Plusieurs tâches</button>
@@ -385,7 +386,7 @@
     <div class="tab" onclick="switchTab(this,'dtab-briefing')">📋 Briefing</div>
     <div class="tab" onclick="switchTab(this,'dtab-files');loadDetailFiles(CURRENT_PROJECT_ID)">📁 Fichiers</div>
   </div>
-  <div id="dtab-info"><div id="detail-prep-checklist-card"></div><div id="detail-info-requests-card"></div><div id="detail-info-content"><div class="empty"><div class="empty-title">Chargement...</div></div></div><div id="detail-assembly-plan-card"></div></div>
+  <div id="dtab-info"><div id="detail-state-card"></div><div id="detail-prep-checklist-card"></div><div id="detail-info-requests-card"></div><div id="detail-info-content"><div class="empty"><div class="empty-title">Chargement...</div></div></div><div id="detail-assembly-plan-card"></div></div>
   <div id="dtab-tasks" style="display:none;"><div id="detail-tasks-content"><div class="empty"><div class="empty-title">Chargement...</div></div></div></div>
   <div id="dtab-daily" style="display:none;"><div id="detail-checklist-card"></div><div id="detail-timesheets-card"></div><div id="detail-daily-content"><div class="empty"><div class="empty-icon">📓</div><div class="empty-title">Aucun rapport</div></div></div></div>
   <div id="dtab-handover" style="display:none;"><div id="detail-checklist-handover-note"></div><div id="detail-handover-content"><div class="empty"><div class="empty-icon">🧾</div><div class="empty-title">Aucun handover</div></div></div></div>
@@ -1069,6 +1070,13 @@
             <input class="input" type="date" id="handover-date">
           </div>
         </div>
+        <div class="form-group2" style="margin-top:8px;">
+          <label class="form-label2">Type de fiche</label>
+          <select class="input" id="handover-kind">
+            <option value="client">🤝 Réception client — signature du client + signature Viewbox</option>
+            <option value="internal">🔧 Réception interne — validation Viewbox (site manager) seulement</option>
+          </select>
+        </div>
         <!-- Client : choix dans la base OU saisie libre -->
         <div class="form-group2" style="margin-top:8px;">
           <label class="form-label2">Client / Société</label>
@@ -1255,8 +1263,8 @@
     <!-- Header -->
     <div class="modal-head" style="flex-shrink:0;">
       <div>
-        <div class="modal-title">📊 Générer un Rapport</div>
-        <div style="font-size:12px;color:var(--text2);margin-top:3px;">Choisissez les sections à inclure</div>
+        <div class="modal-title">📊 Rapport du projet (PDF)</div>
+        <div style="font-size:12px;color:var(--text2);margin-top:3px;">PDF produit par le serveur : état par volet, chronologie, analyse enregistrée, limites des données. Aucun nouvel appel à l’IA.</div>
       </div>
       <button class="modal-close" onclick="closeModal('modal-report')">×</button>
     </div>
@@ -1268,25 +1276,25 @@
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;">
         <div id="rtype-full" onclick="selectReportType('full')" style="border:2px solid var(--accent);border-radius:var(--radius);padding:14px;cursor:pointer;text-align:center;background:rgba(230,57,70,.06);">
           <div style="font-size:22px;margin-bottom:6px;">📋</div>
-          <div style="font-weight:700;font-size:14px;">Rapport complet</div>
-          <div style="font-size:12px;color:var(--text2);margin-top:3px;">Toutes les données du projet</div>
+          <div style="font-weight:700;font-size:14px;">Rapport interne</div>
+          <div style="font-size:12px;color:var(--text2);margin-top:3px;">Complet : journaux, difficultés, causes, actions</div>
         </div>
         <div id="rtype-client" onclick="selectReportType('client')" style="border:2px solid var(--border);border-radius:var(--radius);padding:14px;cursor:pointer;text-align:center;">
           <div style="font-size:22px;margin-bottom:6px;">🤝</div>
-          <div style="font-weight:700;font-size:14px;">Présentation client</div>
-          <div style="font-size:12px;color:var(--text2);margin-top:3px;">Format soigné pour le client</div>
+          <div style="font-weight:700;font-size:14px;">Version client</div>
+          <div style="font-size:12px;color:var(--text2);margin-top:3px;">Sans données internes ni brouillon d’analyse</div>
         </div>
       </div>
 
-      <!-- Sections -->
-      <div style="font-size:12px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.7px;margin-bottom:6px;">Sections à inclure</div>
+      <!-- Sections (identité, synthèse par volet et limites des données : toujours incluses) -->
+      <div style="font-size:12px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.7px;margin-bottom:6px;">Sections à inclure <span style="font-weight:400;text-transform:none;">— identité, synthèse par volet et limites des données sont toujours dans le rapport</span></div>
       <div style="font-size:11px;color:#8892a4;margin-bottom:10px;" id="report-sections-hint">Cliquez pour sélectionner / désélectionner</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px;" id="report-sections">
-        <div class="report-section-toggle active" data-section="overview" onclick="toggleReportSection(this);return false;">
-          <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">📋</span><div><div style="font-weight:600;font-size:13px;">Vue d'ensemble</div><div style="font-size:11px;color:#8892a4;">Infos projet, dates, équipe</div></div></div>
+        <div class="report-section-toggle active" data-section="timeline" onclick="toggleReportSection(this);return false;">
+          <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">🗓️</span><div><div style="font-weight:600;font-size:13px;">Chronologie</div><div style="font-size:11px;color:#8892a4;">Prévu / réalisé, réceptions, écarts</div></div></div>
         </div>
-        <div class="report-section-toggle active" data-section="tasks" onclick="toggleReportSection(this);return false;">
-          <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">✅</span><div><div style="font-weight:600;font-size:13px;">Tâches</div><div style="font-size:11px;color:#8892a4;">Statut et avancement</div></div></div>
+        <div class="report-section-toggle active" data-section="followups" onclick="toggleReportSection(this);return false;">
+          <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">📌</span><div><div style="font-weight:600;font-size:13px;">Suivi du chantier</div><div style="font-size:11px;color:#8892a4;">Écarts, livraisons, levage, réserves</div></div></div>
         </div>
         <div class="report-section-toggle active" data-section="daily" onclick="toggleReportSection(this);return false;">
           <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">📓</span><div><div style="font-weight:600;font-size:13px;">Daily Reports</div><div style="font-size:11px;color:#8892a4;">Journal journalier</div></div></div>
@@ -1306,8 +1314,8 @@
         <div class="report-section-toggle" data-section="logistics" onclick="toggleReportSection(this);return false;">
           <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">🚛</span><div><div style="font-weight:600;font-size:13px;">Logistique</div><div style="font-size:11px;color:#8892a4;">Camions et machines</div></div></div>
         </div>
-        <div class="report-section-toggle active" data-section="ai_summary" onclick="toggleReportSection(this);return false;">
-          <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">🤖</span><div><div style="font-weight:600;font-size:13px;">Résumé IA</div><div style="font-size:11px;color:#8892a4;">Analyse et points clés</div></div></div>
+        <div class="report-section-toggle active" data-section="analysis" onclick="toggleReportSection(this);return false;">
+          <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">🔎</span><div><div style="font-weight:600;font-size:13px;">Analyse opérationnelle</div><div style="font-size:11px;color:#8892a4;" id="report-analysis-hint">Dernière analyse enregistrée (validée de préférence)</div></div></div>
         </div>
         <div class="report-section-toggle" data-section="time_analysis" onclick="toggleReportSection(this);return false;">
           <div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><span style="font-size:18px;">⏱️</span><div><div style="font-weight:600;font-size:13px;">Temps par tâche</div><div style="font-size:11px;color:#8892a4;">Heures × ouvriers par catégorie</div></div></div>
@@ -1325,7 +1333,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
           <div>
             <div style="font-size:12px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.7px;">⏱️ Analyse temps par tâche</div>
-            <div style="font-size:11px;color:var(--text3);margin-top:2px;">Reprend les heures et le nombre d'hommes saisis tâche par tâche dans les rapports journaliers (Installation / Démontage) et ajoute une courte synthèse IA.</div>
+            <div style="font-size:11px;color:var(--text3);margin-top:2px;">Reprend les heures et le nombre d'hommes saisis tâche par tâche dans les rapports journaliers (Installation / Démontage). Les valeurs corrigées ici sont reprises dans le PDF ; la synthèse IA de ce panneau n'est pas imprimée.</div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn btn-blue btn-sm" onclick="runTimeAnalysisForReport()" id="ta-run-btn">🤖 Lancer / relancer l'analyse</button>
@@ -1355,6 +1363,7 @@
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;"><input type="radio" name="report-lang" value="fr" checked> Français</label>
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;"><input type="radio" name="report-lang" value="en"> English</label>
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;"><input type="radio" name="report-lang" value="nl"> Nederlands</label>
+        <span style="font-size:11px;color:var(--text3);">(EN / NL : titres traduits ; explications, journaux et analyse en français)</span>
       </div>
 
       <!-- Status -->
@@ -1403,6 +1412,7 @@
 <script src="js/20-plan-approvals.js"></script>
 <script src="js/22-chantier.js"></script>
 <script src="js/23-attestation.js"></script>
+<script src="js/24-project-review.js"></script>
 <script src="js/21-mobile-ui.js"></script>
 </body>
 </html>

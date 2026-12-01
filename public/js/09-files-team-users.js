@@ -935,6 +935,17 @@ async function editHandoverFields(handoverId, projectId) {
           </div>
         </div>
 
+        <!-- Type de fiche : réception client (2 signatures) ou interne (Viewbox seule) ; vide = anciennes fiches -->
+        <div style="background:var(--bg3);border-radius:10px;padding:14px;margin-bottom:12px;">
+          <div style="font-size:11px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:8px;">🧾 Type de fiche</div>
+          <select class="input" id="hf-kind">
+            <option value="" ${!h.kind ? 'selected' : ''}>Non précisé (ancienne fiche)</option>
+            <option value="client" ${h.kind === 'client' ? 'selected' : ''}>🤝 Réception client — signature du client + signature Viewbox</option>
+            <option value="internal" ${h.kind === 'internal' ? 'selected' : ''}>🔧 Réception interne — validation Viewbox (site manager) seulement</option>
+          </select>
+          <div style="font-size:12px;color:var(--text3);margin-top:6px;">Sert à l’état du projet : une réception interne ne remplace pas la réception client.</div>
+        </div>
+
         <!-- Check-list de montage : dans le document ou seulement en annexe -->
         ${h.checklistSummary ? `
         <div style="background:var(--bg3);border-radius:10px;padding:14px;margin-bottom:12px;">
@@ -1035,6 +1046,7 @@ async function saveHandoverFields(handoverId, projectId, overlay) {
     scopeOfWork: document.getElementById('hf-scope')?.value || null,
     // check-list de montage en annexe (absent quand le projet n'a pas de check-list)
     checklistMode: document.getElementById('hf-checklistMode') ? document.getElementById('hf-checklistMode').value : undefined,
+    kind: document.getElementById('hf-kind') ? (document.getElementById('hf-kind').value || null) : undefined,
   });
   if (res?.success) {
     toast('Handover mis à jour ✅','success');
