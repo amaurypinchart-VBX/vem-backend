@@ -1738,6 +1738,97 @@ console.log('[migration] briefings.studio_slides OK (+ migration v2 → studio_s
   }
   await migrateBriefingNext();
   await migrateThermal();
+  await migrateProjectReview();
+}
+
+/**
+ * État du projet, suivi du chantier, analyse opérationnelle IA (A. Pinchart 01.12.2026). Additif, rejouable :
+ * colonnes nulles par défaut (projets et fiches existants inchangés), deux tables, index partiel « une analyse en cours par projet ».
+ * Au démarrage, une analyse restée « running » (serveur redémarré pendant l'appel) passe en « failed ».
+ */
+export async function migrateProjectReview() {
+  try {
+    for (const sql of [
+      `ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "closure" JSONB`,
+      `ALTER TABLE "handovers" ADD COLUMN IF NOT EXISTS "kind" TEXT`,
+      `CREATE TABLE IF NOT EXISTS "project_followups" (
+        "id"            TEXT         NOT NULL,
+        "project_id"    TEXT         NOT NULL,
+        "kind"          TEXT         NOT NULL,
+        "title"         TEXT         NOT NULL,
+        "description"   TEXT,
+        "phase"         TEXT,
+        "status"        TEXT         NOT NULL DEFAULT 'open',
+        "planned_at"    TIMESTAMP(3),
+        "actual_at"     TIMESTAMP(3),
+        "reason"        TEXT,
+        "owner_name"    TEXT,
+        "owner_user_id" TEXT,
+        "due_date"      TIMESTAMP(3),
+        "proof_note"    TEXT,
+        "proof_url"     TEXT,
+        "proof_file_id" TEXT,
+        "source_type"   TEXT,
+        "source_id"     TEXT,
+        "origin"        TEXT         NOT NULL DEFAULT 'manual',
+        "origin_key"    TEXT,
+        "details"       JSONB,
+        "priority"      TEXT,
+        "created_by"    TEXT,
+        "created_at"    TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at"    TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "closed_at"     TIMESTAMP(3),
+        "closed_by"     TEXT,
+        CONSTRAINT "project_followups_pkey" PRIMARY KEY ("id")
+      )`,
+      `CREATE INDEX IF NOT EXISTS "project_followups_project_id_idx" ON "project_followups" ("project_id")`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "project_followups_origin_key_key" ON "project_followups" ("origin_key")`,
+      `DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'project_followups_project_id_fkey') THEN
+          ALTER TABLE "project_followups" ADD CONSTRAINT "project_followups_project_id_fkey"
+            FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+        END IF;
+      END $$`,
+      `CREATE TABLE IF NOT EXISTS "project_analyses" (
+        "id"                TEXT         NOT NULL,
+        "project_id"        TEXT         NOT NULL,
+        "status"            TEXT         NOT NULL DEFAULT 'running',
+        "requested_by"      TEXT,
+        "requested_by_name" TEXT,
+        "prompt_version"    TEXT         NOT NULL,
+        "schema_version"    TEXT         NOT NULL,
+        "model"             TEXT,
+        "source_hash"       TEXT,
+        "snapshot"          JSONB,
+        "result"            JSONB,
+        "warnings"          JSONB,
+        "error"             TEXT,
+        "usage"             JSONB,
+        "duration_ms"       INTEGER,
+        "validated_by"      TEXT,
+        "validated_by_name" TEXT,
+        "validated_at"      TIMESTAMP(3),
+        "validation_note"   TEXT,
+        "created_at"        TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "finished_at"       TIMESTAMP(3),
+        CONSTRAINT "project_analyses_pkey" PRIMARY KEY ("id")
+      )`,
+      `CREATE INDEX IF NOT EXISTS "project_analyses_project_id_idx" ON "project_analyses" ("project_id")`,
+      // une seule analyse en cours par projet : le 2e lancement (double clic, 2 onglets) échoue sur cet index
+      `CREATE UNIQUE INDEX IF NOT EXISTS "project_analyses_one_running" ON "project_analyses" ("project_id") WHERE "status" = 'running'`,
+      `DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'project_analyses_project_id_fkey') THEN
+          ALTER TABLE "project_analyses" ADD CONSTRAINT "project_analyses_project_id_fkey"
+            FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+        END IF;
+      END $$`,
+      `UPDATE "project_analyses" SET "status" = 'failed', "error" = 'Serveur redémarré pendant l''analyse : relancer.', "finished_at" = CURRENT_TIMESTAMP WHERE "status" = 'running'`,
+    ])
+      await prisma.$executeRawUnsafe(sql);
+    logger.info('[migration] état du projet / suivi / analyses : colonnes et tables créées si absentes');
+  } catch (e: any) {
+    logger.warn(`[migration] project review : ${e.message}`);
+  }
 }
 
 /** Plans Viewbox › Étude thermique : bibliothèque partagée (matériaux, produits, parois types, détails). Additif, rejouable. */

@@ -118,6 +118,7 @@ export const RULES: Record<string, Rule[]> = {
     { m: 'PATCH', p: '/:id/trucks/:truckId', need: 'write', proj: async (p) => [p.id, await look.truck(p.truckId)] },
     { m: 'DELETE', p: '/:id/trucks/:truckId', need: 'write', proj: async (p) => [p.id, await look.truck(p.truckId)] },
     { m: 'GET', p: '/:id/report/pdf', need: 'read', proj: (p) => [p.id] },
+    { m: 'POST', p: '/:id/report/pdf', need: 'read', proj: (p) => [p.id] },
     { m: 'GET', p: '/:id/task-hours', need: 'read', proj: (p) => [p.id] },
     { m: 'GET', p: '/:id/files', need: 'read', proj: (p) => [p.id] },
     { m: 'PUT', p: '/:id/files/reorder', need: 'write', proj: (p) => [p.id] },

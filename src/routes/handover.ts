@@ -126,6 +126,9 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
       ...handoverData
     } = req.body;
 
+    // type de fiche : client | internal ; absent = non précisé (jamais deviné)
+    if (handoverData.kind !== undefined && handoverData.kind !== null && !['client', 'internal'].includes(handoverData.kind)) throw new AppError('Type de fiche invalide (client ou internal)', 400);
+
     const h = await prisma.handover.create({
       data: {
         ...handoverData,
@@ -165,6 +168,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response, next: NextFunction)
       attestation: _attestation,
       ...data
     } = req.body;
+    if (data.kind !== undefined && data.kind !== null && !['client', 'internal'].includes(data.kind)) throw new AppError('Type de fiche invalide (client ou internal)', 400);
     // place de la check-list : checklistMode body | annex | none (checklistAnnex seul = ancien écran, gardé)
     if (data.checklistMode !== undefined) {
       if (!['body', 'annex', 'none'].includes(data.checklistMode)) throw new AppError('checklistMode invalide', 400);

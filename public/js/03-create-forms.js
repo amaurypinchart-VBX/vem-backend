@@ -597,6 +597,8 @@ async function createHandover() {
 
   const res = await api('POST', '/handover', {
     projectId,
+    // type de fiche : réception client (2 signatures) ou interne (validation Viewbox seule)
+    kind:          document.getElementById('handover-kind')?.value || undefined,
     clientName:    clientName || responsible || undefined,
     generalNotes:  notes || undefined,
     siteManagerId: CURRENT_USER?.id,

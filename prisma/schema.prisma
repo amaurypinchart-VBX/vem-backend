@@ -214,6 +214,10 @@ model Project {
   // VEM Chantier : jours d'accès des installateurs avant l'installation / après le démontage (null = réglage général, 14)
   siteDaysBefore      Int?          @map("site_days_before")
   siteDaysAfter       Int?          @map("site_days_after")
+  /// Clôture du projet (A. Pinchart 01.12.2026) : documents requis, démontage confirmé, clôture documentaire —
+  /// { required: { checklist?, clientReception?, reserves?, dailyReports?, dismantling? }, dismantlingDone?: { at, by, byName, note },
+  ///   closedAt?, closedBy?, closedByName?, note?, history: [...] } ; null = règles par défaut (src/services/projectStateLogic.ts)
+  closure             Json?         @map("closure")
   createdAt           DateTime      @default(now()) @map("created_at")
   updatedAt           DateTime      @updatedAt @map("updated_at")
 
@@ -244,6 +248,8 @@ model Project {
   infoRequests     InfoRequest[]
   assemblyPlans    AssemblyPlan[]
   planApprovals    PlanApproval[]
+  followups        ProjectFollowup[]
+  analyses         ProjectAnalysis[]
 
   @@map("projects")
 }
@@ -476,6 +482,8 @@ model Handover {
   checklistAnnex       Boolean   @default(false) @map("checklist_annex")
   /// place de la check-list dans le handover (PDF + page de signature) : body (dans le document) | annex (après les signatures) | none (pas du tout)
   checklistMode        String    @default("body") @map("checklist_mode")
+  /// type de fiche : client (signature client + site manager) | internal (réception interne, site manager seul) ; null = non précisé (anciennes fiches)
+  kind                 String?   @map("kind")
   /// langue du lien de signature client : page de signature, PDF signé et e-mail (fr | en)
   signatureLang        String    @default("fr") @map("signature_lang")
   /// attestation de bon montage (annexe V, arrêté du 25.07.2022) jointe au PDF signé : { enabled, values (champs modifiés à la main), updatedAt, updatedBy }
@@ -1669,4 +1677,80 @@ model SiteTimesheet {
   @@unique([projectId, workDate, filledById])
   @@index([projectId])
   @@map("site_timesheets")
+}
+
+// ─────────────────────────────────────────────
+// Suivi du chantier (A. Pinchart 01.12.2026) : écarts de planning, livraisons, levage, contrôles entrepôt,
+// décisions client, dépendances, réserves (responsable, échéance, preuve de levée), retours de démontage, actions.
+// Une action issue d'une analyse validée garde origin = 'analysis' et origin_key (unique : pas de doublon au 2e clic).
+// ─────────────────────────────────────────────
+model ProjectFollowup {
+  id          String    @id @default(uuid())
+  projectId   String    @map("project_id")
+  /// schedule_gap | delivery | lifting | warehouse_check | client_decision | dependency | reserve | dismantling_return | action
+  kind        String
+  title       String
+  description String?
+  phase       String?
+  /// open | done | cancelled
+  status      String    @default("open")
+  plannedAt   DateTime? @map("planned_at")
+  actualAt    DateTime? @map("actual_at")
+  reason      String?
+  ownerName   String?   @map("owner_name")
+  ownerUserId String?   @map("owner_user_id")
+  dueDate     DateTime? @map("due_date")
+  proofNote   String?   @map("proof_note")
+  proofUrl    String?   @map("proof_url")
+  proofFileId String?   @map("proof_file_id")
+  /// objet d'origine : handover_item | daily_report | truck | analysis_action …
+  sourceType  String?   @map("source_type")
+  sourceId    String?   @map("source_id")
+  /// manual | analysis | handover
+  origin      String    @default("manual")
+  originKey   String?   @unique @map("origin_key")
+  /// champs propres au type : { slot, storageZone, sequence, equipment, milestone, reusable, repair… }
+  details     Json?
+  priority    String?
+  createdById String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  closedAt    DateTime? @map("closed_at")
+  closedById  String?   @map("closed_by")
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("project_followups")
+}
+
+// Analyse opérationnelle IA d'un projet : brouillon jusqu'à validation humaine, jamais modifiée après coup.
+// snapshot = sources envoyées (identifiants opaques S1… → table / id / champ), source_hash = empreinte des données
+// pour signaler « données modifiées depuis l'analyse ». Une seule analyse « running » par projet (index partiel).
+model ProjectAnalysis {
+  id              String    @id @default(uuid())
+  projectId       String    @map("project_id")
+  /// running | draft | validated | failed | cancelled
+  status          String    @default("running")
+  requestedById   String?   @map("requested_by")
+  requestedByName String?   @map("requested_by_name")
+  promptVersion   String    @map("prompt_version")
+  schemaVersion   String    @map("schema_version")
+  model           String?
+  sourceHash      String?   @map("source_hash")
+  snapshot        Json?
+  result          Json?
+  warnings        Json?
+  error           String?
+  usage           Json?
+  durationMs      Int?      @map("duration_ms")
+  validatedById   String?   @map("validated_by")
+  validatedByName String?   @map("validated_by_name")
+  validatedAt     DateTime? @map("validated_at")
+  validationNote  String?   @map("validation_note")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  finishedAt      DateTime? @map("finished_at")
+  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("project_analyses")
 }

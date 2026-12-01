@@ -1016,6 +1016,10 @@ function selectReportType(type) {
 
 function showReportModal() {
   showModal('modal-report');
+  // analyse choisie dans la fenêtre « Analyse du projet » (js/24-project-review.js) : seulement pour ce lancement
+  if (typeof PR_REPORT_ANALYSIS !== 'undefined') PR_REPORT_ANALYSIS = null;
+  const aHint = document.getElementById('report-analysis-hint');
+  if (aHint) aHint.textContent = 'Dernière analyse enregistrée (validée de préférence)';
 
   // Repart de zéro à chaque ouverture — sinon le résultat de l'analyse IA
   // (TA_REPORT_DATA) reste affiché pour l'ancien projet si on rouvre la
