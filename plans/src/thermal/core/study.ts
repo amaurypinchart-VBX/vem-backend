@@ -9,7 +9,7 @@ import type { DetailRegion, DetailResult, DetailSpec, MaterialLookup } from './d
 import { computeDetail } from './detail';
 import type { BridgeClass, Envelope, EnvelopeElement } from './envelope';
 import type { Cap, JunctionClass, ViewboxBuild, WallPose } from './presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, STACK_BAND, STACK_GAP, capLabel, floorPeriod, roofPeriod, stackBand, wallPeriod } from './presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, STACK_BAND, STACK_GAP, capLabel, floorPeriod, joistName, roofPeriod, stackBand, wallPeriod } from './presets';
 import type { ThermalLibrary } from '../library/merge';
 import { materialLookup } from '../library/merge';
 import { computeConstruction } from './layers';
@@ -185,6 +185,22 @@ export interface MouldCheck {
   zone: string;
 }
 
+/**
+ * Partie courante (toiture, plancher, mur à montants) : point le plus froid de la face intérieure, au droit des gîtes /
+ * solives / montants qui traversent l'isolant — contrôlé comme un pont thermique (fRsi ≥ fRsi,min du local le plus
+ * exigeant). Analyse du 01.12.2026 : le plancher Viewbox (solives acier 60 × 100 sous le multiplex) donne fRsi 0,47
+ * (1 × 18 mm) / 0,62 (2 × 18 mm) ⇒ ligne froide au sol au droit de chaque solive, que l'étude ne signalait pas.
+ */
+export interface FieldCheck {
+  element: 'roof' | 'floor' | 'wall';
+  /** ce qui traverse l'isolant (gîtes acier, solives acier, montants…) */
+  name: string;
+  fRsi?: number;
+  /** température de surface la plus basse aux conditions de calcul (°C) */
+  thetaSi?: number;
+  mould?: MouldCheck;
+}
+
 /** Un endroit de l'enveloppe (un poteau, un angle, un côté de rive…) avec son capot et son contrôle de moisissure. */
 export interface LocationResult {
   id: string;
@@ -293,6 +309,8 @@ export interface StudyResult {
   notVerified: string[];
   /** condensation dans les parois (Glaser) : murs, toiture, plancher */
   vapour?: VapourCheck[];
+  /** moisissure / condensation de surface en partie courante (au droit des gîtes, solives, montants) */
+  fields?: FieldCheck[];
 }
 
 export const BRIDGE_LABEL: Record<BridgeClass, string> = {
@@ -642,8 +660,9 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     const rec = r.records.find((x) => x.key === 'thermal.U');
     if (rec) records.push({ ...rec, title: `Murs — ${wc.name}` });
   }
-  const roofD = runDetail(roofPeriod(build), lookup, opts.cache, true);
-  const floorD = runDetail(floorPeriod(build), lookup, opts.cache, true);
+  // facteur de température en partie courante aussi (sauf calcul rapide des solutions) : contrôlé plus bas
+  const roofD = runDetail(roofPeriod(build), lookup, opts.cache, !!opts.fast);
+  const floorD = runDetail(floorPeriod(build), lookup, opts.cache, !!opts.fast);
   const Uroof = roofD.Ueq;
   const Ufloor = floorD.Ueq;
   for (const [d, name] of [
@@ -771,6 +790,26 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     missing.push(...[...missingCls].map((m) => `${BRIDGE_LABEL[cls]} : ${m}`));
   }
   const stack = length('stack-edge');
+
+  // ─── parties courantes : surface au droit des gîtes / solives / montants (local le plus exigeant) ───
+  const fields: FieldCheck[] = [];
+  if (!opts.fast) {
+    const z = worstOf([]);
+    const field = (element: FieldCheck['element'], name: string, d: DetailResult) => {
+      if (d.fRsi === undefined) return;
+      fields.push({
+        element,
+        name,
+        fRsi: d.fRsi,
+        thetaSi: climate.thetaE + d.fRsi * (z.theta - climate.thetaE),
+        mould: { fMin: z.fMould, fDew: z.fDew, ok: d.fRsi >= z.fMould && d.fRsi >= z.fDew, dew: d.fRsi < z.fDew, zone: `${z.label}${z.id ? ` (${z.id})` : ''}` },
+      });
+    };
+    field('roof', `gîtes ${joistName(build.roof.joist, 'c')}`, roofD);
+    field('floor', `solives ${joistName(build.floor.joist, 'tube')}`, floorD);
+    const fr = build.wall.draw?.framing;
+    if (fr) field('wall', `montants ${fr.name}`, runDetail(wallPeriod(build), lookup, opts.cache, false));
+  }
 
   // ─── portes ───
   const Adoor = area('door');
@@ -924,6 +963,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   return {
     inputKey: studyKey(env, settings),
     vapour,
+    ...(fields.length ? { fields } : {}),
     ...(points ? { points, Hpoints } : {}),
     ...(elements ? { elements, Helements } : {}),
     U: { wall: Uwall, roof: Uroof, floor: Ufloor, door: Udoor, doorFrom, glazing: area('glazing') > 0 ? glazingU : undefined },

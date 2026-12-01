@@ -23,6 +23,9 @@ Spec : `docs/thermique/PROMPT_Etude_Thermique.md` (A. Pinchart, 30.11.2026). Cod
 | T9b | Pose de la paroi **à fleur de la box** par défaut (débord au choix, devant les poteaux / les rives au choix) ; capots **seulement par l'intérieur** par défaut ; **façades dessinées** (murs, vitrages toute hauteur, murs avec fenêtre, portes, parties ouvertes, contre une box) à l'écran et dans le rapport | ✅ 30.11.2026 |
 | T12 | Ponts ponctuels 3D **entre niveaux** (angles × jonction entre niveaux) ; **pieds et traversées** saisis (gaines, tuyaux, pieds sous plancher) avec χ calculé en 3D | ✅ 01.12.2026 |
 | T13 | Parois **couche par couche** (épaisseur au choix, ossature), **conseils calculés** (« isoler le vide technique », « pare-vapeur », « + 50 mm »…), description à l'**IA** ; **mur façade par façade** ; côté **contre un bâtiment chauffé / non chauffé** ; « 🧪 Essayer une autre paroi partout » dans Solutions | ✅ 01.12.2026 |
+| T13b | **Analyse couches / humidité / généralisation** (`docs/thermique/ANALYSE_Couches_Humidite_et_Generalisation.md`) ; **moisissure en partie courante** (au droit des solives / gîtes / montants) contrôlée — le plancher Viewbox par défaut (multiplex 18 sur solives acier) sortait sans alerte avec fRsi 0,47 | ✅ 01.12.2026 |
+| T14 | Couches et humidité : fiche des couches, sd mini / maxi, réserve de séchage, étanchéité à l'air + quantités + check-list, hygrovariables, humidité intérieure calculée, plancher sur vide | proposé |
+| T15–T18 | Bâtiment quelconque (bois, béton, métal léger), jonctions génériques, baies, exigences par pays, import | proposé |
 
 ## Réponses d'A. Pinchart (30.11.2026) et ce qui en a été fait
 
@@ -154,6 +157,14 @@ Testé avec des réponses IA simulées (le proxy du conteneur bloque l'API) ; à
 6. **Usage « couloir / circulation »** (20 °C, 50 % : température de la catégorie du bâtiment, SIA 380/1 — à confirmer).
 7. **Plan cliquable (étape 1)** : clic sur une box → numéro (changé dans **tous** les plans, comme la Vue 3D), usage, chauffée, θi / HR ; clic sur un mur extérieur → son mur et ce qu'il y a derrière (dehors / bâtiment chauffé / local non chauffé ou autre avec b), pour ce côté ou toute la façade.
 8. **Climat de « Berne (CH) »** : la recherche avait trouvé une église du Minnesota (44,16 / −92,78) ; le pays écrit dans le lieu (« (CH) », « Suisse », « Belgique »…) filtre maintenant la recherche et les communes passent d'abord ; un climat trouvé par l'ancienne recherche est recherché à nouveau à l'ouverture.
+
+## Analyse du 01.12.2026 (7e série) : quelles couches, humidité, outil pour tous
+
+« Réfléchis comme un ingénieur : quel pare-vapeur (ni trop, ni pas assez fermé), pare-pluie, le plancher où je ne mets
+rien sous le PIR, la toiture en PIR ; et rendre l'outil utilisable pour du bois, du béton, du métal léger. » ⇒ analyse
+complète, chiffres calculés avec le moteur, propositions T14–T18 et questions : `ANALYSE_Couches_Humidite_et_Generalisation.md`.
+Trouvé en chemin et corrigé : la moisissure n'était contrôlée qu'aux jonctions ; la **partie courante** (au droit des
+solives acier du plancher, des gîtes, des montants) l'est maintenant (`StudyResult.fields`, étape 2, rapport § 6.1).
 
 ## Ce qu'il manque pour la suite
 

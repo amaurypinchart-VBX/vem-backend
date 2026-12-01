@@ -583,9 +583,12 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
  * Verdict en tête de l'étude ; un clic dit pourquoi (A. Pinchart 01.12.2026 : « je ne sais pas changer le fait que ce
  * soit incomplet ») : ce qui manque et où le régler, l'objectif, les endroits à risque, ce qui est à vérifier.
  */
+const FIELD_ELEMENT: Record<'roof' | 'floor' | 'wall', string> = { roof: 'toiture', floor: 'plancher', wall: 'murs' };
+
 function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; busy: boolean; onGo: (s: Step) => void }) {
   const [open, setOpen] = useState(false);
   const risky = r.locations.filter((l) => l.mould && !l.mould.ok).length;
+  const fieldRisk = (r.fields ?? []).filter((f) => f.mould && !f.mould.ok);
   return (
     <span style={{ position: 'relative' }}>
       <button className={`badge ${r.verdict === 'ok' ? 'ok' : r.verdict === 'limit' ? 'orange' : 'ko'}`} style={{ fontSize: 13, padding: '4px 10px', cursor: 'pointer', border: 'none' }} onClick={() => setOpen((o) => !o)} data-testid="thermal-headline" title="Pourquoi ?">
@@ -621,6 +624,14 @@ function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; b
                 {risky} endroit{risky > 1 ? 's' : ''} avec risque de moisissure / condensation (ne rend pas l’étude incomplète).{' '}
                 <button className="btn small" onClick={() => onGo('caps')}>
                   Étape 3 Capots
+                </button>
+              </div>
+            )}
+            {fieldRisk.length > 0 && (
+              <div style={{ marginTop: 6 }} data-testid="thermal-why-fields">
+                Ligne froide en partie courante : {fieldRisk.map((f) => `${FIELD_ELEMENT[f.element]} au droit des ${f.name} (fRsi ${n2(f.fRsi, 2)} < ${n2(f.mould ? Math.max(f.mould.fMin, f.mould.fDew) : undefined, 2)})`).join(' ; ')}.{' '}
+                <button className="btn small" onClick={() => onGo('parts')}>
+                  Étape 2
                 </button>
               </div>
             )}
@@ -1055,8 +1066,8 @@ function BuildCard({
             />
           )}
         </div>
-        <RoofEditor b={b} setB={setB} lib={wlib} U={result?.U.roof} />
-        <FloorEditor b={b} setB={setB} lib={wlib} U={result?.U.floor} />
+        <RoofEditor b={b} setB={setB} lib={wlib} U={result?.U.roof} field={result?.fields?.find((f) => f.element === 'roof')} />
+        <FloorEditor b={b} setB={setB} lib={wlib} U={result?.U.floor} field={result?.fields?.find((f) => f.element === 'floor')} />
         <div className="hint" style={{ gridColumn: '1 / -1' }}>
           Rives {b.rim.name}, poteaux {b.post.b} × {b.post.b} × {b.post.t} vides, {b.postJoint.name.toLowerCase()} entre les poteaux de deux box. Source : {b.source.ref}.
         </div>

@@ -182,6 +182,25 @@ export function leverLabelIn(lang: Lang, l: Pick<LeverResult['lever'], 'id' | 'l
 }
 
 /** Local le plus exigeant des box d'un endroit (pour l'afficher dans la langue). */
+/** « gîtes C 60 × 90 × 3 », « solives tube 60 × 100 × 3 », « montants … » dans la langue du rapport. */
+function fieldName(name: string, lang: Lang): string {
+  if (lang === 'fr') return name;
+  const words: Record<string, { en: string; de: string }> = {
+    gîtes: { en: 'roof joists', de: 'Dachträger' },
+    solives: { en: 'floor joists', de: 'Bodenträger' },
+    montants: { en: 'studs', de: 'Ständer' },
+    tube: { en: 'tube', de: 'Rohr' },
+    acier: { en: 'steel', de: 'Stahl' },
+    bois: { en: 'timber', de: 'Holz' },
+    alu: { en: 'aluminium', de: 'Aluminium' },
+    plein: { en: 'solid', de: 'massiv' },
+    inox: { en: 'stainless', de: 'Edelstahl' },
+    résineux: { en: 'softwood', de: 'Nadelholz' },
+    feuillu: { en: 'hardwood', de: 'Laubholz' },
+  };
+  return name.replace(/[A-Za-zÀ-ÿ]+/g, (w) => words[w]?.[lang] ?? w).replace(/(\d),(\d)/g, lang === 'en' ? '$1.$2' : '$1,$2');
+}
+
 function worstRoom(modules: string[], s: ThermalStudySettings): { id: string; use: string; f: number } | null {
   let best: { id: string; use: string; f: number } | null = null;
   for (const id of modules) {
@@ -251,6 +270,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   else if (r.quality === 'suggested') reasons.push(L.t.reasonSuggested);
   if (verdict === 'limit' && r.eta !== undefined && r.eta > 0.95) reasons.push(L.t.reasonLimit);
   if (risky.length) reasons.push(L.t.riskLeft(risky.length));
+  const fieldRisk = (r.fields ?? []).filter((f) => f.mould && !f.mould.ok);
+  if (fieldRisk.length) reasons.push(L.t.fieldsRisk(fieldRisk.length));
 
   // ─── 1 synthèse ───
   h1('1', L.s.summary);
@@ -647,6 +668,21 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         const room = worstRoom(l.modules, s);
         return [locationLabelIn(lang, l), capTextIn(lang, l.cls, l.cap), N(l.fRsi, 2), N(l.mould ? Math.max(l.mould.fMin, l.mould.fDew) : undefined, 2), room ? `${L.uses[room.use as keyof typeof L.uses]} (${room.id})` : '—'];
       }),
+    );
+  }
+
+  if (r.fields?.length) {
+    para(L.t.fieldsIntro);
+    table(
+      L.t.fieldsCols.map((t, k) => ({ title: t, w: k === 0 ? 1.8 : k === 1 ? 2.4 : 1, align: k >= 2 && k <= 4 ? ('end' as const) : undefined })),
+      r.fields.map((f) => [
+        L.t.fieldElements[f.element],
+        fieldName(f.name, lang),
+        N(f.thetaSi, 1),
+        N(f.fRsi, 2),
+        N(f.mould ? Math.max(f.mould.fMin, f.mould.fDew) : undefined, 2),
+        f.mould ? { text: f.mould.ok ? L.t.fieldOk : L.t.fieldRisk, color: f.mould.ok ? VERDICT_COLORS.ok : VERDICT_COLORS.fail } : '—',
+      ]),
     );
   }
 

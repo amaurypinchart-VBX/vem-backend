@@ -9,6 +9,7 @@ import type { ThermalLibrary } from '../../thermal/library/merge';
 import { materialLookup } from '../../thermal/library/merge';
 import { materialOptions } from './useThermalLibrary';
 import { fmtNumber } from '../../thermal/core/units';
+import type { FieldCheck } from '../../thermal/core/study';
 
 type SetB = (f: (b: ViewboxBuild) => ViewboxBuild) => void;
 
@@ -141,13 +142,35 @@ function ExtraLayers({ lib, title, list, setList, testid, addLabel, defaultKey }
   );
 }
 
-export function RoofEditor({ b, setB, lib, U }: { b: ViewboxBuild; setB: SetB; lib: ThermalLibrary; U?: number }) {
+/**
+ * Surface intérieure en partie courante au droit des gîtes / solives (point le plus froid de la période calculée en 2D)
+ * contre le local le plus exigeant : une ligne froide au sol / au plafond sur toute la longueur de chaque profil.
+ */
+function FieldLine({ field, where, fix, testid }: { field?: FieldCheck; where: string; fix: string; testid: string }) {
+  if (!field?.mould || field.fRsi === undefined) return null;
+  const need = Math.max(field.mould.fMin, field.mould.fDew);
+  const ok = field.mould.ok;
+  return (
+    <div className={ok ? 'hint' : undefined} style={ok ? { marginTop: 2 } : { marginTop: 4, padding: '4px 8px', borderRadius: 6, background: '#fef2f2', color: '#991b1b' }} data-testid={testid} data-ok={ok ? '1' : '0'}>
+      {ok ? '✔' : '⚠'} Surface {where} ({field.name}) : {fmtNumber(field.thetaSi ?? NaN, 1)} °C aux conditions de calcul — fRsi {fmtNumber(field.fRsi, 2)} {ok ? '≥' : '<'} {fmtNumber(need, 2)} ({field.mould.zone})
+      {!ok && (
+        <>
+          {' '}
+          — {field.mould.dew ? 'condensation' : 'moisissure'} possible sur toute la longueur de chaque profil. Remède : {fix}.
+        </>
+      )}
+    </div>
+  );
+}
+
+export function RoofEditor({ b, setB, lib, U, field }: { b: ViewboxBuild; setB: SetB; lib: ThermalLibrary; U?: number; field?: FieldCheck }) {
   const r = b.roof;
   const set = (f: (x: ViewboxBuild['roof']) => ViewboxBuild['roof']) => setB((x) => ({ ...x, roof: f(x.roof) }));
   const above = r.above ?? [];
   return (
     <div data-testid="roof-editor">
       <b>Toiture</b> — U = {U === undefined ? '—' : fmtNumber(U, 3)} W/m²K <span className="hint">(gîtes comprises, calcul 2D)</span>
+      <FieldLine field={field} where="sous les gîtes" fix="plafond isolé sous les gîtes (« Sous les gîtes » ci-dessous) ou gîtes moins conductrices" testid="roof-field" />
       <div style={{ ...side, color: '#1d4ed8', marginTop: 4 }}>EXTÉRIEUR ↑</div>
       <div style={row} data-testid="roof-membrane">
         <span style={{ width: 150 }}>Étanchéité</span>
@@ -200,13 +223,14 @@ export function RoofEditor({ b, setB, lib, U }: { b: ViewboxBuild; setB: SetB; l
   );
 }
 
-export function FloorEditor({ b, setB, lib, U }: { b: ViewboxBuild; setB: SetB; lib: ThermalLibrary; U?: number }) {
+export function FloorEditor({ b, setB, lib, U, field }: { b: ViewboxBuild; setB: SetB; lib: ThermalLibrary; U?: number; field?: FieldCheck }) {
   const f = b.floor;
   const set = (g: (x: ViewboxBuild['floor']) => ViewboxBuild['floor']) => setB((x) => ({ ...x, floor: g(x.floor) }));
   const above = f.above ?? [];
   return (
     <div data-testid="floor-editor">
       <b>Plancher</b> — U = {U === undefined ? '—' : fmtNumber(U, 3)} W/m²K <span className="hint">(solives comprises, calcul 2D, dessous à l’air extérieur)</span>
+      <FieldLine field={field} where="au-dessus des solives" fix="isolant continu sous les solives (≥ 20 mm de PIR : « Isolant continu dessous ») ou rupteur entre solive et plaque" testid="floor-field" />
       <div style={{ ...side, color: '#b91c1c', marginTop: 4 }}>INTÉRIEUR ↑</div>
       <div style={row} data-testid="floor-finish">
         <span style={{ width: 150 }}>Revêtement</span>

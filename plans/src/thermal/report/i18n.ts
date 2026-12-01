@@ -155,6 +155,13 @@ export interface ThermalLabels {
     roomsMouldCols: string[];
     riskCols: string[];
     noRisk: string;
+    /** parties courantes (au droit des gîtes / solives / montants) */
+    fieldsIntro: string;
+    fieldsCols: string[];
+    fieldElements: { wall: string; roof: string; floor: string };
+    fieldOk: string;
+    fieldRisk: string;
+    fieldsRisk: (n: number) => string;
     glaserIntro: (room: string, ti: string, phi: string, te: string, phe: string) => string;
     glaserCols: string[];
     glaserElements: { wall: string; roof: string; floor: string };
@@ -411,6 +418,12 @@ const FR: ThermalLabels = {
     roomsMouldCols: ['Usage', 'θi (°C)', 'HR (%)', 'θsi min. moisissure (°C)', 'fRsi,min moisissure', 'fRsi,min rosée'],
     riskCols: ['Endroit', 'Capot', 'fRsi', 'Minimum', 'Local'],
     noRisk: 'Aucun endroit à risque.',
+    fieldsIntro: 'Parties courantes : surface intérieure la plus froide au droit des profils qui traversent l’isolant (gîtes, solives, montants), calculée en 2D sur une période — une ligne froide sur toute la longueur de chaque profil.',
+    fieldsCols: ['Paroi', 'Au droit de', 'θsi (°C)', 'fRsi', 'Minimum', 'État'],
+    fieldElements: { wall: 'Murs', roof: 'Toiture (plafond)', floor: 'Plancher (sol)' },
+    fieldOk: 'sans risque',
+    fieldRisk: 'risque',
+    fieldsRisk: (n) => `${n === 1 ? 'Une paroi a' : `${n} parois ont`} une ligne froide en partie courante (au droit des profils) : voir § 6.1.`,
     glaserIntro: (room, ti, phi, te, phe) => `Diffusion de vapeur à travers les parois courantes, en régime permanent aux conditions de calcul : local le plus humide « ${room} » (${ti} °C, ${phi} %), extérieur ${te} °C et ${phe} %. La pression de vapeur ne peut pas dépasser la pression de saturation : là où elle la touche, de l’eau condense.`,
     glaserCols: ['Paroi', 'Couches (intérieur → extérieur)', 'Résultat', 'Où', 'g/m² par jour', 'Mois par mois'],
     glaserElements: { wall: 'Murs', roof: 'Toiture', floor: 'Plancher' },
@@ -677,6 +690,12 @@ const EN: ThermalLabels = {
     roomsMouldCols: ['Use', 'θi (°C)', 'RH (%)', 'Min. θsi mould (°C)', 'fRsi,min mould', 'fRsi,min dew'],
     riskCols: ['Location', 'Cap', 'fRsi', 'Minimum', 'Room'],
     noRisk: 'No location at risk.',
+    fieldsIntro: 'Plain areas: coldest internal surface over the profiles that cross the insulation (roof joists, floor joists, studs), calculated in 2D over one period — a cold line along each profile.',
+    fieldsCols: ['Element', 'Over', 'θsi (°C)', 'fRsi', 'Minimum', 'Status'],
+    fieldElements: { wall: 'Walls', roof: 'Roof (ceiling)', floor: 'Floor' },
+    fieldOk: 'no risk',
+    fieldRisk: 'risk',
+    fieldsRisk: (n) => `${n === 1 ? 'One element has' : `${n} elements have`} a cold line in the plain area (over the profiles): see § 6.1.`,
     glaserIntro: (room, ti, phi, te, phe) => `Vapour diffusion through the plain elements, steady state at the design conditions: most humid room “${room}” (${ti} °C, ${phi} %), outside ${te} °C and ${phe} %. The vapour pressure cannot exceed the saturation pressure: where it touches it, water condenses.`,
     glaserCols: ['Element', 'Layers (inside → outside)', 'Result', 'Where', 'g/m² per day', 'Month by month'],
     glaserElements: { wall: 'Walls', roof: 'Roof', floor: 'Floor' },
@@ -949,6 +968,12 @@ const DE: ThermalLabels = {
     roomsMouldCols: ['Nutzung', 'θi (°C)', 'rF (%)', 'Min. θsi Schimmel (°C)', 'fRsi,min Schimmel', 'fRsi,min Taupunkt'],
     riskCols: ['Stelle', 'Kappe', 'fRsi', 'Minimum', 'Raum'],
     noRisk: 'Keine Stelle mit Risiko.',
+    fieldsIntro: 'Regelbereiche: kälteste raumseitige Oberfläche über den Profilen, die die Dämmung durchdringen (Dachträger, Bodenträger, Ständer), in 2D über ein Raster berechnet — eine kalte Linie entlang jedes Profils.',
+    fieldsCols: ['Bauteil', 'Über', 'θsi (°C)', 'fRsi', 'Minimum', 'Zustand'],
+    fieldElements: { wall: 'Wände', roof: 'Dach (Decke)', floor: 'Boden' },
+    fieldOk: 'kein Risiko',
+    fieldRisk: 'Risiko',
+    fieldsRisk: (n) => `${n === 1 ? 'Ein Bauteil hat' : `${n} Bauteile haben`} im Regelbereich eine kalte Linie (über den Profilen): siehe § 6.1.`,
     glaserIntro: (room, ti, phi, te, phe) => `Dampfdiffusion durch die Regelbauteile, stationär bei den Bemessungsbedingungen: feuchtester Raum „${room}“ (${ti} °C, ${phi} %), außen ${te} °C und ${phe} %. Der Dampfdruck kann den Sättigungsdruck nicht überschreiten: wo er ihn berührt, fällt Tauwasser aus.`,
     glaserCols: ['Bauteil', 'Schichten (innen → außen)', 'Ergebnis', 'Wo', 'g/m² pro Tag', 'Monatsverfahren'],
     glaserElements: { wall: 'Wände', roof: 'Dach', floor: 'Boden' },
