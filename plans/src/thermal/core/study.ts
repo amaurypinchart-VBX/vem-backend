@@ -5,7 +5,7 @@
 import type { CalcRecord, Verdict } from './records';
 import { num, thermalVerdict } from './records';
 import type { Construction } from './types';
-import type { DetailResult, DetailSpec, MaterialLookup } from './detail';
+import type { DetailRegion, DetailResult, DetailSpec, MaterialLookup } from './detail';
 import { computeDetail } from './detail';
 import type { BridgeClass, Envelope, EnvelopeElement } from './envelope';
 import type { Cap, JunctionClass, ViewboxBuild, WallPose } from './presets';
@@ -122,6 +122,14 @@ export interface ThermalStudySettings {
    * l'enveloppe ; null = sans capot à cet endroit ; absent = le capot du type
    */
   capsAt?: Partial<Record<JunctionClass, Record<string, Cap | null>>>;
+  /** « Mes capots » : capots définis dans l'étude (produit, épaisseur, côté, recouvrement), proposés pour tous les types */
+  customCaps?: Cap[];
+  /**
+   * formes dessinées dans le détail d'un type de jonction et ajoutées à tous ses endroits (capot sur mesure, cale,
+   * plaque… ; matériau « vide » = enlever une pièce) — A. Pinchart 01.12.2026 : « dessiner des capots ou autre qui
+   * seraient appliqués à tout le projet aux mêmes endroits et qui reprendraient le calcul »
+   */
+  shapes?: Partial<Record<JunctionClass, DetailRegion[]>>;
   door: DoorSetting;
   /** U des vitrages (Uw, W/m²K) ; absent = simple vitrage 10 mm calculé */
   glazingU?: number;
@@ -246,6 +254,8 @@ export interface PointResult {
   cells: number;
   locations: string[];
   quality: 'ok' | 'suggested' | 'incomplete';
+  /** ce qui empêche le calcul 3D (fuite d'air, λ manquant…) */
+  missing?: string[];
   /** modèles 2D tirés du 3D et U des parties courantes (formule de χ) */
   detail?: Pick<Point3DResult, 'L3D' | 'L2D' | 'U'> & { wallA: number; wallB: number; height: number };
 }
@@ -338,8 +348,27 @@ export function studyBuild(settings: ThermalStudySettings, lib0: ThermalLibrary,
 }
 
 /** Détail 2D d'un type de jonction avec un capot, pour la construction de l'étude (cache partagé). */
+/**
+ * Détail d'un type de jonction pour l'étude : la coupe Viewbox (avec la paroi, le capot) + les formes dessinées par
+ * l'utilisateur pour ce type (`settings.shapes`), posées par-dessus (la dernière forme l'emporte).
+ */
+export function junctionSpec(cls: JunctionClass, build: ViewboxBuild, cap: Cap | null | undefined, settings: Pick<ThermalStudySettings, 'shapes'>): DetailSpec {
+  const spec = JUNCTION_PRESET[cls](build, cap ?? undefined);
+  const extra = (settings.shapes?.[cls] ?? []).filter((r) => r.rect || r.poly);
+  if (!extra.length) return spec;
+  const sig = JSON.stringify(extra.map((r) => [r.rect, r.poly, r.material, r.lambda]));
+  let h = 2166136261;
+  for (let i = 0; i < sig.length; i++) h = Math.imul(h ^ sig.charCodeAt(i), 16777619) >>> 0;
+  return {
+    ...spec,
+    key: `${spec.key}+FORMES-${h.toString(36)}`,
+    name: `${spec.name} + ${extra.length} forme${extra.length > 1 ? 's' : ''} dessinée${extra.length > 1 ? 's' : ''}`,
+    regions: [...spec.regions, ...extra.map((r, i) => ({ ...r, id: `forme-${i + 1}`, from: 'drawn' as const }))],
+  };
+}
+
 export function bridgeDetail(settings: ThermalStudySettings, lib: ThermalLibrary, cls: JunctionClass, cap: Cap | null, cache?: DetailCache, fast = false): { spec: DetailSpec; d: DetailResult } {
-  const spec = JUNCTION_PRESET[cls](studyBuild(settings, lib, cache).build, cap ?? undefined);
+  const spec = junctionSpec(cls, studyBuild(settings, lib, cache).build, cap, settings);
   return { spec, d: runDetail(spec, materialLookup(studyLibrary(settings, lib)), cache, fast) };
 }
 
@@ -372,7 +401,10 @@ export function withStack(b: ViewboxBuild, s: Pick<ThermalStudySettings, 'stackG
 
 export function withPose(b: ViewboxBuild, pose?: WallPose): ViewboxBuild {
   if (!b.wall.draw) return b;
-  const p: WallPose = pose && pose.out > 0 ? { out: Math.round(pose.out), overPosts: !!pose.overPosts, overRims: !!pose.overRims } : POSE_FLUSH;
+  // couches cochées « par l'extérieur, tout autour » dans la paroi : elles décident de la pose
+  const own = b.wall.draw.pose?.fromLayers ? b.wall.draw.pose : undefined;
+  const q = own ?? pose;
+  const p: WallPose = q && q.out > 0 ? { out: Math.round(q.out * 10) / 10, overPosts: !!q.overPosts, overRims: !!q.overRims, ...(own ? { fromLayers: true } : {}) } : POSE_FLUSH;
   const key = p.out > 0 ? `${b.key}+pose${p.out}${p.overPosts ? 'P' : ''}${p.overRims ? 'R' : ''}` : b.key;
   return { ...b, key, wall: { ...b.wall, draw: { ...b.wall.draw, pose: p } } };
 }
@@ -400,7 +432,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -462,7 +494,7 @@ export interface RunOptions {
 const POINT_CACHE = new Map<string, Point3DResult>();
 
 const POINT_LABEL: Record<PointKind, string> = { 'corner-out': 'Angle sortant', 'corner-in': 'Angle rentrant', 'box-junction': 'Jonction de 2 box (poteaux)' };
-const capId = (c: Cap | null | undefined) => (c ? `${c.side}:${c.t}:${c.lambda}:${c.overlap}` : '');
+const capId = (c: Cap | null | undefined) => (c ? `${c.side}:${c.t}:${c.material ?? 'PIR-022'}:${c.lambda}:${c.overlap}` : '');
 
 function distSeg(p: [number, number], s: [[number, number], [number, number]]): number {
   const [a, b] = s;
@@ -478,7 +510,7 @@ function distSeg(p: [number, number], s: [[number, number], [number, number]]): 
  * (toiture) en haut et la rive basse (plancher) en bas, quand elles existent à cet endroit. Un calcul 3D par
  * combinaison (type × haut / bas × capot du poteau × capot de la rive), mis en cache.
  */
-export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lookup: MaterialLookup): PointResult[] {
+export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lookup: MaterialLookup, shapes: ThermalStudySettings['shapes'] = {}): PointResult[] {
   const rims = locations.filter((l) => (l.cls === 'roof-edge' || l.cls === 'floor-edge' || l.cls === 'stack-edge') && l.segment);
   const groups = new Map<string, PointResult>();
   for (const l of locations) {
@@ -499,7 +531,7 @@ export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lo
     }
   }
   for (const g of groups.values()) {
-    const spec = point3dSpec(build, g.kind, g.zone, { plan: g.capPlan ?? undefined, rim: g.capRim ?? undefined });
+    const spec = point3dSpec(build, g.kind, g.zone, { plan: g.capPlan ?? undefined, rim: g.capRim ?? undefined }, shapes);
     const ck = JSON.stringify([g.kind, g.zone, spec.plan.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), spec.vert.regions.map((r) => [r.rect, r.poly, r.material, r.lambda])]);
     let r = POINT_CACHE.get(ck);
     if (!r) {
@@ -512,6 +544,7 @@ export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lo
     g.fRsiCalc = r.fRsiCalc;
     g.cells = r.cells;
     g.quality = r.quality;
+    if (r.missing.length) g.missing = [...new Set(r.missing)];
     g.detail = { L3D: r.L3D, L2D: r.L2D, U: r.U, wallA: spec.dims.wallA, wallB: spec.dims.wallB, height: spec.dims.height };
   }
   return [...groups.values()].sort((a, b) => Math.abs(b.H ?? 0) - Math.abs(a.H ?? 0));
@@ -687,7 +720,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       const lsides = settings.sides ? locationSides(env, l) : [];
       const wkey = lsides.map((id) => settings.sides?.[id]?.wall).find((k): k is string => !!k && lib.constructions.has(k)) ?? settings.wall;
       const lb = lsides.length ? Math.max(...lsides.map((id) => sideB(settings, id))) : 1;
-      const spec = JUNCTION_PRESET[cls](wkey === settings.wall ? build : buildOf(wkey).build, l.cap ?? undefined);
+      const spec = junctionSpec(cls, wkey === settings.wall ? build : buildOf(wkey).build, l.cap, settings);
       const d = runDetail(spec, lookup, opts.cache, !!opts.fast);
       d.missing.forEach((m) => missingCls.add(m));
       const z = worstOf(l.modules);
@@ -723,7 +756,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       label: BRIDGE_LABEL[cls],
       length: L,
       cap: defCap,
-      detailKey: JUNCTION_PRESET[cls](build, defCap ?? undefined).key,
+      detailKey: junctionSpec(cls, build, defCap, settings).key,
       psi: L > 0 && Number.isFinite(H) ? H / L : undefined,
       fRsi: coldest.fRsi,
       thetaSi: coldest.thetaSi,
@@ -751,9 +784,9 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const HdoorPose = settings.door.psi * Lpose;
   const target = settings.target.value;
   // ─── ponts ponctuels (option 3D) ───
-  const points = settings.points3d && !opts.fast && opts.points !== false ? studyPoints(locResults, build, lookup) : undefined;
+  const points = settings.points3d && !opts.fast && opts.points !== false ? studyPoints(locResults, build, lookup, settings.shapes) : undefined;
   const Hpoints = points ? sum(points.map((p) => p.H ?? 0)) : 0;
-  if (points?.some((p) => p.chi === undefined)) missing.push('ponts ponctuels 3D : donnée manquante dans une coupe');
+  for (const p of points ?? []) if (p.chi === undefined) missing.push(`ponts ponctuels 3D — ${p.label} : ${p.missing?.join(', ') || 'calcul 3D impossible'} (décocher « Ponts ponctuels 3D » à l’étape 2 pour continuer sans eux)`);
   // ─── pieds et traversées saisis (χ en 3D, pas en calcul rapide) ───
   const elements = settings.pointElements?.length && !opts.fast ? studyElements(settings.pointElements, build, lookup, env.counts.ground ?? env.counts.modules) : undefined;
   const Helements = elements ? sum(elements.map((e) => e.H ?? 0)) : 0;

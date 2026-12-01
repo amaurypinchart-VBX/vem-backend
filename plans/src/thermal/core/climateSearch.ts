@@ -20,6 +20,12 @@ export interface ClimateSearchAnswer {
 
 export const placeKey = (place: string) => place.trim().toLowerCase().replace(/\s+/g, ' ');
 
+/**
+ * Version de la recherche du lieu : 2 depuis le 01.12.2026 (« Berne (CH) » trouvait une église du Minnesota : le pays
+ * écrit dans le lieu n'était pas pris en compte). Un climat trouvé par une version plus ancienne est recherché à nouveau.
+ */
+export const CLIMATE_SEARCH_VERSION = 2;
+
 /** Les 12 mois sont remplis (températures et humidités). */
 export const monthsComplete = (c: Pick<Climate, 'months'>) => !!c.months && c.months.length === 12 && c.months.every((m) => Number.isFinite(m?.theta) && Number.isFinite(m?.rh));
 
@@ -35,12 +41,13 @@ export function needsClimateSearch(c: Pick<Climate, 'place' | 'months' | 'months
   if (place.length < 2) return false;
   if (monthsTyped(c)) return false;
   if (!c.monthsAuto) return true;
+  if ((c.monthsAuto.v ?? 1) < CLIMATE_SEARCH_VERSION) return true;
   return placeKey(c.monthsAuto.place) !== place;
 }
 
 /** Remplit le climat mensuel de l'étude avec la réponse (le lieu de l'étude ne change pas). */
 export function applyClimateSearch(c: Climate, a: ClimateSearchAnswer, at: string): Climate {
-  const auto: ClimateAuto = { place: c.place, ...(a.found ? { found: a.found } : {}), lat: a.lat, lon: a.lon, ...(a.elevation !== undefined ? { elevation: a.elevation } : {}), ...(a.period ? { period: a.period } : {}), at };
+  const auto: ClimateAuto = { place: c.place, ...(a.found ? { found: a.found } : {}), lat: a.lat, lon: a.lon, ...(a.elevation !== undefined ? { elevation: a.elevation } : {}), ...(a.period ? { period: a.period } : {}), at, v: CLIMATE_SEARCH_VERSION };
   return { ...c, months: a.months.map((m) => ({ theta: m.theta, rh: m.rh })), monthsSource: a.source, monthsAuto: auto };
 }
 

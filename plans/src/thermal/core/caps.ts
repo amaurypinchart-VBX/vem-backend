@@ -5,7 +5,7 @@
 // du plan des capots. Tout est recalculé par le moteur 2D (détails en cache). Pur.
 import type { Envelope } from './envelope';
 import type { Cap, JunctionClass } from './presets';
-import { capLabel } from './presets';
+import { capLabel, capMat } from './presets';
 import type { DetailCache, LocationResult, StudyResult, ThermalStudySettings } from './study';
 import { BRIDGE_LABEL, bridgeDetail, runThermalStudy } from './study';
 import type { ThermalLibrary } from '../library/merge';
@@ -40,7 +40,20 @@ export const CAP_VARIANTS: Record<JunctionClass, Cap[]> = {
  * aussi les capots extérieurs / des deux côtés (autour des poteaux, sur et sous les rives).
  */
 export const capAllowed = (s: Pick<ThermalStudySettings, 'capsOutside'>, cap: Cap | null | undefined) => !cap || cap.side === 'inside' || !!s.capsOutside;
-export const capVariants = (cls: JunctionClass, s: Pick<ThermalStudySettings, 'capsOutside'>): Cap[] => CAP_VARIANTS[cls].filter((c) => capAllowed(s, c));
+export const capVariants = (cls: JunctionClass, s: Pick<ThermalStudySettings, 'capsOutside' | 'customCaps'>): Cap[] => [...CAP_VARIANTS[cls], ...customCapsFor(cls, s)].filter((c) => capAllowed(s, c));
+
+/**
+ * « Mes capots » (A. Pinchart 01.12.2026 : « dessiner des capots ou autre appliqués à tout le projet aux mêmes endroits,
+ * ajouter mais enlever, savoir l'épaisseur et le produit ») : capots définis dans l'étude (produit de la bibliothèque,
+ * épaisseur, côté, recouvrement), proposés partout avec les capots PIR. Un capot d'épaisseur 0 côté intérieur n'a de
+ * sens que sur une rive (canal rempli).
+ */
+export function customCapsFor(cls: JunctionClass, s: Pick<ThermalStudySettings, 'customCaps'>): Cap[] {
+  return (s.customCaps ?? []).filter((c) => c.t > 0 || (RIMS.has(cls) || cls === 'stack-edge'));
+}
+
+/** Clé d'un capot (sélecteurs, regroupements) : côté, épaisseur, matériau, λ, recouvrement. */
+export const capKeyOf = (c: Cap | null | undefined) => (c ? `${c.side}:${c.t}:${c.material ?? 'PIR-022'}:${c.lambda}:${c.overlap}` : '');
 
 /** Que faire quand aucun capot ne suffit (proposé dans Solutions). */
 export const UNRESOLVED_HINT: Record<JunctionClass, string> = {
@@ -60,23 +73,23 @@ const RIMS = new Set<JunctionClass>(['roof-edge', 'floor-edge', 'roof-junction',
 export function capText(cls: JunctionClass, cap: Cap | null | undefined): string {
   if (!cap) return 'sans capot';
   if (cls === 'stack-edge') {
-    if (cap.side === 'outside') return `capot PIR ${cap.t} mm extérieur sur les deux rives`;
-    if (cap.t === 0) return 'canaux des rives et pourtour du vide remplis de PIR';
-    return `canaux et vide remplis + capot PIR ${cap.t} mm intérieur${cap.side === 'both' ? ' et extérieur' : ''}`;
+    if (cap.side === 'outside') return `capot ${capMat(cap)} ${cap.t} mm extérieur sur les deux rives`;
+    if (cap.t === 0) return `canaux des rives et pourtour du vide remplis de ${capMat(cap)}`;
+    return `canaux et vide remplis + capot ${capMat(cap)} ${cap.t} mm intérieur${cap.side === 'both' ? ' et extérieur' : ''}`;
   }
   if (!RIMS.has(cls)) return capLabel(cap);
-  if (cap.side === 'outside') return cls === 'floor-junction' || cls === 'floor-edge' ? `capot PIR ${cap.t} mm sous la rive` : capLabel(cap);
-  if (cap.t === 0) return cls === 'roof-junction' || cls === 'floor-junction' ? 'canaux des rives remplis de PIR' : 'canal de la rive rempli de PIR';
-  if (cls === 'roof-edge') return `canal rempli + capot PIR ${cap.t} mm intérieur${cap.side === 'both' ? ' et extérieur' : ''}`;
-  if (cls === 'floor-edge') return `canal rempli + capot PIR ${cap.t} mm sous la rive`;
-  return `canaux remplis + capot PIR ${cap.t} mm sous les rives`;
+  if (cap.side === 'outside') return cls === 'floor-junction' || cls === 'floor-edge' ? `capot ${capMat(cap)} ${cap.t} mm sous la rive` : capLabel(cap);
+  if (cap.t === 0) return cls === 'roof-junction' || cls === 'floor-junction' ? `canaux des rives remplis de ${capMat(cap)}` : `canal de la rive rempli de ${capMat(cap)}`;
+  if (cls === 'roof-edge') return `canal rempli + capot ${capMat(cap)} ${cap.t} mm intérieur${cap.side === 'both' ? ' et extérieur' : ''}`;
+  if (cls === 'floor-edge') return `canal rempli + capot ${capMat(cap)} ${cap.t} mm sous la rive`;
+  return `canaux remplis + capot ${capMat(cap)} ${cap.t} mm sous les rives`;
 }
 
 export const sameCap = (a: Cap | null | undefined, b: Cap | null | undefined) =>
-  (!a && !b) || (!!a && !!b && a.t === b.t && a.side === b.side && a.lambda === b.lambda && a.overlap === b.overlap);
+  (!a && !b) || (!!a && !!b && a.t === b.t && a.side === b.side && a.lambda === b.lambda && a.overlap === b.overlap && (a.material ?? 'PIR-022') === (b.material ?? 'PIR-022'));
 
 /** Clé de prix d'un capot (mêmes clés que les leviers). */
-export const capPriceKey = (cap: Cap) => (cap.t === 0 ? 'canal' : `cap-${cap.t}${cap.side === 'both' ? '-both' : ''}`);
+export const capPriceKey = (cap: Cap) => (cap.id ? `cap-${cap.id}` : cap.t === 0 ? 'canal' : `cap-${cap.t}${cap.side === 'both' ? '-both' : ''}`);
 
 /** Réglages avec un capot posé à des endroits (le capot du type ne change pas). */
 export function setCapsAt(s: ThermalStudySettings, entries: Array<{ cls: JunctionClass; id: string; cap: Cap | null | undefined }>): ThermalStudySettings {
@@ -210,7 +223,8 @@ export function autoCaps(env: Envelope, s0: ThermalStudySettings, lib: ThermalLi
 
 /** Classement grossier des capots (pour ne jamais en retirer : un capot posé n'est remplacé que par un plus fort). */
 export function capStrength(c: Cap): number {
-  return (c.side === 'both' ? 2 : 1) * (c.t || 20) + (c.side === 'outside' ? 1 : 0);
+  // résistance de l'isolant (épaisseur équivalente en PIR) : un capot en laine de roche de 60 vaut moins qu'un PIR 60
+  return (c.side === 'both' ? 2 : 1) * ((c.t || 20) * (c.lambda > 0 ? PIR_LAMBDA / c.lambda : 1)) + (c.side === 'outside' ? 1 : 0);
 }
 
 export interface CapCode {

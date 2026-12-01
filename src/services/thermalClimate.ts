@@ -126,15 +126,60 @@ async function getJson(fetchImpl: FetchLike, url: string, what: string): Promise
   }
 }
 
+// Pays écrits dans le lieu (« Berne (CH) », « Bern, Suisse », « Nivelles, Belgique ») → code ISO pour Nominatim. Bug du
+// 01.12.2026 : « Berne (CH) » sans filtre de pays donnait une église du Minnesota (44,16 / −92,78) et son climat.
+const COUNTRY_WORDS: Array<[string, RegExp]> = [
+  ['ch', /\b(suisse|switzerland|schweiz|svizzera|svizra)\b/i],
+  ['be', /\b(belgique|belgi[eë]|belgium|belgien)\b/i],
+  ['fr', /\b(france|frankreich|frankrijk)\b/i],
+  ['de', /\b(allemagne|germany|deutschland|duitsland)\b/i],
+  ['nl', /\b(pays-bas|netherlands|nederland|niederlande)\b/i],
+  ['lu', /\b(luxembourg|luxemburg)\b/i],
+  ['it', /\b(italie|italy|italia|italien)\b/i],
+  ['at', /(?:^|[^a-zà-ÿ])(autriche|austria|[öo]sterreich)\b/i],
+  ['es', /\b(espagne|spain|espa[ñn]a|spanien)\b/i],
+  ['pl', /\b(pologne|poland|polska|polen)\b/i],
+  ['gb', /\b(royaume-uni|united kingdom|england|angleterre|scotland|[ée]cosse)(?:$|[^a-zà-ÿ])/i],
+  ['us', /(?:^|[^a-zà-ÿ])(usa|[ée]tats-unis|united states)\b/i],
+  ['ae', /(?:^|[^a-zà-ÿ])([ée]mirats arabes unis|united arab emirates|uae|dubai|abu dhabi)\b/i],
+];
+const ISO2 = new Set(['ch', 'be', 'fr', 'de', 'nl', 'lu', 'it', 'at', 'es', 'pl', 'gb', 'uk', 'us', 'ae', 'pt', 'dk', 'se', 'no', 'fi', 'ie', 'cz', 'sk', 'hu', 'ro', 'gr', 'ma', 'qa', 'sa', 'cn', 'jp', 'sg', 'ca', 'au']);
+
+/** Lieu tapé → texte à chercher (code pays entre parenthèses / en fin retiré) + code pays ISO s'il est écrit. */
+export function placeQuery(place: string): { q: string; country?: string } {
+  let q = place.trim();
+  let country: string | undefined;
+  // « Berne (CH) », « Bern, CH », « Bern CH »
+  const code = q.match(/(?:\(\s*([A-Za-z]{2})\s*\)|[,\s]\s*([A-Za-z]{2}))\s*$/);
+  const c = code && (code[1] ?? code[2])?.toLowerCase();
+  if (c && ISO2.has(c)) {
+    country = c === 'uk' ? 'gb' : c;
+    q = q.slice(0, code!.index).replace(/[\s,]+$/, '').trim();
+  }
+  if (!country) for (const [iso, re] of COUNTRY_WORDS) if (re.test(q)) {
+    country = iso;
+    break;
+  }
+  return { q: q || place.trim(), ...(country ? { country } : {}) };
+}
+
+export function nominatimUrl(q: string, country?: string, settlement = true): string {
+  return `${NOMINATIM_URL}?q=${encodeURIComponent(q)}&format=jsonv2&limit=1${country ? `&countrycodes=${country}` : ''}${settlement ? '&featureType=settlement' : ''}`;
+}
+
 export async function geocode(place: string, fetchImpl: FetchLike = fetch as unknown as FetchLike, now = Date.now): Promise<{ lat: number; lon: number; name: string }> {
   const key = placeKey(place);
   const hit = GEO_CACHE.get(key);
   if (hit && now() - hit.at < 30 * DAY) return hit;
-  const wait = lastNominatim + 1100 - now();
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastNominatim = now();
-  const data = await getJson(fetchImpl, `${NOMINATIM_URL}?q=${encodeURIComponent(place.trim())}&format=jsonv2&limit=1`, 'Recherche du lieu');
-  const g = parseNominatim(data);
+  const { q, country } = placeQuery(place);
+  const ask = async (settlement: boolean) => {
+    const wait = lastNominatim + 1100 - now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastNominatim = now();
+    return parseNominatim(await getJson(fetchImpl, nominatimUrl(q, country, settlement), 'Recherche du lieu'));
+  };
+  // une ville / commune d'abord (sinon un bâtiment ou une rue du même nom passe devant), puis n'importe quel lieu
+  const g = (await ask(true)) ?? (await ask(false));
   if (!g) throw new AppError(`Lieu introuvable : « ${place.trim()} » — préciser (ville, pays)`, 404);
   GEO_CACHE.set(key, { ...g, at: now() });
   return g;

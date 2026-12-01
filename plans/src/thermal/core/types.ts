@@ -121,6 +121,11 @@ export interface ConstructionLayer {
   ignoreDeclaredU?: boolean;
   /** résistance à la vapeur de cette couche (m), saisie depuis la fiche du produit (prime sur μ de la bibliothèque) */
   sd?: number;
+  /**
+   * couche posée par l'extérieur, tout autour de la box (lattage, bardage…) : passe devant les poteaux et les rives —
+   * seulement les dernières couches côté extérieur (A. Pinchart 01.12.2026)
+   */
+  outside?: boolean;
   note?: string;
 }
 

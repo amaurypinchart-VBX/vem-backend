@@ -62,7 +62,15 @@ export function wallDrawOf(c: Construction, lib: ThermalLibrary): WallDraw {
       shape: f.shape ?? (f.wall ? 'tube' : 'solid'),
     };
   }
-  return { key: c.key, name: c.name, layers, ...(vented ? { vented } : {}), outer, ...(framing ? { framing } : {}) };
+  // couches posées par l'extérieur, tout autour : la paroi dépasse de leur épaisseur, devant les poteaux et les rives
+  let outT = 0;
+  c.layers.forEach((l, i) => {
+    if (!l.outside) return;
+    const r = resolveLayer(l, i, lib, 'horizontal');
+    if (r.how !== 'neglected') outT += l.thickness;
+  });
+  const pose = outT > 0 ? { out: outT, overPosts: true, overRims: true, fromLayers: true } : undefined;
+  return { key: c.key, name: c.name, layers, ...(vented ? { vented } : {}), outer, ...(framing ? { framing } : {}), ...(pose ? { pose } : {}) };
 }
 
 /** Panneau sandwich seul posé dans l'ossature (comme le panneau Viewbox) : épaisseur, λ de l'âme, produit. */

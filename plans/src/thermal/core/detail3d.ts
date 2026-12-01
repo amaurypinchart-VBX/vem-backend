@@ -10,8 +10,8 @@ import type { GridOptions } from './fv2d';
 import { axisLines } from './fv2d';
 import { solveFv3 } from './fv3d';
 import { RS, cavityLambda } from './surface';
-import type { Cap, ViewboxBuild } from './presets';
-import { boxJunction, floorEdge, innerCorner, outerCorner, roofEdge, stackEdge, stackLevels } from './presets';
+import type { Cap, JunctionClass, ViewboxBuild } from './presets';
+import { boxJunction, floorEdge, floorLevels, innerCorner, outerCorner, roofEdge, roofLevels, stackEdge, stackLevels } from './presets';
 
 export type PointKind = 'corner-out' | 'corner-in' | 'box-junction';
 /** rive haute (toiture), rive basse (plancher), jonction entre niveaux (box posée sur une box, vide isolé) */
@@ -78,9 +78,14 @@ export interface Point3DSpec {
 }
 
 /** Composition 3D d'un endroit (angle / jonction de poteaux × rive haute / basse). */
-export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, caps: { plan?: Cap; rim?: Cap } = {}): Point3DSpec {
-  const plan = kind === 'corner-out' ? outerCorner(b, caps.plan) : kind === 'corner-in' ? innerCorner(b, caps.plan) : boxJunction(b, caps.plan);
-  const vert = zone === 'top' ? roofEdge(b, caps.rim) : zone === 'bottom' ? floorEdge(b, caps.rim) : stackEdge(b, caps.rim);
+export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, caps: { plan?: Cap; rim?: Cap } = {}, shapes: Partial<Record<JunctionClass, DetailRegion[]>> = {}): Point3DSpec {
+  // formes dessinées par l'utilisateur pour ces types (capots sur mesure…) : posées par-dessus, comme en 2D
+  const withShapes = (d: DetailSpec, cls: JunctionClass): DetailSpec => {
+    const extra = (shapes[cls] ?? []).filter((r) => r.rect || r.poly);
+    return extra.length ? { ...d, regions: [...d.regions, ...extra.map((r, i) => ({ ...r, id: `forme-${i + 1}` }))] } : d;
+  };
+  const plan = withShapes(kind === 'corner-out' ? outerCorner(b, caps.plan) : kind === 'corner-in' ? innerCorner(b, caps.plan) : boxJunction(b, caps.plan), kind);
+  const vert = withShapes(zone === 'top' ? roofEdge(b, caps.rim) : zone === 'bottom' ? floorEdge(b, caps.rim) : stackEdge(b, caps.rim), zone === 'top' ? 'roof-edge' : zone === 'bottom' ? 'floor-edge' : 'stack-edge');
   const pb = plan.regions.map(boxOf).filter((x): x is Box => !!x);
   const vb = vert.regions.map(boxOf).filter((x): x is Box => !!x);
   // domaine en plan : le dessin et ses points d'air (comme le 2D : l'air entoure les faces exposées)
@@ -88,11 +93,15 @@ export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, c
   const sy = [plan.seeds.in[1], plan.seeds.out[1]];
   const px = [Math.min(...pb.map((x) => x[0]), ...sx.map((v) => v - 20)), Math.max(...pb.map((x) => x[2]), ...sx.map((v) => v + 20))];
   const py = [Math.min(...pb.map((x) => x[1]), ...sy.map((v) => v - 20)), Math.max(...pb.map((x) => x[3]), ...sy.map((v) => v + 20))];
+  // profondeur dessinée de la coupe verticale (u) : le modèle 3D s'arrête là — sinon, avec un mur à montants dessinés
+  // plus long en plan que la toiture / le plancher en coupe, l'air de la pièce passait au-dessus de la toiture (bug du
+  // 01.12.2026 : angle sortant « l'air intérieur et l'air extérieur communiquent », étude « incomplète »)
+  const vu = Math.max(...vb.map((x) => x[2]));
   const vy0 = Math.min(...vb.map((x) => x[1]));
   const vy1 = Math.max(...vb.map((x) => x[3]));
   const { h } = b.rim;
-  const roofTop = h + b.roof.panel.t + (b.roof.membrane?.t ?? 0);
-  const fin = h + b.floor.board.t + (b.floor.finish?.t ?? 0);
+  const roofTop = roofLevels(b, h).roofTop;
+  const fin = floorLevels(b, h).fin;
   const split = zone === 'top' ? 0 : fin;
   // jonction entre niveaux : la coupe verticale du bas de la rive de toiture du bas au dessus du plancher du haut
   const stackFin = zone === 'stack' ? stackLevels(b).fin : 0;
@@ -109,8 +118,8 @@ export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, c
   if (kind === 'corner-out') {
     // façade A le long de +x (dehors y > 0), façade B le long de −y (dehors x < 0) ; box dans x > 0, y < 0
     uOf = (px_, py_) => Math.min(px_, -py_);
-    x = [Math.min(px[0], -out), px[1]];
-    y = [py[0], Math.max(py[1], out)];
+    x = [Math.min(px[0], -out), Math.min(px[1], vu)];
+    y = [Math.max(py[0], -vu), Math.max(py[1], out)];
     wallA = x[1];
     wallB = -y[0];
     capArea = wallA * wallB;
@@ -118,8 +127,8 @@ export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, c
   } else if (kind === 'corner-in') {
     // dehors dans le quart x > 0, y > 0 ; la box occupe le reste
     uOf = (px_, py_) => Math.max(-px_, -py_);
-    x = [px[0], px[1]];
-    y = [py[0], py[1]];
+    x = [Math.max(px[0], -vu), px[1]];
+    y = [Math.max(py[0], -vu), py[1]];
     wallA = x[1];
     wallB = y[1];
     // toiture / plancher : bandes le long des deux façades + le carré de l'angle (aucun modèle 2D ne le compte)
@@ -130,7 +139,7 @@ export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, c
     // façade le long de x (dehors y > 0)
     uOf = (_px, py_) => -py_;
     x = [px[0], px[1]];
-    y = [py[0], Math.max(py[1], out)];
+    y = [Math.max(py[0], -vu), Math.max(py[1], out)];
     wallA = x[1] - x[0];
     wallB = 0;
     capArea = wallA * -y[0];

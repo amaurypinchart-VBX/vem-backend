@@ -3,10 +3,9 @@
 import type { Envelope } from '../core/envelope';
 import type { DetailCache, StudyResult, ThermalStudySettings } from '../core/study';
 import { runThermalStudy } from '../core/study';
-import type { LeverResult, Plan } from '../core/levers';
-import { evaluateLevers, planToTarget } from '../core/levers';
+import type { LeverResult, MouldRescue, Plan } from '../core/levers';
+import { autoCapsRescue, evaluateLevers, planToTarget } from '../core/levers';
 import type { AutoCapsResult } from '../core/caps';
-import { autoCaps } from '../core/caps';
 import type { ThermalReportData } from '../report/data';
 import { thermalReportData } from '../report/data';
 import type { ThermalLibrary } from '../library/merge';
@@ -31,7 +30,7 @@ export interface StudyResponse {
   result?: StudyResult;
   levers?: LeverResult[];
   plan?: Plan;
-  caps?: AutoCapsResult;
+  caps?: AutoCapsResult & { rescue?: MouldRescue };
   report?: ThermalReportData;
   advice?: WallAdvice[];
   progress?: number;
@@ -42,7 +41,7 @@ export interface StudyAnswer {
   advice?: WallAdvice[];
   levers?: LeverResult[];
   plan?: Plan;
-  caps?: AutoCapsResult;
+  caps?: AutoCapsResult & { rescue?: MouldRescue };
   report?: ThermalReportData;
 }
 
@@ -77,7 +76,7 @@ export function studyAsync(
   const w = getWorker();
   if (!w) {
     if (kind === 'caps') {
-      const a = autoCaps(env, settings, lib, { toTarget: opts.toTarget, cache: inlineCache });
+      const a = autoCapsRescue(env, settings, lib, { toTarget: opts.toTarget, cache: inlineCache });
       return Promise.resolve({ result: a.after, caps: a });
     }
     if (kind === 'report') {

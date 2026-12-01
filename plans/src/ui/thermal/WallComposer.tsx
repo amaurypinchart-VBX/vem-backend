@@ -14,7 +14,7 @@ import type { ViewboxBuild } from '../../thermal/core/presets';
 import { BUILD_VIEWBOX, wallBands, wallPeriod } from '../../thermal/core/presets';
 import { buildWithWall } from '../../thermal/core/wallDraw';
 import type { LayerKind, RecipeLayer, WallRecipe } from '../../thermal/core/wallRecipe';
-import { DEFAULT_RECIPE, LAYER_DEFAULT_MATERIAL, LAYER_DEFAULT_T, SPACINGS, STEEL_STUDS, TIMBER_STUDS, checkLayers, framedIndex, toLayered, wallFromRecipe } from '../../thermal/core/wallRecipe';
+import { DEFAULT_RECIPE, LAYER_DEFAULT_MATERIAL, LAYER_DEFAULT_T, SPACINGS, STEEL_STUDS, TIMBER_STUDS, checkLayers, framedIndex, outsideFrom, toLayered, wallFromRecipe } from '../../thermal/core/wallRecipe';
 import type { WallAdvice } from '../../thermal/core/wallAdvice';
 import { computeConstruction } from '../../thermal/core/layers';
 import { fmtNumber } from '../../thermal/core/units';
@@ -238,6 +238,8 @@ export function WallComposerDialog({
   }, [r, advise, problems.length]);
   const T = preview.b.wall.draw ? wallBands(preview.b.wall.draw).T : 0;
   const fi = r.system === 'none' ? -1 : framedIndex(L);
+  // couches posées par l'extérieur, tout autour (devant les poteaux et les rives)
+  const outK = outsideFrom(L);
   const studs = r.system === 'steel' ? STEEL_STUDS.map(([w, h, t]) => ({ w, h, t })) : TIMBER_STUDS.map(([w, h]) => ({ w, h, t: undefined as number | undefined }));
   const depth = fi >= 0 ? L[fi].t : r.stud.depth;
   const row = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const, marginTop: 6 };
@@ -411,6 +413,20 @@ export function WallComposerDialog({
                             <input type="radio" name="wc-framed" checked={i === fi} onChange={() => set({ layers: L.map((x, k) => ({ ...x, framed: k === i })), stud: { ...r.stud, depth: l.t } })} data-testid={`wc-layer-${i}-framed`} /> entre montants
                           </label>
                         )}
+                        {i !== fi && (
+                          <label className="hint" style={{ display: 'block' }} title="Posée par l’extérieur, tout autour de la box : passe devant les poteaux et les rives (lattage, bardage…). Coche la première : toutes celles vers l’extérieur suivent.">
+                            <input
+                              type="checkbox"
+                              checked={i >= outK}
+                              onChange={(e) => {
+                                const from = e.target.checked ? i : i + 1;
+                                set({ layers: L.map((x, k) => ({ ...x, outside: k >= from && from < L.length ? true : undefined })) });
+                              }}
+                              data-testid={`wc-layer-${i}-outside`}
+                            />{' '}
+                            par l’extérieur
+                          </label>
+                        )}
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         <button className="btn small" onClick={() => move(i, -1)} disabled={i === 0} title="Vers l’intérieur" data-testid={`wc-layer-${i}-up`}>
@@ -428,6 +444,11 @@ export function WallComposerDialog({
                 })}
               </tbody>
             </table>
+            {outK < L.length && (
+              <div className="hint" data-testid="wc-outside-note">
+                Les couches {outK + 1} à {L.length} sont posées par l’extérieur, tout autour de la box : elles passent devant les poteaux et les rives (la paroi dépasse de la box de leur épaisseur).
+              </div>
+            )}
             <div className="hint" style={{ fontWeight: 600, color: '#1d4ed8' }}>
               EXTÉRIEUR ↑
             </div>

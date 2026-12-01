@@ -15,16 +15,17 @@ import { buildEnvelope } from '../../thermal/core/envelope';
 import type { FacadePartKind } from '../../thermal/core/envelope';
 import { FACADE_COLORS, FACADE_LABELS, facadeRuns, facadeStrips, facadesSvg } from '../../thermal/report/facades';
 import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study';
-import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, envelopeStackGap, stackMode, studyBuild, studyLibrary } from '../../thermal/core/study';
+import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, envelopeStackGap, junctionSpec, stackMode, studyBuild, studyLibrary } from '../../thermal/core/study';
 import type { Construction } from '../../thermal/core/types';
 import { WallComposerDialog, WallSection, recipeOf, wallLegend } from './WallComposer';
 import type { ThermalLibraryState } from './useThermalLibrary';
 import type { LeverResult, Plan } from '../../thermal/core/levers';
 import { applyLever, wallsEverywhere } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, upgradeBuild } from '../../thermal/core/presets';
+import { BUILD_VIEWBOX, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, upgradeBuild } from '../../thermal/core/presets';
 import type { AutoCapsResult } from '../../thermal/core/caps';
-import { capAllowed, capText, capVariants, setClassCap } from '../../thermal/core/caps';
+import type { MouldRescue } from '../../thermal/core/levers';
+import { capAllowed, capKeyOf, capText, capVariants, setClassCap } from '../../thermal/core/caps';
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
 import { ClimateSearchLine, VapourCard } from './VapourCard';
@@ -42,11 +43,12 @@ import type { UseKey, ZoneSetting } from '../../thermal/core/zones';
 import { USE_SOURCE, ZONE_USES, fRsiMin, useOf, zoneConditions } from '../../thermal/core/zones';
 import { VERDICT_LABEL } from '../../thermal/core/records';
 import { fmtNumber } from '../../thermal/core/units';
-import type { DetailSpec } from '../../thermal/core/detail';
+import type { DetailRegion, DetailSpec } from '../../thermal/core/detail';
 import { studyAsync } from '../../thermal/worker/studyClient';
 import { useThermalLibrary } from './useThermalLibrary';
 import type { ThermalLibrary } from '../../thermal/library/merge';
 import { DetailEditor } from './DetailEditor';
+import { MyCapsCard } from './MyCapsCard';
 import { Records } from './ConstructionsPanel';
 
 type Step = 'envelope' | 'parts' | 'caps' | 'bilan' | 'solutions' | 'report';
@@ -84,7 +86,7 @@ const capOptions = (cls: JunctionClass, s: ThermalStudySettings): Array<Cap | nu
   const cur = s.caps[cls];
   return [null, ...capVariants(cls, s), ...(cur && !capAllowed(s, cur) ? [cur] : [])];
 };
-const capId = (c: Cap | null) => (c ? `${c.side}:${c.t}` : '');
+const capId = (c: Cap | null) => capKeyOf(c);
 const n2 = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
 
 interface Props {
@@ -117,8 +119,16 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [searching, setSearching] = useState<string>('');
   const [detail, setDetail] = useState<DetailSpec | null>(null);
+  // type de jonction du détail ouvert (pour « garder mes formes » sur tous ses endroits)
+  const [detailCls, setDetailCls] = useState<JunctionClass | null>(null);
+  const openDetail = (cls: JunctionClass, cap: Cap | null) => {
+    setDetailCls(cls);
+    setDetail(junctionSpec(cls, studyBuild(settings, lib).build, cap, settings));
+  };
   const [capsBusy, setCapsBusy] = useState('');
-  const [autoRes, setAutoRes] = useState<AutoCapsResult | null>(null);
+  const [autoRes, setAutoRes] = useState<(AutoCapsResult & { rescue?: MouldRescue }) | null>(null);
+  // réglages d'avant « Capoter là où il y a un risque » (bouton « ↩ Annuler »)
+  const [capsUndo, setCapsUndo] = useState<ThermalStudySettings | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const firstSave = useRef(true);
 
@@ -277,10 +287,12 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
   const autoCaps = async (toTarget: boolean) => {
     setCapsBusy(toTarget ? 'Pose des capots jusqu’à l’objectif… (calculs 2D)' : 'Recherche des endroits à risque et du plus petit capot qui suffit… (calculs 2D)');
     try {
-      const a = await studyAsync('caps', env, settings, lib, { toTarget });
+      const before = settings;
+      const a = await studyAsync('caps', env, settings, lib, { toTarget, progress: (f) => setCapsBusy(`Aucun capot ne suffit à certains endroits : essai des autres solutions… ${Math.round(f * 100)} %`) });
       if (a.caps) {
         setAutoRes(a.caps);
         setResult(a.result);
+        setCapsUndo(before);
         set(() => a.caps!.settings);
       }
     } catch (e) {
@@ -455,7 +467,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
           <BuildCard settings={settings} set={set} result={result} lib={lib} state={state} env={env} />
           <VapourCard settings={settings} set={set} result={result} search={climateSearch} onSearch={(force) => void searchClimate(settings.climate.place, force)} />
           <DoorsCard settings={settings} set={set} result={result} env={env} />
-          <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](studyBuild(settings, lib).build, cap ?? undefined))} />
+          <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => openDetail(cls, cap)} />
           <ElementsCard settings={settings} set={set} result={result} lib={lib} />
         </div>
       )}
@@ -470,12 +482,23 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
           busy={capsBusy}
           auto={autoRes}
           onAuto={autoCaps}
-          onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](studyBuild(settings, lib).build, cap ?? undefined))}
+          onUndo={
+            capsUndo
+              ? () => {
+                  const prev = capsUndo;
+                  setCapsUndo(null);
+                  setAutoRes(null);
+                  set(() => prev);
+                }
+              : undefined
+          }
+          onDetail={(cls, cap) => openDetail(cls, cap)}
           onPdf={capsPdf}
           pdfBusy={pdfBusy}
           onSketchup={capsSketchup}
         />
       )}
+      {step === 'caps' && <MyCapsCard settings={settings} set={set} lib={studyLibrary(settings, lib)} result={result} onDetail={(cls, cap) => openDetail(cls, cap)} />}
 
       {step === 'bilan' && result && <BilanCard r={result} settings={settings} set={set} env={env} />}
 
@@ -521,7 +544,25 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
                 ✕ Fermer
               </button>
             </div>
-            <DetailEditor key={detail.key} lib={studyLibrary(settings, lib)} draft={detail} setDraft={(f) => setDetail((d) => (d ? f(d) : d))} />
+            <DetailEditor
+              key={detail.key}
+              lib={studyLibrary(settings, lib)}
+              draft={detail}
+              setDraft={(f) => setDetail((d) => (d ? f(d) : d))}
+              footer={
+                detailCls && (
+                  <ShapesFooter
+                    cls={detailCls}
+                    draft={detail}
+                    count={result?.locations.filter((l) => l.cls === detailCls).length ?? 0}
+                    onApply={(regions) => {
+                      set((s) => ({ ...s, shapes: { ...(s.shapes ?? {}), [detailCls]: regions } }));
+                      setDetail(null);
+                    }}
+                  />
+                )
+              }
+            />
           </div>
         </div>
       )}
@@ -843,6 +884,12 @@ function BuildCard({
           {drawn?.build.wall.draw && (
             <div className="wall-pose" data-testid="wall-pose" style={{ marginTop: 8, padding: 8, border: '1px solid var(--line, #e5e7eb)', borderRadius: 6 }}>
               <b>Pose de la paroi</b>
+              {drawn.build.wall.draw.pose?.fromLayers ? (
+                <div className="hint" data-testid="wall-pose-layers" style={{ marginTop: 4 }}>
+                  Donnée par la paroi : ses couches cochées « par l’extérieur » ({fmtNumber(drawn.build.wall.draw.pose.out, 0)} mm) passent tout autour, devant les poteaux et les rives ; le reste est entre les poteaux. Pour changer : « ✎ Modifier cette paroi ».
+                </div>
+              ) : (
+              <>
               <label className="row" style={{ marginTop: 4, gap: 6 }}>
                 <input type="radio" name="wall-pose" checked={!pose} onChange={() => setPose(undefined)} data-testid="wall-pose-flush" />À fleur de la box — rien par l’extérieur
               </label>
@@ -878,6 +925,8 @@ function BuildCard({
                   ? 'Le mur reste dans l’épaisseur de la box : les poteaux et les rives ne sont pas couverts par l’extérieur, ils se réisolent par l’intérieur (capots intérieurs, étape 3).'
                   : `Le mur sort de ${pose.out} mm ${pose.overPosts ? 'et couvre les poteaux' : 'entre les poteaux (les poteaux restent à nu dehors)'}, ${pose.overRims ? 'et couvre les rives' : 'sans remonter sur la toiture ni descendre sur le plancher (rives réisolées par l’intérieur)'}.`}
               </div>
+              </>
+              )}
             </div>
           )}
           {drawn && (
@@ -1424,4 +1473,26 @@ function LEVER_CHANGE(l: LeverResult, s: ThermalStudySettings): ((x: ThermalStud
   }
   void s;
   return null;
+}
+
+/**
+ * Pied de l'éditeur d'un détail de l'étude : garder les formes dessinées (rectangles ajoutés, matériau « vide » pour
+ * enlever une pièce) et les appliquer à tous les endroits de ce type de jonction (A. Pinchart 01.12.2026).
+ */
+function ShapesFooter({ cls, draft, count, onApply }: { cls: JunctionClass; draft: DetailSpec; count: number; onApply: (regions: DetailRegion[]) => void }) {
+  const mine = draft.regions.filter((r) => r.from !== 'preset' && r.from !== 'cavity' && (r.rect || r.poly));
+  return (
+    <div className="card" style={{ marginTop: 8 }} data-testid="shapes-footer">
+      <div className="card-body">
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn primary" disabled={!mine.length} onClick={() => onApply(mine.map((r) => ({ ...r, from: 'drawn' as const })))} data-testid="shapes-apply">
+            ➕ Garder {mine.length ? `ces ${mine.length} forme${mine.length > 1 ? 's' : ''}` : 'mes formes'} pour {BRIDGE_LABEL[cls].toLowerCase()} ({count} endroit{count > 1 ? 's' : ''})
+          </button>
+          <span className="hint">
+            Dessine avec « Rectangle » (capot sur mesure, cale, plaque… ; matériau « Vide » pour enlever une pièce) : les formes sont posées sur tous les endroits de ce type et l’étude est recalculée. Elles se règlent ensuite (produit, épaisseur, ✕) à l’étape 3 « Capots ».
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }

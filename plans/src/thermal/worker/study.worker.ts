@@ -3,8 +3,7 @@
 import type { StudyRequest, StudyResponse } from './studyClient';
 import type { DetailCache } from '../core/study';
 import { runThermalStudy } from '../core/study';
-import { evaluateLevers, planToTarget } from '../core/levers';
-import { autoCaps } from '../core/caps';
+import { autoCapsRescue, evaluateLevers, planToTarget } from '../core/levers';
 import { thermalReportData } from '../report/data';
 import { adviceFor } from './advice';
 
@@ -16,7 +15,7 @@ self.onmessage = (ev: MessageEvent<StudyRequest>) => {
   try {
     if (cache.size > 400) cache.clear();
     if (q.kind === 'caps') {
-      const a = autoCaps(q.env, q.settings, q.lib, { toTarget: q.toTarget, cache });
+      const a = autoCapsRescue(q.env, q.settings, q.lib, { toTarget: q.toTarget, cache, onProgress: (f) => post({ id: q.id, progress: f }) });
       // le résultat affiché compte les ponts ponctuels 3D si l'étude les demande
       return post({ id: q.id, result: q.settings.points3d ? runThermalStudy(q.env, a.settings, q.lib, { cache }) : a.after, caps: a });
     }

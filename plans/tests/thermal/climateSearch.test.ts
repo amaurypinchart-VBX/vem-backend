@@ -33,6 +33,8 @@ describe('recherche du climat mensuel', () => {
     // même lieu (casse, espaces) : rien à refaire ; autre lieu : on recherche
     expect(needsClimateSearch({ ...c, place: '  gand,  belgique' })).toBe(false);
     expect(needsClimateSearch({ ...c, place: 'Lyon, France' })).toBe(true);
+    // climat trouvé par l'ancienne recherche (sans le pays écrit dans le lieu) : cherché à nouveau
+    expect(needsClimateSearch({ ...c, monthsAuto: { ...c.monthsAuto!, v: undefined } })).toBe(true);
     expect(placeKey(' A  B ')).toBe('a b');
   });
 

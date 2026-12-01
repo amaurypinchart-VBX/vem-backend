@@ -5,7 +5,8 @@
 // quand les prix sont saisis). Plan pour atteindre l'objectif : leviers ajoutés un à un, recalculés ensemble. Pur.
 import type { Envelope } from './envelope';
 import type { Cap, JunctionClass } from './presets';
-import { CAP_VARIANTS, PIR_LAMBDA, capPriceKey, capStrength, capText, capVariants, setClassCap } from './caps';
+import type { AutoCapsResult } from './caps';
+import { CAP_VARIANTS, PIR_LAMBDA, autoCaps, capPriceKey, capStrength, capText, capVariants, setClassCap } from './caps';
 import type { DetailCache, StudyResult, ThermalStudySettings } from './study';
 import { BRIDGE_LABEL, DOOR_CLASSES, runThermalStudy, studyBuild, studyLibrary } from './study';
 import type { ThermalLibrary } from '../library/merge';
@@ -283,4 +284,61 @@ export function wallsEverywhere(sides: ThermalStudySettings['sides']): ThermalSt
     if (Object.keys(rest).length) out[id] = rest;
   }
   return Object.keys(out).length ? out : undefined;
+}
+
+export interface MouldRescue {
+  /** leviers appliqués, dans l'ordre, avec les endroits qu'ils règlent */
+  steps: Array<{ id: string; label: string; fixed: number }>;
+  /** endroits encore à risque après les leviers */
+  left: Array<{ id: string; label: string }>;
+}
+
+/**
+ * Endroits où aucun capot ne suffit (A. Pinchart 01.12.2026 : « il y a des rives qui auront toujours de l'humidité ; je
+ * veux qu'on trouve une solution ») : on essaie chaque autre solution de l'étude (paroi, doublage, panneau de toiture,
+ * isolant sous le plancher, portes…) — chacune recalculée en entier — et on applique celle qui règle le plus d'endroits
+ * à risque sans en créer d'autres (à égalité : le plus de W/K gagnés), puis on recommence (4 fois au plus).
+ */
+export function rescueMould(env: Envelope, s0: ThermalStudySettings, lib: ThermalLibrary, cache: DetailCache, onProgress?: (f: number) => void): { settings: ThermalStudySettings; result: StudyResult; rescue: MouldRescue } {
+  const run = (s: ThermalStudySettings) => runThermalStudy(env, s, lib, { cache, points: false });
+  const risky = (r: StudyResult) => new Set(r.locations.filter((l) => l.mould && !l.mould.ok).map((l) => l.id));
+  let s = s0;
+  let cur = run(s);
+  const steps: MouldRescue['steps'] = [];
+  const used = new Set<string>();
+  for (let round = 0; round < 4; round++) {
+    const bad = risky(cur);
+    if (!bad.size) break;
+    // les capots ont déjà été essayés endroit par endroit : les autres solutions seulement
+    const cands = leverCandidates(env, s, cur, lib).filter((l) => l.element !== 'bridges' && !used.has(l.group));
+    let best: { l: Lever; r: StudyResult; fixed: number; net: number; dH: number } | undefined;
+    cands.forEach((l, i) => {
+      const r = run(applyLever(s, l));
+      onProgress?.((round + (i + 1) / cands.length) / 4);
+      const after = risky(r);
+      const fixed = [...bad].filter((id) => !after.has(id)).length;
+      const net = fixed - [...after].filter((id) => !bad.has(id)).length;
+      const dH = (cur.H ?? NaN) - (r.H ?? NaN);
+      if (net <= 0) return;
+      if (!best || net > best.net || (net === best.net && (Number.isFinite(dH) ? dH : -Infinity) > best.dH)) best = { l, r, fixed, net, dH: Number.isFinite(dH) ? dH : -Infinity };
+    });
+    if (!best) break;
+    const b = best as { l: Lever; r: StudyResult; fixed: number };
+    s = applyLever(s, b.l);
+    cur = b.r;
+    used.add(b.l.group);
+    steps.push({ id: b.l.id, label: b.l.label, fixed: b.fixed });
+  }
+  const left = cur.locations.filter((l) => l.mould && !l.mould.ok).map((l) => ({ id: l.id, label: l.label }));
+  return { settings: s, result: cur, rescue: { steps, left } };
+}
+
+/** Pose automatique des capots, puis — s'il reste des endroits où aucun capot ne suffit — les autres solutions. */
+export function autoCapsRescue(env: Envelope, s0: ThermalStudySettings, lib: ThermalLibrary, opts: { toTarget?: boolean; cache: DetailCache; onProgress?: (f: number) => void }): AutoCapsResult & { rescue?: MouldRescue } {
+  const a = autoCaps(env, s0, lib, { toTarget: opts.toTarget, cache: opts.cache });
+  if (!a.unresolved.length || s0.locks.bridges) return a;
+  const r = rescueMould(env, a.settings, lib, opts.cache, opts.onProgress);
+  if (!r.rescue.steps.length) return { ...a, rescue: r.rescue };
+  const left = new Set(r.rescue.left.map((l) => l.id));
+  return { ...a, settings: r.settings, after: r.result, unresolved: a.unresolved.filter((u) => left.has(u.id)), reached: r.result.Umean !== undefined && r.result.Umean <= r.settings.target.value + 1e-9, rescue: r.rescue };
 }

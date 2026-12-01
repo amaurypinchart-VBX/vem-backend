@@ -96,8 +96,16 @@ export interface WallPose {
   out: number;
   overPosts: boolean;
   overRims: boolean;
+  /** pose donnée par les couches de la paroi cochées « par l'extérieur, tout autour » (prioritaire sur le réglage) */
+  fromLayers?: boolean;
 }
 export const POSE_FLUSH: WallPose = { out: 0, overPosts: false, overRims: false };
+
+/** Gîtes / solives : forme et matière (absent = C acier en toiture, tube acier au plancher). */
+export interface JoistKind {
+  shape?: 'c' | 'tube' | 'solid';
+  material?: string;
+}
 
 export interface ViewboxBuild {
   key: string;
@@ -121,7 +129,11 @@ export interface ViewboxBuild {
     flush: boolean;
     panel: BuildLayer;
     membrane?: BuildLayer;
-    joist: { h: number; b: number; t: number; spacing: number };
+    /** couches en plus sur le panneau, sous la membrane (de bas en haut) : isolant par-dessus, OSB… */
+    above?: BuildLayer[];
+    /** plafond sous les gîtes (de haut en bas) : plaque, isolant, faux plafond… ; il ferme le plénum */
+    below?: BuildLayer[];
+    joist: { h: number; b: number; t: number; spacing: number } & JoistKind;
   };
   floor: {
     finish?: BuildLayer;
@@ -129,9 +141,13 @@ export interface ViewboxBuild {
     ins: BuildLayer;
     /** canal de la rive basse : rempli d'isolant, ou isolant seulement sous l'aile haute */
     channel: 'filled' | 'under-flange';
-    joist: { b: number; h: number; t: number; spacing: number };
+    joist: { b: number; h: number; t: number; spacing: number } & JoistKind;
     /** isolant continu sous la structure du plancher (sous les solives et les rives) */
     under?: BuildLayer;
+    /** couches en plus sur la plaque, sous le revêtement (de bas en haut) : isolant, chape… */
+    above?: BuildLayer[];
+    /** couches sous tout le plancher, sous l'isolant continu (de haut en bas) : plaque de protection… */
+    below?: BuildLayer[];
   };
   /**
    * box posée sur une box : vide d'air entre le dessus de la toiture du bas (membrane) et le bas de la rive de plancher
@@ -218,18 +234,26 @@ export interface Cap {
   side: 'inside' | 'outside' | 'both';
   lambda: number;
   overlap: number;
+  /** matériau / produit de la bibliothèque (absent = PIR λ 0,022) */
   material?: string;
+  /** capot de l'étude (« Mes capots ») : identifiant et nom affiché (produit) */
+  id?: string;
+  name?: string;
 }
+/** Nom de l'isolant d'un capot dans les textes (« PIR » par défaut, sinon le nom donné). */
+export const capMat = (c: Cap) => c.name?.trim() || 'PIR';
 export const capLabel = (c: Cap | undefined | null) =>
-  c ? `capot PIR ${c.t ? `${c.t} mm ` : ''}${c.side === 'inside' ? 'intérieur' : c.side === 'outside' ? 'extérieur' : 'intérieur + extérieur'}` : 'sans capot';
-const capKey = (c: Cap | undefined) => (c ? `-CAP-${c.side === 'inside' ? 'IN' : c.side === 'outside' ? 'OUT' : 'BOTH'}-${c.t}` : '');
+  c ? `capot ${capMat(c)} ${c.t ? `${c.t} mm ` : ''}${c.side === 'inside' ? 'intérieur' : c.side === 'outside' ? 'extérieur' : 'intérieur + extérieur'}` : 'sans capot';
+/** Suffixe de clé d'un capot d'un autre matériau / λ / recouvrement que le PIR standard (clés des capots PIR inchangées). */
+export const capExtra = (c: Cap) => `${c.material && c.material !== 'PIR-022' ? `-${c.material}` : ''}${c.lambda !== 0.022 ? `-L${c.lambda}` : ''}${c.overlap !== 50 ? `-O${c.overlap}` : ''}`;
+const capKey = (c: Cap | undefined) => (c ? `-CAP-${c.side === 'inside' ? 'IN' : c.side === 'outside' ? 'OUT' : 'BOTH'}-${c.t}${capExtra(c)}` : '');
 /** Capot d'une rive : t = 0 côté intérieur = canal rempli seulement. */
 const rimCapName = (c: Cap) =>
   c.side === 'outside'
     ? capLabel(c)
     : c.t === 0
       ? 'canal rempli d’isolant'
-      : `canal rempli + capot PIR ${c.t} mm intérieur${c.side === 'both' ? ' et extérieur' : ''}`;
+      : `canal rempli + capot ${capMat(c)} ${c.t} mm intérieur${c.side === 'both' ? ' et extérieur' : ''}`;
 const isIn = (c?: Cap): c is Cap => c?.side === 'inside' || c?.side === 'both';
 const isOut = (c?: Cap): c is Cap => c?.side === 'outside' || c?.side === 'both';
 
@@ -260,6 +284,78 @@ const capRegion = (r: Rect, c: Cap, name: string) => rect(r, c.material ?? 'PIR-
 export function layerR(l: BuildLayer): number {
   if (!l.skins) return l.t / 1000 / l.lambda;
   return (l.t - 2 * SKIN) / 1000 / l.lambda + (2 * SKIN) / 1000 / (SKIN_LAMBDA[skinOf(l)] ?? 50);
+}
+
+const sumT = (l?: BuildLayer[]) => (l ?? []).reduce((a, x) => a + x.t, 0);
+/** Niveaux de la toiture au-dessus du haut des rives / gîtes `top` : panneau, couches en plus, membrane. */
+export function roofLevels(b: ViewboxBuild, top: number) {
+  const panelTop = top + b.roof.panel.t;
+  const aboveTop = panelTop + sumT(b.roof.above);
+  return { panelTop, aboveTop, roofTop: aboveTop + (b.roof.membrane?.t ?? 0) };
+}
+/** Niveaux du plancher au-dessus du haut des rives / solives `top` : plaque, couches en plus, revêtement. */
+export function floorLevels(b: ViewboxBuild, top: number) {
+  const boardTop = top + b.floor.board.t;
+  const aboveTop = boardTop + sumT(b.floor.above);
+  return { boardTop, aboveTop, fin: aboveTop + (b.floor.finish?.t ?? 0) };
+}
+/** Épaisseur du plafond sous les gîtes / des couches sous le plancher (mm). */
+export const roofBelowT = (b: ViewboxBuild) => sumT(b.roof.below);
+export const floorBelowT = (b: ViewboxBuild) => sumT(b.floor.below);
+/** Couches empilées vers le haut à partir de y0 (de bas en haut). */
+function stackUp(x0: number, x1: number, y0: number, list: BuildLayer[] | undefined, suffix = ''): DetailRegion[] {
+  let y = y0;
+  const out: DetailRegion[] = [];
+  for (const l of list ?? []) {
+    out.push(...layer([x0, y, x1, y + l.t], 'y', l, `${l.name}${suffix}`));
+    y += l.t;
+  }
+  return out;
+}
+/** Couches empilées vers le bas à partir de y1 (de haut en bas). */
+function stackDown(x0: number, x1: number, y1: number, list: BuildLayer[] | undefined, suffix = ''): DetailRegion[] {
+  let y = y1;
+  const out: DetailRegion[] = [];
+  for (const l of list ?? []) {
+    out.push(...layer([x0, y - l.t, x1, y], 'y', l, `${l.name}${suffix}`));
+    y -= l.t;
+  }
+  return out;
+}
+/** Dessus de la toiture : panneau, couches en plus, membrane (de x0 à x1, au-dessus de `top`). */
+function roofTopRegions(b: ViewboxBuild, x0: number, x1: number, top: number, suffix = ''): DetailRegion[] {
+  const { panelTop, aboveTop, roofTop } = roofLevels(b, top);
+  return [
+    ...layer([x0, top, x1, panelTop], 'y', b.roof.panel, `${b.roof.panel.name}${suffix}`),
+    ...stackUp(x0, x1, panelTop, b.roof.above, suffix),
+    ...(b.roof.membrane ? [rect([x0, aboveTop, x1, roofTop], b.roof.membrane.material, `${b.roof.membrane.name}${suffix}`, b.roof.membrane.lambda)] : []),
+  ];
+}
+/** Dessus du plancher : plaque, couches en plus, revêtement (de x0 à x1, au-dessus de `top`). */
+function floorTopRegions(b: ViewboxBuild, x0: number, x1: number, top: number, suffix = '', boardX0 = x0): DetailRegion[] {
+  const { boardTop, aboveTop, fin } = floorLevels(b, top);
+  return [
+    rect([boardX0, top, x1, boardTop], b.floor.board.material, `${b.floor.board.name}${suffix}`, b.floor.board.lambda),
+    ...stackUp(x0, x1, boardTop, b.floor.above, suffix),
+    ...(b.floor.finish ? [rect([x0, aboveTop, x1, fin], b.floor.finish.material, `${b.floor.finish.name}${suffix}`, b.floor.finish.lambda)] : []),
+  ];
+}
+/** Gîte / solive dans une période : C (âme à gauche), tube (vide fermé) ou section pleine, dans sa matière. */
+function joistRegions(r: Rect, j: { t: number } & JoistKind, def: 'c' | 'tube', name: string): DetailRegion[] {
+  const shape = j.shape ?? def;
+  const mat = j.material ?? (shape === 'solid' ? 'BOIS-RESINEUX-500' : 'ACIER');
+  const [x0, y0, x1, y1] = r;
+  if (shape === 'solid') return [rect(r, mat, name)];
+  if (shape === 'tube') return [rect(r, mat, name), rect([x0 + j.t, y0 + j.t, x1 - j.t, y1 - j.t], VOID, `${name} — intérieur`)];
+  return [rect([x0, y0, x0 + j.t, y1], mat, `${name} — âme`), rect([x0, y0, x1, y0 + j.t], mat, `${name} — aile basse`), rect([x0, y1 - j.t, x1, y1], mat, `${name} — aile haute`)];
+}
+/** Nom court d'une gîte / solive : « C 60 × 90 × 3 acier », « tube 60 × 100 × 3 », « bois 60 × 160 ». */
+export function joistName(j: { b: number; h: number; t: number } & JoistKind, def: 'c' | 'tube'): string {
+  const shape = j.shape ?? def;
+  const mat = j.material ?? (shape === 'solid' ? 'BOIS-RESINEUX-500' : 'ACIER');
+  const what = shape === 'solid' ? (mat.startsWith('BOIS') ? 'bois' : 'plein') : shape === 'tube' ? 'tube' : 'C';
+  const m = mat === 'ACIER' ? ' acier' : mat === 'ALU' ? ' alu' : mat === 'INOX' ? ' inox' : '';
+  return `${what} ${j.b} × ${j.h}${shape === 'solid' ? '' : ` × ${j.t}`}${shape === 'solid' ? '' : m}`;
 }
 
 /** Tube rectangulaire : acier + intérieur vide (cavité fermée). */
@@ -454,10 +550,10 @@ const lt = (b: ViewboxBuild) => b.wall.lining?.t ?? 0;
 export const wallInnerFace = (b: ViewboxBuild) => Math.max(wallT(b) + lt(b), b.post.b);
 /** U de la toiture entre les gîtes (sans les gîtes), flux montant. */
 export const roofFieldU = (b: ViewboxBuild = BUILD_VIEWBOX) =>
-  1 / (RS.si.up + layerR(b.roof.ins) + layerR(b.roof.panel) + (b.roof.membrane ? layerR(b.roof.membrane) : 0) + RS.se);
+  1 / (RS.si.up + [...(b.roof.below ?? []), b.roof.ins, b.roof.panel, ...(b.roof.above ?? []), ...(b.roof.membrane ? [b.roof.membrane] : [])].reduce((a, l) => a + layerR(l), 0) + RS.se);
 /** U du plancher entre les solives (sans les solives), flux descendant, dessous à l'air extérieur. */
 export const floorFieldU = (b: ViewboxBuild = BUILD_VIEWBOX) =>
-  1 / (RS.si.down + (b.floor.finish ? layerR(b.floor.finish) : 0) + layerR(b.floor.board) + layerR(b.floor.ins) + (b.floor.under ? layerR(b.floor.under) : 0) + RS.se);
+  1 / (RS.si.down + [...(b.floor.finish ? [b.floor.finish] : []), ...(b.floor.above ?? []), b.floor.board, b.floor.ins, ...(b.floor.under ? [b.floor.under] : []), ...(b.floor.below ?? [])].reduce((a, l) => a + layerR(l), 0) + RS.se);
 
 const base = (b: ViewboxBuild) => ({ theta: { in: 20, out: -8, rh: 0.6 }, convention: 'external' as const, source: b.source });
 const CUT = 1000;
@@ -740,12 +836,13 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
   const cutX = 1200;
   const cutY = -1000;
   const top = h;
-  const panelTop = top + b.roof.panel.t;
-  const roofTop = panelTop + (b.roof.membrane?.t ?? 0);
+  const { roofTop } = roofLevels(b, top);
   const dw = b.wall.draw;
   const inner = wallT(b);
   const ext = wallExt(b);
   const insBottom = b.roof.flush ? top - b.roof.ins.t : top - tf - b.roof.ins.t;
+  // plafond sous les gîtes : depuis le bout des ailes de la rive, il ferme le plénum
+  const ceil = Math.min(insBottom, top - b.roof.joist.h);
   const wall = dw
     ? drawnWall(dw, {
         // le mur s'arrête sous la rive ; ce qui dépasse dehors monte devant la rive seulement si on le décide
@@ -767,8 +864,8 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
     ...wall.regions,
     ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], -dw.framing.width, sb[1], 0], 'y', `Lisse haute ${dw.framing.name}`) : []),
     ...insAgainstRim(b, b.roof.ins.skins && !b.roof.flush ? b.wall.recess - tw : 0, 1, cutX, top, b.roof.ins, b.roof.flush, b.roof.ins.name),
-    ...layer([0, top, cutX, panelTop], 'y', b.roof.panel),
-    ...(b.roof.membrane ? [rect([0, panelTop, cutX, roofTop], b.roof.membrane.material, b.roof.membrane.name, b.roof.membrane.lambda)] : []),
+    ...roofTopRegions(b, 0, cutX, top),
+    ...stackDown(w, cutX, ceil, b.roof.below),
     ...rimRegions(b, 0, 0, 1, `Rive haute ${b.rim.name}`),
   ];
   if (lt(b)) regions.push(liningRegion(b, [inner, cutY, inner + lt(b), 0]));
@@ -790,10 +887,10 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
     junction: 'roof-edge',
     regions,
     ...(wall.display.length ? { display: wall.display } : {}),
-    seeds: { in: [Math.max(600, inner + 300), -400], out: [-60 - ct, roofTop + 60] },
+    seeds: { in: [Math.max(600, inner + 300), Math.min(-400, ceil - roofBelowT(b) - 300)], out: [-60 - ct, roofTop + 60] },
     focus: [-100 - ct, -250, Math.max(500, inner + 250), roofTop + 100],
     flanks: [
-      { name: 'Mur', U: wallFieldU(b), lengthExt: roofTop - cutY, lengthInt: insBottom - cutY },
+      { name: 'Mur', U: wallFieldU(b), lengthExt: roofTop - cutY, lengthInt: Math.min(insBottom, ceil - roofBelowT(b)) - cutY },
       { name: 'Toiture', U: roofFieldU(b), lengthExt: cutX, lengthInt: cutX - inner },
     ],
     note: `Le canal de la rive (côté intérieur) donne sur le plénum chauffé, au-dessus du plafond suspendu.${dw ? ` ${drawNote(dw)} ; coupe entre deux montants, lisse haute sous la rive ; le bardage couvre aussi la rive.` : ''}`,
@@ -806,8 +903,7 @@ export function floorEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
   const { h, b: w, tw, tf } = b.rim;
   const cutX = 1200;
   const top = h;
-  const boardTop = top + b.floor.board.t;
-  const fin = boardTop + (b.floor.finish?.t ?? 0);
+  const { fin } = floorLevels(b, top);
   const dw = b.wall.draw;
   const inner = wallT(b);
   const ext = wallExt(b);
@@ -836,20 +932,22 @@ export function floorEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
     b.floor.channel === 'filled'
       ? rect([tw, tf, w, top - tf], b.floor.ins.material, `${b.floor.ins.name} (canal)`, b.floor.ins.lambda)
       : rect([tw, top - tf - b.floor.ins.t, w, top - tf], b.floor.ins.material, `${b.floor.ins.name} (canal)`, b.floor.ins.lambda),
-    rect([inner, top, cutX, boardTop], b.floor.board.material, b.floor.board.name, b.floor.board.lambda),
-    ...(b.floor.finish ? [rect([inner, boardTop, cutX, fin], b.floor.finish.material, b.floor.finish.name, b.floor.finish.lambda)] : []),
+    ...floorTopRegions(b, inner, cutX, top),
     rect([rc, top, inner, panel0], b.baseJoint.material, b.baseJoint.name, b.baseJoint.lambda),
     ...wall.regions,
     ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], panel0, sb[1], panel0 + dw.framing.width], 'y', `Lisse basse ${dw.framing.name}`) : []),
     ...rimRegions(b, 0, 0, 1, `Rive basse ${b.rim.name}`),
   ];
   if (lt(b)) regions.push(liningRegion(b, [inner, fin, inner + lt(b), cutY]));
-  const ut = b.floor.under?.t ?? 0;
+  const ut0 = b.floor.under?.t ?? 0;
   if (b.floor.under) {
     // sous la rive et sous l'isolant du plancher (entre les solives, l'isolant descend jusqu'à la plaque continue)
-    regions.push(rect([0, -ut, cutX, 0], b.floor.under.material, b.floor.under.name, b.floor.under.lambda));
+    regions.push(rect([0, -ut0, cutX, 0], b.floor.under.material, b.floor.under.name, b.floor.under.lambda));
     regions.push(rect([w, 0, cutX, top - b.floor.ins.t], b.floor.under.material, `${b.floor.under.name} (calage)`, b.floor.under.lambda));
   }
+  // couches sous tout le plancher (plaque de protection…)
+  regions.push(...stackDown(0, cutX, -ut0, b.floor.below));
+  const ut = ut0 + floorBelowT(b);
   if (isIn(cap)) regions.push(capRegion([tw, tf, w, top - tf], cap, 'Isolant dans le canal de la rive'));
   if (isOut(cap)) regions.push(capRegion([-cap.t, -cap.overlap, 0, top + cap.overlap], cap, 'Capot isolant extérieur sur la rive'));
   const ct = Math.max(isOut(cap) ? cap.t : 0, ext);
@@ -878,13 +976,14 @@ export function roofJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): Detail
   const g = b.postJoint.t / 2;
   const cut = 1200;
   const top = h;
-  const panelTop = top + b.roof.panel.t;
-  const roofTop = panelTop + (b.roof.membrane?.t ?? 0);
+  const { roofTop } = roofLevels(b, top);
+  const ceil = Math.min(b.roof.flush ? top - b.roof.ins.t : top - tf - b.roof.ins.t, top - b.roof.joist.h);
   const regions: DetailRegion[] = [
     ...insAgainstRim(b, -g, -1, cut, top, b.roof.ins, b.roof.flush, `${b.roof.ins.name} (box A)`),
     ...insAgainstRim(b, g, 1, cut, top, b.roof.ins, b.roof.flush, `${b.roof.ins.name} (box B)`),
-    ...layer([-cut, top, cut, panelTop], 'y', b.roof.panel),
-    ...(b.roof.membrane ? [rect([-cut, panelTop, cut, roofTop], b.roof.membrane.material, b.roof.membrane.name, b.roof.membrane.lambda)] : []),
+    ...roofTopRegions(b, -cut, cut, top),
+    ...stackDown(-cut, -g - w, ceil, b.roof.below, ' (box A)'),
+    ...stackDown(g + w, cut, ceil, b.roof.below, ' (box B)'),
     ...rimRegions(b, -g, 0, -1, `Rive box A ${b.rim.name}`),
     ...rimRegions(b, g, 0, 1, `Rive box B ${b.rim.name}`),
     rect([-g, 0, g, top], b.postJoint.material, b.postJoint.name, b.postJoint.lambda),
@@ -900,7 +999,7 @@ export function roofJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): Detail
     section: 'vertical',
     junction: 'roof-junction',
     regions,
-    seeds: { in: [600, -300], out: [600, roofTop + 80] },
+    seeds: { in: [600, Math.min(-300, ceil - roofBelowT(b) - 200)], out: [600, roofTop + 80] },
     focus: [-350, -150, 350, roofTop + 100],
     flanks: [{ name: 'Toiture', U: roofFieldU(b), lengthExt: 2 * cut, lengthInt: 2 * cut }],
     ...base(b),
@@ -913,8 +1012,7 @@ export function floorJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): Detai
   const g = b.postJoint.t / 2;
   const cut = 1200;
   const top = h;
-  const boardTop = top + b.floor.board.t;
-  const fin = boardTop + (b.floor.finish?.t ?? 0);
+  const { fin } = floorLevels(b, top);
   const ins = (x0: number, dir: 1 | -1, name: string): DetailRegion[] => {
     const s = (a: number, c: number): Rect => (dir > 0 ? [x0 + a, 0, x0 + c, 0] : [x0 - c, 0, x0 - a, 0]);
     const [ma, , mc] = s(w, cut);
@@ -929,19 +1027,20 @@ export function floorJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): Detai
   const regions: DetailRegion[] = [
     ...ins(-g, -1, `${b.floor.ins.name} (box A)`),
     ...ins(g, 1, `${b.floor.ins.name} (box B)`),
-    rect([-cut, top, cut, boardTop], b.floor.board.material, b.floor.board.name, b.floor.board.lambda),
-    ...(b.floor.finish ? [rect([-cut, boardTop, cut, fin], b.floor.finish.material, b.floor.finish.name, b.floor.finish.lambda)] : []),
+    ...floorTopRegions(b, -cut, cut, top),
     ...rimRegions(b, -g, 0, -1, `Rive box A ${b.rim.name}`),
     ...rimRegions(b, g, 0, 1, `Rive box B ${b.rim.name}`),
     rect([-g, 0, g, top], b.postJoint.material, b.postJoint.name, b.postJoint.lambda),
   ];
-  const ut = b.floor.under?.t ?? 0;
+  const ut0 = b.floor.under?.t ?? 0;
   if (b.floor.under)
     regions.push(
-      rect([-cut, -ut, cut, 0], b.floor.under.material, b.floor.under.name, b.floor.under.lambda),
+      rect([-cut, -ut0, cut, 0], b.floor.under.material, b.floor.under.name, b.floor.under.lambda),
       rect([-cut, 0, -g - w, top - b.floor.ins.t], b.floor.under.material, `${b.floor.under.name} (calage)`, b.floor.under.lambda),
       rect([g + w, 0, cut, top - b.floor.ins.t], b.floor.under.material, `${b.floor.under.name} (calage)`, b.floor.under.lambda),
     );
+  regions.push(...stackDown(-cut, cut, -ut0, b.floor.below));
+  const ut = ut0 + floorBelowT(b);
   if (isIn(cap)) regions.push(capRegion([-g - w, tf, -g - tw, top - tf], cap, 'Isolant dans le canal (box A)'), capRegion([g + tw, tf, g + w, top - tf], cap, 'Isolant dans le canal (box B)'));
   if (isOut(cap)) regions.push(capRegion([-g - w - cap.overlap, -ut - cap.t, g + w + cap.overlap, -ut], cap, 'Capot isolant sous les rives'));
   const ot = (isOut(cap) ? (cap?.t ?? 0) : 0) + ut;
@@ -964,29 +1063,30 @@ export function floorPeriod(b: ViewboxBuild = BUILD_VIEWBOX): DetailSpec {
   const f = b.floor;
   const top = 0;
   const ins0 = top - f.ins.t;
-  const boardTop = top + f.board.t;
-  const fin = boardTop + (f.finish?.t ?? 0);
+  const { fin } = floorLevels(b, top);
   const half = f.joist.spacing / 2;
   const jb = f.joist.b / 2;
+  const bot = Math.min(ins0, top - f.joist.h);
+  const under0 = bot - (f.under?.t ?? 0);
   return {
     key: `VBX-PLANCHER-PERIODE-${b.key}`,
-    name: `Plancher — solives acier ${f.joist.b} × ${f.joist.h} × ${f.joist.t} tous les ${f.joist.spacing} mm`,
+    name: `Plancher — solives ${joistName(f.joist, 'tube')} tous les ${f.joist.spacing} mm`,
     kind: 'period',
     section: 'vertical',
     junction: 'period',
     regions: [
       rect([-half, ins0, half, top], f.ins.material, f.ins.name, f.ins.lambda),
-      rect([-half, top, half, boardTop], f.board.material, f.board.name, f.board.lambda),
-      ...(f.finish ? [rect([-half, boardTop, half, fin], f.finish.material, f.finish.name, f.finish.lambda)] : []),
-      ...tube([-jb, top - f.joist.h, jb, top], f.joist.t, 'Solive'),
+      ...floorTopRegions(b, -half, half, top),
+      ...joistRegions([-jb, top - f.joist.h, jb, top], f.joist, 'tube', 'Solive'),
       ...(f.under
         ? [
-            rect([-half, Math.min(ins0, top - f.joist.h) - f.under.t, half, Math.min(ins0, top - f.joist.h)], f.under.material, f.under.name, f.under.lambda),
+            rect([-half, under0, half, bot], f.under.material, f.under.name, f.under.lambda),
             ...(ins0 > top - f.joist.h ? [rect([-half, top - f.joist.h, -jb, ins0], f.under.material, `${f.under.name} (calage)`, f.under.lambda), rect([jb, top - f.joist.h, half, ins0], f.under.material, `${f.under.name} (calage)`, f.under.lambda)] : []),
           ]
         : []),
+      ...stackDown(-half, half, under0, f.below),
     ],
-    seeds: { in: [0, fin + 200], out: [0, Math.min(ins0, top - f.joist.h) - (f.under?.t ?? 0) - 200] },
+    seeds: { in: [0, fin + 200], out: [0, under0 - floorBelowT(b) - 200] },
     flanks: [],
     periodWidth: f.joist.spacing,
     ...base(b),
@@ -999,24 +1099,22 @@ export function roofPeriod(b: ViewboxBuild = BUILD_VIEWBOX): DetailSpec {
   const half = r.joist.spacing / 2;
   const top = r.joist.h;
   const b2 = r.joist.b / 2;
-  const panelTop = top + r.panel.t;
-  const roofTop = panelTop + (r.membrane?.t ?? 0);
+  const { roofTop } = roofLevels(b, top);
+  const ceil = Math.min(0, top - r.ins.t);
   return {
     key: `VBX-TOITURE-PERIODE-${b.key}`,
-    name: `Toiture — gîtes C ${r.joist.b} × ${r.joist.h} × ${r.joist.t} tous les ${r.joist.spacing} mm`,
+    name: `Toiture — gîtes ${joistName(r.joist, 'c')} tous les ${r.joist.spacing} mm`,
     kind: 'period',
     section: 'vertical',
     junction: 'period',
     regions: [
       ...layer([b2, top - r.ins.t, half, top], 'y', r.ins),
       ...layer([-half, top - r.ins.t, -b2, top], 'y', r.ins),
-      ...layer([-half, top, half, panelTop], 'y', r.panel),
-      ...(r.membrane ? [rect([-half, panelTop, half, roofTop], r.membrane.material, r.membrane.name, r.membrane.lambda)] : []),
-      rect([-b2, 0, -b2 + r.joist.t, r.joist.h], 'ACIER', 'Gîte — âme'),
-      rect([-b2, 0, b2, r.joist.t], 'ACIER', 'Gîte — aile basse'),
-      rect([-b2, r.joist.h - r.joist.t, b2, r.joist.h], 'ACIER', 'Gîte — aile haute'),
+      ...roofTopRegions(b, -half, half, top),
+      ...joistRegions([-b2, 0, b2, r.joist.h], r.joist, 'c', 'Gîte'),
+      ...stackDown(-half, half, ceil, r.below),
     ],
-    seeds: { in: [half / 2, -200], out: [half / 2, roofTop + 200] },
+    seeds: { in: [half / 2, ceil - roofBelowT(b) - 200], out: [half / 2, roofTop + 200] },
     flanks: [],
     periodWidth: r.joist.spacing,
     ...base(b),
@@ -1107,13 +1205,11 @@ export function stackBandFaces(b: ViewboxBuild): { bandIn: number; xo: number } 
 /** Niveaux de la coupe « jonction entre niveaux » (mm, y = 0 au bas de la rive de toiture du bas). */
 export function stackLevels(b: ViewboxBuild) {
   const { h, tf } = b.rim;
-  const panelTop = h + b.roof.panel.t;
-  const roofTop = panelTop + (b.roof.membrane?.t ?? 0);
+  const { panelTop, roofTop } = roofLevels(b, h);
   const gap = Math.max(0, b.stack?.gap ?? STACK_GAP);
   const yU = roofTop + gap;
   const topU = yU + h;
-  const boardTop = topU + b.floor.board.t;
-  const fin = boardTop + (b.floor.finish?.t ?? 0);
+  const { boardTop, fin } = floorLevels(b, topU);
   const insBottom = b.roof.flush ? h - b.roof.ins.t : h - tf - b.roof.ins.t;
   return { top: h, panelTop, roofTop, gap, yU, topU, boardTop, fin, panel0: topU + b.baseJoint.t, insBottom };
 }
@@ -1131,7 +1227,7 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
   const cutX = 1200;
   const cutY = -1000;
   const L = stackLevels(b);
-  const { top, panelTop, roofTop, gap, yU, topU, boardTop, fin, panel0, insBottom } = L;
+  const { top, roofTop, gap, yU, topU, fin, panel0, insBottom } = L;
   const band = b.stack?.band && b.stack.band.t > 0 ? b.stack.band : undefined;
   const cutYu = fin + 1000;
   const dw = b.wall.draw;
@@ -1185,19 +1281,20 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
     ...lower.regions,
     ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], -dw.framing.width, sb[1], 0], 'y', `Lisse haute ${dw.framing.name} (étage du bas)`) : []),
     ...insAgainstRim(b, b.roof.ins.skins && !b.roof.flush ? b.wall.recess - tw : 0, 1, cutX, top, b.roof.ins, b.roof.flush, `${b.roof.ins.name} (toiture du bas)`),
-    ...layer([0, top, cutX, panelTop], 'y', { ...b.roof.panel, name: `${b.roof.panel.name} (toiture du bas)` }),
-    ...(b.roof.membrane ? [rect([0, panelTop, cutX, roofTop], b.roof.membrane.material, `${b.roof.membrane.name} (toiture du bas)`, b.roof.membrane.lambda)] : []),
+    ...roofTopRegions(b, 0, cutX, top, ' (toiture du bas)'),
+    ...stackDown(w, cutX, Math.min(insBottom, top - b.roof.joist.h), b.roof.below, ' (box du bas)'),
     ...rimRegions(b, 0, 0, 1, `Rive de toiture ${b.rim.name} (box du bas)`),
     // étage du haut : plancher, rive de plancher, mur
     ...(b.floor.under && ut > 0
       ? [rect([0, Math.max(roofTop, yU - ut), cutX, yU], b.floor.under.material, `${b.floor.under.name} (box du haut)`, b.floor.under.lambda), rect([w, yU, cutX, topU - b.floor.ins.t], b.floor.under.material, `${b.floor.under.name} (calage, box du haut)`, b.floor.under.lambda)]
       : []),
+    // couches sous le plancher du haut, dans le vide (jamais sous la toiture du bas)
+    ...stackDown(0, cutX, yU - ut, b.floor.below, ' (box du haut)').filter((r) => r.rect && r.rect.y >= roofTop - 1e-6),
     rect([w, topU - b.floor.ins.t, cutX, topU], b.floor.ins.material, `${b.floor.ins.name} (plancher du haut)`, b.floor.ins.lambda),
     b.floor.channel === 'filled'
       ? rect([tw, yU + tf, w, topU - tf], b.floor.ins.material, `${b.floor.ins.name} (canal, box du haut)`, b.floor.ins.lambda)
       : rect([tw, topU - tf - b.floor.ins.t, w, topU - tf], b.floor.ins.material, `${b.floor.ins.name} (canal, box du haut)`, b.floor.ins.lambda),
-    rect([inner, topU, cutX, boardTop], b.floor.board.material, `${b.floor.board.name} (plancher du haut)`, b.floor.board.lambda),
-    ...(b.floor.finish ? [rect([inner, boardTop, cutX, fin], b.floor.finish.material, b.floor.finish.name, b.floor.finish.lambda)] : []),
+    ...floorTopRegions(b, inner, cutX, topU, ' (plancher du haut)'),
     rect([rc, topU, inner, panel0], b.baseJoint.material, `${b.baseJoint.name} (box du haut)`, b.baseJoint.lambda),
     ...upper.regions,
     ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], panel0, sb[1], panel0 + dw.framing.width], 'y', `Lisse basse ${dw.framing.name} (étage du haut)`) : []),
@@ -1247,10 +1344,10 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
 /** Capot d'une jonction entre niveaux : t = 0 intérieur = canaux et pourtour du vide remplis. */
 const stackCapName = (c: Cap) =>
   c.side === 'outside'
-    ? `capot PIR ${c.t} mm extérieur sur les deux rives`
+    ? `capot ${capMat(c)} ${c.t} mm extérieur sur les deux rives`
     : c.t === 0
-      ? 'canaux des rives et pourtour du vide remplis de PIR'
-      : `canaux et vide remplis + capot PIR ${c.t} mm intérieur${c.side === 'both' ? ' et extérieur' : ''}`;
+      ? `canaux des rives et pourtour du vide remplis de ${capMat(c)}`
+      : `canaux et vide remplis + capot ${capMat(c)} ${c.t} mm intérieur${c.side === 'both' ? ' et extérieur' : ''}`;
 
 export type JunctionClass = 'box-junction' | 'corner-out' | 'corner-in' | 'roof-edge' | 'floor-edge' | 'roof-junction' | 'floor-junction' | 'stack-edge';
 export const JUNCTION_PRESET: Record<JunctionClass, (b: ViewboxBuild, cap?: Cap) => DetailSpec> = {

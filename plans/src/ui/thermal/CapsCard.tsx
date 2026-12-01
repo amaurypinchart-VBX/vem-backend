@@ -7,14 +7,15 @@ import type { Envelope } from '../../thermal/core/envelope';
 import type { LocationResult, StudyResult, ThermalStudySettings } from '../../thermal/core/study';
 import { BRIDGE_LABEL } from '../../thermal/core/study';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
+import type { MouldRescue } from '../../thermal/core/levers';
 import type { AutoCapsResult } from '../../thermal/core/caps';
-import { UNRESOLVED_HINT, capAllowed, capCodes, capText, capVariants, clearCaps, sameCap, setCapsAt } from '../../thermal/core/caps';
+import { UNRESOLVED_HINT, capAllowed, capCodes, capKeyOf, capText, capVariants, clearCaps, sameCap, setCapsAt } from '../../thermal/core/caps';
 import type { CapLang, CapView, PlanModule } from '../../thermal/report/capPlan';
 import { CAP_COLORS, CAP_LABELS, CAP_VIEWS, CapPlanDrawing, locState, viewLevels, viewOf } from '../../thermal/report/capPlan';
 import { fmtNumber } from '../../thermal/core/units';
 
 const n2 = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
-const capId = (c: Cap | null) => (c ? `${c.side}:${c.t}` : 'none');
+const capId = (c: Cap | null) => (c ? capKeyOf(c) : 'none');
 
 export function CapsCard({
   env,
@@ -25,6 +26,7 @@ export function CapsCard({
   busy,
   auto,
   onAuto,
+  onUndo,
   onDetail,
   onPdf,
   pdfBusy,
@@ -36,8 +38,10 @@ export function CapsCard({
   set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
   result: StudyResult | null;
   busy: string;
-  auto: AutoCapsResult | null;
+  auto: (AutoCapsResult & { rescue?: MouldRescue }) | null;
   onAuto: (toTarget: boolean) => void;
+  /** revenir aux réglages d'avant la dernière pose automatique */
+  onUndo?: () => void;
   onDetail: (cls: JunctionClass, cap: Cap | null) => void;
   onPdf: (lang: CapLang) => void;
   pdfBusy: boolean;
@@ -116,7 +120,7 @@ export function CapsCard({
         </div>
         {busy && <div className="hint" style={{ marginTop: 6 }}>{busy}</div>}
         {settings.locks.bridges && <div className="hint" style={{ marginTop: 6 }}>Les ponts thermiques sont verrouillés (Solutions) : la pose automatique est désactivée.</div>}
-        {auto && <AutoSummary a={auto} />}
+        {auto && <AutoSummary a={auto} onUndo={onUndo} />}
 
         <div className="row" style={{ marginTop: 10, gap: 4 }}>
           <nav className="tabs">
@@ -210,7 +214,7 @@ export function CapsCard({
   );
 }
 
-function AutoSummary({ a }: { a: AutoCapsResult }) {
+function AutoSummary({ a, onUndo }: { a: AutoCapsResult & { rescue?: MouldRescue }; onUndo?: () => void }) {
   const dU = (a.before.Umean ?? NaN) - (a.after.Umean ?? NaN);
   return (
     <div className="card" style={{ marginTop: 8, background: 'rgba(22,163,74,0.08)' }} data-testid="caps-auto-summary">
@@ -221,6 +225,19 @@ function AutoSummary({ a }: { a: AutoCapsResult }) {
           {Number.isFinite(dU) ? ` · U moyen ${n2(a.before.Umean, 3)} → ${n2(a.after.Umean, 3)} W/m²K` : ''}
           {a.target.length || a.mould.length ? (a.reached ? ' · objectif atteint' : ' · objectif pas atteint avec les capots seuls (voir Solutions)') : ''}
         </div>
+        {a.rescue && a.rescue.steps.length > 0 && (
+          <div style={{ marginTop: 6 }} data-testid="caps-rescue">
+            🛟 Aucun capot ne suffisait à certains endroits : solution{a.rescue.steps.length > 1 ? 's' : ''} appliquée{a.rescue.steps.length > 1 ? 's' : ''} en plus —{' '}
+            {a.rescue.steps.map((st) => `${st.label} (règle ${st.fixed} endroit${st.fixed > 1 ? 's' : ''})`).join(' ; ')}.
+          </div>
+        )}
+        {onUndo && (
+          <div style={{ marginTop: 6 }}>
+            <button className="btn" onClick={onUndo} data-testid="caps-undo">
+              ↩ Annuler (revenir à avant)
+            </button>
+          </div>
+        )}
         {a.unresolved.length > 0 && (
           <div className="warning" style={{ marginTop: 6 }} data-testid="caps-unresolved">
             ⚠ {a.unresolved.length} endroit{a.unresolved.length > 1 ? 's' : ''} où même le plus fort capot ne suffit pas (capot le plus fort posé) :{' '}

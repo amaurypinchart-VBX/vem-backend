@@ -23,6 +23,14 @@ export interface RecipeLayer {
   sd?: number;
   /** isolant posé entre les montants (l'épaisseur = la profondeur des montants) */
   framed?: boolean;
+  /** posée par l'extérieur, tout autour (devant les poteaux et les rives) : les dernières couches côté extérieur */
+  outside?: boolean;
+}
+
+/** Couches « par l'extérieur » : à partir de la première couche cochée, toutes les suivantes (côté extérieur). */
+export function outsideFrom(layers: RecipeLayer[]): number {
+  const i = layers.findIndex((l) => l.outside);
+  return i < 0 ? layers.length : i;
 }
 
 export interface WallRecipe {
@@ -228,11 +236,13 @@ const ROLE: Record<LayerKind, ConstructionLayer['role']> = { board: 'board', ins
 
 /** Couches composées → couches de la paroi type. */
 function layersToConstruction(L: RecipeLayer[]): ConstructionLayer[] {
-  return L.map((l) => {
-    if (l.kind === 'air') return { ref: {}, thickness: l.t, role: 'air', air: 'unventilated' };
-    if (l.kind === 'vented') return { ref: {}, thickness: l.t, role: 'air', air: 'ventilated' };
+  const k = outsideFrom(L);
+  return L.map((l, i) => {
+    const out = i >= k ? { outside: true } : {};
+    if (l.kind === 'air') return { ref: {}, thickness: l.t, role: 'air', air: 'unventilated', ...out };
+    if (l.kind === 'vented') return { ref: {}, thickness: l.t, role: 'air', air: 'ventilated', ...out };
     const ref = l.product ? { product: l.material } : { material: l.material };
-    return { ref, thickness: l.t, role: ROLE[l.kind], ...(l.sd !== undefined ? { sd: l.sd } : {}) };
+    return { ref, thickness: l.t, role: ROLE[l.kind], ...(l.sd !== undefined ? { sd: l.sd } : {}), ...out };
   });
 }
 

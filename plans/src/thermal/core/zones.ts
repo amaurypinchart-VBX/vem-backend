@@ -73,6 +73,8 @@ export interface ClimateAuto {
   period?: string;
   /** date de la recherche (ISO) */
   at: string;
+  /** version de la recherche (2 = pays écrit dans le lieu pris en compte, communes d'abord) */
+  v?: number;
 }
 
 export const DEFAULT_CLIMATE: Climate = {

@@ -160,6 +160,14 @@ export const CAP_LABELS: Record<
 /** Libellé d'un capot dans la langue du plan. */
 export function capTextIn(lang: CapLang, cls: JunctionClass, cap: Cap | null): string {
   if (lang === 'fr') return capText(cls, cap);
+  const t = capTextPir(lang, cls, cap);
+  // capot de l'étude dans un autre produit : son nom à la place de « PIR »
+  const name = cap?.name?.trim();
+  if (!name) return t;
+  return lang === 'en' ? t.replace(/PIR/g, name) : t.replace(/PIR-Kappe/g, `Kappe ${name}`).replace(/mit PIR/g, `mit ${name}`);
+}
+
+function capTextPir(lang: Exclude<CapLang, 'fr'>, cls: JunctionClass, cap: Cap | null): string {
   if (cls === 'stack-edge') {
     if (lang === 'en') {
       if (!cap) return 'no cap';

@@ -6,7 +6,7 @@
 // Y en haut : point SketchUp = (X, −Z, Y)). Pur.
 import type { ModuleTopo, P2, Topology } from '../../loading/topology/types';
 import type { Cap, JunctionClass, ViewboxBuild } from './presets';
-import { STACK_FILL, stackBandFaces, stackLevels, wallInnerFace } from './presets';
+import { STACK_FILL, roofLevels, stackBandFaces, stackLevels, wallInnerFace } from './presets';
 import type { LocationResult } from './study';
 import { capCodes } from './caps';
 
@@ -103,7 +103,7 @@ function capRects(cls: JunctionClass, cap: Cap, b: ViewboxBuild): Array<[number,
   } else if (cls === 'roof-edge') {
     // coupe : x vers l'intérieur depuis la face extérieure de la rive, y vers le haut depuis le bas de la rive
     const insBottom = b.roof.flush ? h - b.roof.ins.t : h - tf - b.roof.ins.t;
-    const roofTop = h + b.roof.panel.t + (b.roof.membrane?.t ?? 0);
+    const roofTop = roofLevels(b, h).roofTop;
     if (isIn) {
       out.push([tw, tf, w, h - tf - b.roof.ins.t]);
       if (t > 0) out.push([w, 0, inner + t, insBottom], [inner, -ov, inner + t, 0]);
@@ -149,7 +149,7 @@ export function capsForSketchup(topo: Topology, locations: LocationResult[], bui
   const caps: CapsFile['caps'] = [];
   const skipped: CapsFile['skipped'] = [];
   const up: [P2, number] = [[0, 0], 1];
-  const rimTopOf = (m: ModuleTopo) => m.y[1] - build.roof.panel.t - (build.roof.membrane?.t ?? 0);
+  const rimTopOf = (m: ModuleTopo) => m.y[1] - (roofLevels(build, 0).roofTop);
 
   for (const l of locations) {
     if (!l.cap) continue;
