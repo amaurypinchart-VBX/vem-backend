@@ -17,7 +17,8 @@
     "postinstall": "prisma generate",
     "test:briefing-next": "npm run build && node --test tests/briefingNext*.test.js",
     "test:attestation": "ts-node --transpile-only -P tsconfig.json tests/attestationLogic.test.ts",
-    "test:thermal-climate": "ts-node --transpile-only -P tsconfig.json tests/thermalClimate.test.ts"
+    "test:thermal-climate": "ts-node --transpile-only -P tsconfig.json tests/thermalClimate.test.ts",
+    "test:thermal-wall-ai": "ts-node --transpile-only -P tsconfig.json tests/thermalWallAi.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.10.0",

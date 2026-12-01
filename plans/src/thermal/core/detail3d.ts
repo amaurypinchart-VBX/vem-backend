@@ -11,10 +11,11 @@ import { axisLines } from './fv2d';
 import { solveFv3 } from './fv3d';
 import { RS, cavityLambda } from './surface';
 import type { Cap, ViewboxBuild } from './presets';
-import { boxJunction, floorEdge, innerCorner, outerCorner, roofEdge } from './presets';
+import { boxJunction, floorEdge, innerCorner, outerCorner, roofEdge, stackEdge, stackLevels } from './presets';
 
 export type PointKind = 'corner-out' | 'corner-in' | 'box-junction';
-export type PointZone = 'top' | 'bottom';
+/** rive haute (toiture), rive basse (plancher), jonction entre niveaux (box posée sur une box, vide isolé) */
+export type PointZone = 'top' | 'bottom' | 'stack';
 
 /** Grille 3D : plus grossière que la 2D (les erreurs s'annulent dans χ, modèles 2D tirés de la même grille). */
 export const GRID_3D: GridOptions = { near: 4, max: 70, ratio: 1.5 };
@@ -35,7 +36,7 @@ const boxOf = (r: DetailRegion): Box | null => {
  * d'un profil fermé) est une cavité fermée en 3D aussi — sinon il communiquerait avec le plénum au-dessus du poteau :
  * il devient une région de λ équivalent (EN ISO 6946 annexe D, flux horizontal, dimensions de son dessin).
  */
-function sampler(spec: DetailSpec) {
+export function sampler(spec: DetailSpec) {
   const rs = spec.regions
     .map((r) => {
       const b = boxOf(r);
@@ -64,8 +65,11 @@ export interface Point3DSpec {
   uOf: (x: number, y: number) => number;
   /** coupe verticale au-dessus (toiture, top) ou en dessous (plancher, bottom) de cette cote ; plan ailleurs */
   split: number;
+  /** cotes entre lesquelles on prend la coupe verticale (le plan ailleurs) */
+  band: [number, number];
   domain: { x: [number, number]; y: [number, number]; z: [number, number] };
-  seeds: { in: [number, number, number]; out: [number, number, number] };
+  /** `inMore` : autres locaux chauffés (étage du haut d'une jonction entre niveaux) */
+  seeds: { in: [number, number, number]; out: [number, number, number]; inMore?: Array<[number, number, number]> };
   /** dimensions extérieures (mm) : façades, hauteur des murs, toiture / plancher */
   dims: { wallA: number; wallB: number; height: number; capArea: number; missingSquare: number };
   /** point loin de l'angle pour les modèles 2D tirés du 3D (mm) */
@@ -76,7 +80,7 @@ export interface Point3DSpec {
 /** Composition 3D d'un endroit (angle / jonction de poteaux × rive haute / basse). */
 export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, caps: { plan?: Cap; rim?: Cap } = {}): Point3DSpec {
   const plan = kind === 'corner-out' ? outerCorner(b, caps.plan) : kind === 'corner-in' ? innerCorner(b, caps.plan) : boxJunction(b, caps.plan);
-  const vert = zone === 'top' ? roofEdge(b, caps.rim) : floorEdge(b, caps.rim);
+  const vert = zone === 'top' ? roofEdge(b, caps.rim) : zone === 'bottom' ? floorEdge(b, caps.rim) : stackEdge(b, caps.rim);
   const pb = plan.regions.map(boxOf).filter((x): x is Box => !!x);
   const vb = vert.regions.map(boxOf).filter((x): x is Box => !!x);
   // domaine en plan : le dessin et ses points d'air (comme le 2D : l'air entoure les faces exposées)
@@ -90,6 +94,9 @@ export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, c
   const roofTop = h + b.roof.panel.t + (b.roof.membrane?.t ?? 0);
   const fin = h + b.floor.board.t + (b.floor.finish?.t ?? 0);
   const split = zone === 'top' ? 0 : fin;
+  // jonction entre niveaux : la coupe verticale du bas de la rive de toiture du bas au dessus du plancher du haut
+  const stackFin = zone === 'stack' ? stackLevels(b).fin : 0;
+  const band: [number, number] = zone === 'top' ? [0, Infinity] : zone === 'bottom' ? [-Infinity, fin] : [0, stackFin];
   const out = 80;
   let uOf: (x: number, y: number) => number;
   let x: [number, number];
@@ -129,11 +136,14 @@ export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, c
     capArea = wallA * -y[0];
     far = { x: x[1] - 1, y: y[0] + 1 };
   }
-  const z: [number, number] = zone === 'top' ? [vy0, Math.max(vy1, roofTop) + out] : [Math.min(vy0, 0) - out, vy1];
-  const height = zone === 'top' ? roofTop - vy0 : vy1;
-  const inZ = zone === 'top' ? Math.min(-300, (vy0 + 0) / 2) : fin + 300;
+  const z: [number, number] = zone === 'top' ? [vy0, Math.max(vy1, roofTop) + out] : zone === 'bottom' ? [Math.min(vy0, 0) - out, vy1] : [vy0, vy1];
+  // hauteur des murs comptée (dimensions extérieures) ; entre niveaux : les deux murs, jonction comprise
+  const height = zone === 'top' ? roofTop - vy0 : zone === 'bottom' ? vy1 : vy1 - vy0;
+  const inZ = zone === 'top' ? Math.min(-300, (vy0 + 0) / 2) : zone === 'bottom' ? fin + 300 : Math.min(-300, vy0 / 2);
   const inside: [number, number] = kind === 'corner-in' ? [x[0] + 60, y[0] + 60] : kind === 'corner-out' ? [Math.min(600, x[1] - 60), Math.max(-600, y[0] + 60)] : [0, y[0] + 60];
-  const outside: [number, number, number] = zone === 'top' ? [kind === 'corner-in' ? x[1] - 40 : x[0] + 20, y[1] - 20, z[1] - 20] : [kind === 'corner-in' ? x[1] - 40 : x[0] + 20, y[1] - 20, z[0] + 20];
+  const outX = kind === 'corner-in' ? x[1] - 40 : x[0] + 20;
+  const outside: [number, number, number] = zone === 'top' ? [outX, y[1] - 20, z[1] - 20] : zone === 'bottom' ? [outX, y[1] - 20, z[0] + 20] : [outX, y[1] - 20, inZ];
+  const inMore: Array<[number, number, number]> = zone === 'stack' ? [[inside[0], inside[1], Math.max(stackFin + 300, (stackFin + z[1]) / 2)]] : [];
   return {
     kind,
     zone,
@@ -141,9 +151,11 @@ export function point3dSpec(b: ViewboxBuild, kind: PointKind, zone: PointZone, c
     vert,
     uOf,
     split,
+    band,
     domain: { x, y, z },
-    seeds: { in: [inside[0], inside[1], inZ], out: outside },
-    dims: { wallA, wallB, height, capArea, missingSquare },
+    seeds: { in: [inside[0], inside[1], inZ], out: outside, ...(inMore.length ? { inMore } : {}) },
+    // entre niveaux : ni toiture ni plancher dehors (deux locaux chauffés)
+    dims: { wallA, wallB, height, capArea: zone === 'stack' ? 0 : capArea, missingSquare: zone === 'stack' ? 0 : missingSquare },
     far,
     key: `${kind}|${zone}|${plan.key}|${vert.key}`,
   };
@@ -168,10 +180,10 @@ export interface Point3DResult {
   quality: 'ok' | 'suggested' | 'incomplete';
 }
 
-type MatFn = (x: number, y: number, z: number) => DetailRegion | null;
+export type MatFn = (x: number, y: number, z: number) => DetailRegion | null;
 
 /** Voxels → problème 3D (air intérieur / extérieur par remplissage depuis les points, cavités fermées en λ équivalent). */
-function build(fn: MatFn, xs: number[], ys: number[], zs: number[], seeds: { in: number[]; out: number[] }, lookup: MaterialLookup, missing: string[], flags: { suggested: boolean }) {
+export function build(fn: MatFn, xs: number[], ys: number[], zs: number[], seeds: { in: number[]; out: number[]; inMore?: number[][] }, lookup: MaterialLookup, missing: string[], flags: { suggested: boolean }) {
   const nx = xs.length - 1;
   const ny = ys.length - 1;
   const nz = zs.length - 1;
@@ -229,10 +241,7 @@ function build(fn: MatFn, xs: number[], ys: number[], zs: number[], seeds: { in:
     }
     return cells;
   };
-  for (const [p, lab] of [
-    [seeds.in, 1],
-    [seeds.out, 2],
-  ] as Array<[number[], number]>) {
+  for (const [p, lab] of [[seeds.in, 1], ...(seeds.inMore ?? []).map((q) => [q, 1]), [seeds.out, 2]] as Array<[number[], number]>) {
     const c = idx(p);
     if (label[c] === -100) fill(c, lab);
     else if (label[c] === 1 && lab === 2) missing.push('l’air intérieur et l’air extérieur communiquent (modèle 3D)');
@@ -272,7 +281,7 @@ function build(fn: MatFn, xs: number[], ys: number[], zs: number[], seeds: { in:
   return { lambda, air };
 }
 
-const rsiOf = (_nx: number, _ny: number, nz: number) => (nz > 0 ? RS.si.down : nz < 0 ? RS.si.up : RS.si.horizontal);
+export const rsiOf = (_nx: number, _ny: number, nz: number) => (nz > 0 ? RS.si.down : nz < 0 ? RS.si.up : RS.si.horizontal);
 
 /** U d'une colonne (1D, résistances en série le long d'un axe) à travers la partie courante. */
 function columnU(fn: MatFn, axis: 'y' | 'z', at: [number, number], lines: number[], lookup: MaterialLookup, rsi: number): number {
@@ -292,7 +301,9 @@ export function computePoint3D(s: Point3DSpec, lookup: MaterialLookup, grid: Gri
   const plan = sampler(s.plan);
   const vert = sampler(s.vert);
   const top = s.zone === 'top';
-  const fn: MatFn = (x, y, z) => (top ? z >= s.split : z <= s.split) ? vert(s.uOf(x, y), z) : plan(x, y);
+  const stack = s.zone === 'stack';
+  const band = s.band ?? (top ? [s.split, Infinity] : [-Infinity, s.split]);
+  const fn: MatFn = (x, y, z) => (z >= band[0] && z <= band[1] ? vert(s.uOf(x, y), z) : plan(x, y));
   // lignes de grille : bords des régions des deux coupes (u porté sur x et sur y selon la façade), points, domaine
   const pRegions = s.plan.regions.map(boxOf).filter((x): x is Box => !!x);
   const vRegions = s.vert.regions.map(boxOf).filter((x): x is Box => !!x);
@@ -300,7 +311,7 @@ export function computePoint3D(s: Point3DSpec, lookup: MaterialLookup, grid: Gri
   const sgnX = s.kind === 'corner-in' ? -1 : 1;
   const bx = [...pRegions.flatMap((b) => [b[0], b[2]]), ...(s.kind === 'box-junction' ? [] : uB.map((u) => sgnX * u)), ...s.domain.x, s.seeds.in[0], s.seeds.out[0]];
   const by = [...pRegions.flatMap((b) => [b[1], b[3]]), ...uB.map((u) => -u), ...s.domain.y, s.seeds.in[1], s.seeds.out[1]];
-  const bz = [...vRegions.flatMap((b) => [b[1], b[3]]), s.split, ...s.domain.z, s.seeds.in[2], s.seeds.out[2]];
+  const bz = [...vRegions.flatMap((b) => [b[1], b[3]]), ...band.filter(Number.isFinite), ...s.domain.z, s.seeds.in[2], s.seeds.out[2], ...(s.seeds.inMore ?? []).map((q) => q[2])];
   const clip = (v: number[], d: [number, number]) => v.filter((q) => q >= d[0] && q <= d[1]);
   const xs = axisLines(clip(bx, s.domain.x), grid);
   const ys = axisLines(clip(by, s.domain.y), grid);
@@ -311,21 +322,23 @@ export function computePoint3D(s: Point3DSpec, lookup: MaterialLookup, grid: Gri
   const sol = solveFv3({ xs, ys, zs, lambda: full.lambda, air: full.air, rsiOf, rse: RS.se });
   // modèles 2D tirés du même modèle : une seule couche de 1 m dans la direction extrudée
   const one = [0, 1000];
-  const zMid = top ? (s.domain.z[0] + s.split) / 2 : (s.split + s.domain.z[1]) / 2;
+  // une hauteur où l'on est dans le plan (mur courant) : sous la coupe (toiture, entre niveaux) ou au-dessus (plancher)
+  const zMid = top || stack ? (s.domain.z[0] + band[0]) / 2 : (band[1] + s.domain.z[1]) / 2;
+  const more = (q: (p: [number, number, number]) => number[]) => (s.seeds.inMore?.length ? { inMore: s.seeds.inMore.map(q) } : {});
   const planPb = build((x, y) => fn(x, y, zMid), xs, ys, one, { in: [s.seeds.in[0], s.seeds.in[1], 500], out: [s.seeds.out[0], s.seeds.out[1], 500] }, lookup, missing, flags);
   const L2Dplan = solveFv3({ xs, ys, zs: one, lambda: planPb.lambda, air: planPb.air, rsiOf, rse: RS.se }).phiIn;
   // façade A : coupe (y, z) loin de l'angle le long de x
-  const aPb = build((_x, y, z) => fn(s.far.x, y, z), one, ys, zs, { in: [500, s.seeds.in[1], s.seeds.in[2]], out: [500, s.seeds.out[1], s.seeds.out[2]] }, lookup, missing, flags);
+  const aPb = build((_x, y, z) => fn(s.far.x, y, z), one, ys, zs, { in: [500, s.seeds.in[1], s.seeds.in[2]], out: [500, s.seeds.out[1], s.seeds.out[2]], ...more((q) => [500, q[1], q[2]]) }, lookup, missing, flags);
   const L2Da = solveFv3({ xs: one, ys, zs, lambda: aPb.lambda, air: aPb.air, rsiOf, rse: RS.se }).phiIn;
   let L2Db = 0;
   if (s.kind !== 'box-junction') {
-    const bPb = build((x, _y, z) => fn(x, s.far.y, z), xs, one, zs, { in: [s.seeds.in[0], 500, s.seeds.in[2]], out: [s.seeds.out[0], 500, s.seeds.out[2]] }, lookup, missing, flags);
+    const bPb = build((x, _y, z) => fn(x, s.far.y, z), xs, one, zs, { in: [s.seeds.in[0], 500, s.seeds.in[2]], out: [s.seeds.out[0], 500, s.seeds.out[2]], ...more((q) => [q[0], 500, q[2]]) }, lookup, missing, flags);
     L2Db = solveFv3({ xs, ys: one, zs, lambda: bPb.lambda, air: bPb.air, rsiOf, rse: RS.se }).phiIn;
   }
   // parties courantes vues par les coupes verticales : mur loin de l'angle, toiture / plancher loin des façades
   const Uwall = columnU(fn, 'y', [s.far.x, zMid], ys, lookup, RS.si.horizontal);
   const capAt: [number, number] = s.kind === 'corner-in' ? [s.domain.x[0] + 1, s.domain.y[0] + 1] : [s.far.x, s.domain.y[0] + 1];
-  const Ucap = columnU(fn, 'z', capAt, zs, lookup, top ? RS.si.up : RS.si.down);
+  const Ucap = stack ? 0 : columnU(fn, 'z', capAt, zs, lookup, top ? RS.si.up : RS.si.down);
   const m = 1000;
   const H = s.dims.height / m;
   const A = s.dims.wallA / m;

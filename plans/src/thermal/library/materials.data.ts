@@ -25,12 +25,14 @@ export const MATERIALS: ThermalMaterial[] = [
   m('ACIER', 'Acier', 'Stahl', 'Steel', 'steel', 50, { rho: 7800, cp: 450, vapourTight: true }),
   m('INOX', 'Acier inoxydable austénitique', 'Nichtrostender Stahl, austenitisch', 'Stainless steel, austenitic', 'stainless', 17, { rho: 7900, cp: 500, vapourTight: true }),
   m('ALU', 'Aluminium (alliages)', 'Aluminiumlegierungen', 'Aluminium alloys', 'aluminium', 160, { rho: 2800, cp: 880, vapourTight: true }),
+  m('CUIVRE', 'Cuivre', 'Kupfer', 'Copper', 'other', 380, { rho: 8900, cp: 380, vapourTight: true }),
   // bois et panneaux
   m('BOIS-RESINEUX-500', 'Bois résineux (KVH, C24) 500 kg/m³', 'Nadelholz (KVH, C24) 500 kg/m³', 'Softwood (C24) 500 kg/m³', 'timber', 0.13, { rho: 500, cp: 1600, mu: 50 }),
   m('BOIS-FEUILLU-700', 'Bois feuillu 700 kg/m³', 'Laubholz 700 kg/m³', 'Hardwood 700 kg/m³', 'timber', 0.18, { rho: 700, cp: 1600, mu: 50 }),
   m('CONTREPLAQUE-500', 'Contreplaqué 500 kg/m³', 'Sperrholz 500 kg/m³', 'Plywood 500 kg/m³', 'board', 0.13, { rho: 500, cp: 1600, mu: 200 }),
   m('CONTREPLAQUE-700', 'Contreplaqué 700 kg/m³ (bouleau)', 'Sperrholz 700 kg/m³ (Birke)', 'Plywood 700 kg/m³ (birch)', 'board', 0.17, { rho: 700, cp: 1600, mu: 220 }),
   m('OSB-650', 'Panneau OSB 650 kg/m³', 'OSB-Platte 650 kg/m³', 'OSB 650 kg/m³', 'board', 0.13, { rho: 650, cp: 1700, mu: 50 }),
+  m('MDF-600', 'Panneau de fibres MDF 600 kg/m³', 'MDF-Platte 600 kg/m³', 'MDF board 600 kg/m³', 'board', 0.14, { rho: 600, cp: 1700, mu: 12 }),
   m('PLATRE-900', 'Plaque de plâtre 900 kg/m³', 'Gipskartonplatte 900 kg/m³', 'Gypsum plasterboard 900 kg/m³', 'board', 0.25, { rho: 900, cp: 1000, mu: 10 }),
   m('FIBRE-CIMENT-1400', 'Plaque fibre-ciment (bardage, λ 0,35)', 'Faserzementplatte (Bekleidung, λ 0,35)', 'Fibre cement board (cladding, λ 0.35)', 'board', 0.35, { rho: 1400, cp: 1000, mu: 50 }, TYPICAL),
   // minéraux, verre

@@ -77,6 +77,8 @@ export function vapourElements(
         const key = cl?.ref.product ?? cl?.ref.material;
         const base: VapourLayer = { name: l.name, d: l.thickness, R: l.R ?? 0 };
         if (cl?.role === 'air' || cl?.air) return { ...base, sd: l.thickness / 1000 };
+        // sd saisi sur la couche (fiche du produit) : prime, sauf une valeur saisie dans l'étude pour ce matériau
+        if (cl?.sd !== undefined && key && sd[key] === undefined) return { ...base, key, sd: cl.sd };
         return { ...base, ...vapourOf(key, l.thickness, lib, sd) };
       });
     out.push({ element: 'wall', name: c.name, layers, rsi: r.rsi, rse: r.rse });

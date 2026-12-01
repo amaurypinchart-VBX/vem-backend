@@ -28,6 +28,8 @@ import { capAllowed, capText, capVariants, setClassCap } from '../../thermal/cor
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
 import { ClimateSearchLine, VapourCard } from './VapourCard';
+import { ElementsCard } from './ElementsCard';
+import { useWallAi } from './wallAi';
 import type { ClimateSearchState } from './VapourCard';
 import { applyClimateSearch, monthsTyped, needsClimateSearch, placeKey } from '../../thermal/core/climateSearch';
 import { capsForSketchup } from '../../thermal/core/capsExport';
@@ -447,10 +449,11 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
 
       {step === 'parts' && (
         <div style={{ display: 'grid', gap: 12 }}>
-          <BuildCard settings={settings} set={set} result={result} lib={lib} state={state} />
+          <BuildCard settings={settings} set={set} result={result} lib={lib} state={state} env={env} />
           <VapourCard settings={settings} set={set} result={result} search={climateSearch} onSearch={(force) => void searchClimate(settings.climate.place, force)} />
           <DoorsCard settings={settings} set={set} result={result} env={env} />
           <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => setDetail(JUNCTION_PRESET[cls](studyBuild(settings, lib).build, cap ?? undefined))} />
+          <ElementsCard settings={settings} set={set} result={result} lib={lib} />
         </div>
       )}
 
@@ -759,12 +762,14 @@ function BuildCard({
   result,
   lib,
   state,
+  env,
 }: {
   settings: ThermalStudySettings;
   set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
   result: StudyResult | null;
   lib: ThermalLibrary;
   state: ThermalLibraryState;
+  env: Envelope;
 }) {
   const b = settings.build;
   const wlib = useMemo(() => studyLibrary(settings, lib), [settings, lib]);
@@ -786,6 +791,7 @@ function BuildCard({
     set((s) => ({ ...s, customWalls: [...(s.customWalls ?? []).filter((x) => x.key !== c.key), c], wall: c.key }));
     setCompose(null);
   };
+  const aiWall = useWallAi();
   const setB = (f: (x: typeof b) => typeof b) => set((s) => ({ ...s, build: f(s.build) }));
   const num = (v: number, onChange: (n: number) => void, testid?: string, w = 70) => (
     <input type="number" style={{ width: w }} value={v} onChange={(e) => onChange(Number(e.target.value))} data-testid={testid} />
@@ -889,6 +895,12 @@ function BuildCard({
                 await state.save('construction', c);
                 useWall(c);
               }}
+              advise={async (r) => (await studyAsync('advice', env, settings, lib, { recipe: r })).advice ?? []}
+              trial={async (c) => {
+                const t = await studyAsync('trial', env, { ...settings, customWalls: [...(settings.customWalls ?? []).filter((x) => x.key !== c.key), c], wall: c.key }, lib);
+                return { Umean: t.result.Umean, H: t.result.H, before: result?.Umean };
+              }}
+              aiDescribe={aiWall.enabled ? (text) => aiWall.run(text, lib) : undefined}
             />
           )}
         </div>
@@ -1080,7 +1092,7 @@ function BridgesCard({
           <label className="row" style={{ gap: 6 }}>
             <input type="checkbox" checked={!!settings.points3d} onChange={(e) => set((s) => ({ ...s, points3d: e.target.checked }))} data-testid="points3d" />
             <b>Ponts ponctuels en 3D</b>
-            <span className="hint">— angles et jonctions de poteaux × rive haute / rive basse (χ, EN ISO 10211) ; calcul plus long (quelques secondes par type), refait quand les capots changent</span>
+            <span className="hint">— angles et jonctions de poteaux × rive haute / rive basse / jonction entre niveaux (χ, EN ISO 10211) ; calcul plus long (quelques secondes par type), refait quand les capots changent</span>
           </label>
           {settings.points3d && result?.points && (
             <table className="list" style={{ marginTop: 6 }} data-testid="points3d-table">
@@ -1098,7 +1110,7 @@ function BridgesCard({
                   <tr key={`${p.kind}|${p.zone}|${capId(p.capPlan)}|${capId(p.capRim)}`}>
                     <td>{p.label}</td>
                     <td className="hint">
-                      {[p.capPlan ? capText(p.kind, p.capPlan) : '', p.capRim ? `rive : ${capText(p.zone === 'top' ? 'roof-edge' : 'floor-edge', p.capRim)}` : ''].filter(Boolean).join(' ; ') || 'sans capot'}
+                      {[p.capPlan ? capText(p.kind, p.capPlan) : '', p.capRim ? `${p.zone === 'stack' ? 'jonction' : 'rive'} : ${capText(p.zone === 'top' ? 'roof-edge' : p.zone === 'bottom' ? 'floor-edge' : 'stack-edge', p.capRim)}` : ''].filter(Boolean).join(' ; ') || 'sans capot'}
                     </td>
                     <td style={{ textAlign: 'right' }}>{p.count}</td>
                     <td style={{ textAlign: 'right' }}>{n2(p.chi, 3)}</td>

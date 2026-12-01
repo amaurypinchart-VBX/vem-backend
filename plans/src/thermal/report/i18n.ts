@@ -189,7 +189,15 @@ export interface ThermalLabels {
     pointsIntro: string;
     pointsCols: string[];
     pointKinds: Record<'corner-out' | 'corner-in' | 'box-junction', string>;
-    pointZones: Record<'top' | 'bottom', string>;
+    pointZones: Record<'top' | 'bottom' | 'stack', string>;
+    elementsTitle: string;
+    elementsIntro: string;
+    elementsCols: string[];
+    elementWhere: { foot: string; wall: string; roof: string; floor: string };
+    elementMissing: string;
+    elementDefault: { foot: string; through: string };
+    elementsTotal: (h: string) => string;
+    elementsNotVerified: { done: string; off: string };
     pointsTotal: (h: string) => string;
     noCap: string;
     verifyMaterial: (name: string) => string;
@@ -433,14 +441,25 @@ const FR: ThermalLabels = {
       'Diffusion de vapeur dans les parois (Glaser) : non calculée.',
     ],
     pointsNotVerified: {
-      done: 'Ponts ponctuels des pieds, des platines et des traversées techniques (les angles et jonctions de poteaux × rives sont calculés en 3D, § 5).',
-      off: 'Ponts ponctuels (angles et jonctions de poteaux × rives, pieds, platines, traversées techniques) : non comptés — option « Ponts ponctuels 3D » de l’étude.',
+      done: 'Les angles et jonctions de poteaux × rives et jonctions entre niveaux sont calculés en 3D (§ 5).',
+      off: 'Ponts ponctuels des angles et jonctions de poteaux × rives / jonctions entre niveaux : non comptés — option « Ponts ponctuels 3D » de l’étude.',
     },
     pointsTitle: 'Ponts thermiques ponctuels (calcul 3D)',
     pointsIntro: 'Là où un poteau (angle ou jonction de deux box) rencontre la rive haute ou la rive basse, le flux est calculé en 3D (volumes finis) ; χ = L3D − Σ L2D·l + Σ U·A, les modèles 2D étant tirés du même modèle 3D. Un χ négatif signifie que les ponts linéaires comptaient déjà un peu trop à cet endroit.',
     pointsCols: ['Point', 'Capots', 'Nombre', 'χ (W/K)', 'H (W/K)'],
     pointKinds: { 'corner-out': 'Angle sortant', 'corner-in': 'Angle rentrant', 'box-junction': 'Jonction de 2 box (poteaux)' },
-    pointZones: { top: 'rive haute', bottom: 'rive basse' },
+    pointZones: { top: 'rive haute', bottom: 'rive basse', stack: 'jonction entre niveaux' },
+    elementsTitle: 'Pieds et traversées (calcul 3D)',
+    elementsIntro: 'Éléments saisis dans l’étude : pieds sous la rive basse (réception de pied plat 130 × 15 de la bibliothèque structure, pied à la distance de la façade du gabarit Viewbox) et traversées d’un mur, de la toiture ou du plancher (gaine, tuyau, fixation…), avec la géométrie saisie. χ = flux avec l’élément − flux sans, sur le même modèle 3D (la partie courante ou la rive basse sur 1,2 m) ; un rond est pris comme un carré de même section.',
+    elementsCols: ['Élément', 'Où', 'Nombre', 'χ (W/K)', 'H (W/K)'],
+    elementWhere: { foot: 'pied sous la rive basse', wall: 'à travers un mur', roof: 'à travers la toiture', floor: 'à travers le plancher' },
+    elementMissing: 'données à saisir',
+    elementDefault: { foot: 'Pieds', through: 'Traversée' },
+    elementsTotal: (h) => `Total des pieds et traversées : ${h} W/K (compté dans H_T).`,
+    elementsNotVerified: {
+      done: 'Pieds et traversées : calculés avec la géométrie saisie (§ 5) ; platines, fixations et traversées non saisies ne sont pas comptées.',
+      off: 'Pieds, platines et traversées techniques (gaines, tuyaux, fixations) : non saisis, non comptés.',
+    },
     pointsTotal: (h) => `Total des ponts ponctuels : ${h} W/K (compté dans H_T).`,
     noCap: 'sans capot',
     verifyMaterial: (n) => `λ de « ${n} » : valeur de base, à vérifier sur la fiche du produit`,
@@ -684,14 +703,25 @@ const EN: ThermalLabels = {
       'Vapour diffusion through the elements (Glaser): not calculated.',
     ],
     pointsNotVerified: {
-      done: 'Point thermal bridges of feet, base plates and service penetrations (corners and post junctions × rims are calculated in 3D, § 5).',
-      off: 'Point thermal bridges (corners and post junctions × rims, feet, base plates, service penetrations): not counted — option “3D point bridges” of the study.',
+      done: 'Corners and post junctions × rims and junctions between levels are calculated in 3D (§ 5).',
+      off: 'Point thermal bridges of corners and post junctions × rims / junctions between levels: not counted — option “3D point bridges” of the study.',
     },
     pointsTitle: 'Point thermal bridges (3D calculation)',
     pointsIntro: 'Where a post (corner or junction of two boxes) meets the top or bottom rim, the heat flow is calculated in 3D (finite volumes); χ = L3D − Σ L2D·l + Σ U·A, the 2D models being taken from the same 3D model. A negative χ means that the linear bridges already counted slightly too much at that point.',
     pointsCols: ['Point', 'Caps', 'Number', 'χ (W/K)', 'H (W/K)'],
     pointKinds: { 'corner-out': 'External corner', 'corner-in': 'Internal corner', 'box-junction': 'Junction of 2 boxes (posts)' },
-    pointZones: { top: 'top rim', bottom: 'bottom rim' },
+    pointZones: { top: 'top rim', bottom: 'bottom rim', stack: 'junction between levels' },
+    elementsTitle: 'Feet and penetrations (3D calculation)',
+    elementsIntro: 'Elements entered in the study: feet under the bottom rim (foot reception as the 130 × 15 flat of the structure library, foot at the Viewbox template distance from the façade) and penetrations of a wall, the roof or the floor (duct, pipe, fixing…), with the geometry entered. χ = heat flow with the element − without it, on the same 3D model (the plain part or the bottom rim over 1.2 m); a round section is taken as a square of the same area.',
+    elementsCols: ['Element', 'Where', 'Number', 'χ (W/K)', 'H (W/K)'],
+    elementWhere: { foot: 'foot under the bottom rim', wall: 'through a wall', roof: 'through the roof', floor: 'through the floor' },
+    elementMissing: 'data to be entered',
+    elementDefault: { foot: 'Feet', through: 'Penetration' },
+    elementsTotal: (h) => `Total of feet and penetrations: ${h} W/K (included in H_T).`,
+    elementsNotVerified: {
+      done: 'Feet and penetrations: calculated with the geometry entered (§ 5); base plates, fixings and penetrations not entered are not counted.',
+      off: 'Feet, base plates and service penetrations (ducts, pipes, fixings): not entered, not counted.',
+    },
     pointsTotal: (h) => `Total of point bridges: ${h} W/K (included in H_T).`,
     noCap: 'no cap',
     verifyMaterial: (n) => `λ of “${n}”: default value, to be checked against the product data sheet`,
@@ -941,14 +971,25 @@ const DE: ThermalLabels = {
       'Dampfdiffusion in den Bauteilen (Glaser): nicht berechnet.',
     ],
     pointsNotVerified: {
-      done: 'Punktförmige Wärmebrücken der Füße, Fußplatten und Durchdringungen (Ecken und Stützenstöße × Randträger sind in 3D berechnet, § 5).',
-      off: 'Punktförmige Wärmebrücken (Ecken und Stützenstöße × Randträger, Füße, Fußplatten, Durchdringungen): nicht berücksichtigt — Option „Punktförmige Wärmebrücken 3D“ der Studie.',
+      done: 'Ecken und Stützenstöße × Randträger und Geschossstöße sind in 3D berechnet (§ 5).',
+      off: 'Punktförmige Wärmebrücken der Ecken und Stützenstöße × Randträger / Geschossstöße: nicht berücksichtigt — Option „Punktförmige Wärmebrücken 3D“ der Studie.',
     },
     pointsTitle: 'Punktförmige Wärmebrücken (3D-Berechnung)',
     pointsIntro: 'Wo eine Stütze (Ecke oder Stoß zweier Boxen) auf den oberen oder unteren Randträger trifft, wird der Wärmestrom in 3D berechnet (finite Volumen); χ = L3D − Σ L2D·l + Σ U·A, die 2D-Modelle stammen aus demselben 3D-Modell. Ein negatives χ bedeutet, dass die linienförmigen Wärmebrücken an dieser Stelle schon etwas zu viel zählten.',
     pointsCols: ['Punkt', 'Dämmkappen', 'Anzahl', 'χ (W/K)', 'H (W/K)'],
     pointKinds: { 'corner-out': 'Außenecke', 'corner-in': 'Innenecke', 'box-junction': 'Stoß zweier Boxen (Stützen)' },
-    pointZones: { top: 'oberer Randträger', bottom: 'unterer Randträger' },
+    pointZones: { top: 'oberer Randträger', bottom: 'unterer Randträger', stack: 'Geschossstoß' },
+    elementsTitle: 'Füße und Durchdringungen (3D-Berechnung)',
+    elementsIntro: 'In der Studie erfasste Elemente: Füße unter dem unteren Randträger (Fußaufnahme als Flachstahl 130 × 15 der Tragwerksbibliothek, Fuß im Abstand der Viewbox-Vorlage von der Fassade) und Durchdringungen einer Wand, des Daches oder des Bodens (Leitung, Rohr, Befestigung…), mit der eingegebenen Geometrie. χ = Wärmestrom mit dem Element − ohne, am selben 3D-Modell (Regelbereich oder unterer Randträger auf 1,2 m); ein runder Querschnitt wird als flächengleiches Quadrat gerechnet.',
+    elementsCols: ['Element', 'Ort', 'Anzahl', 'χ (W/K)', 'H (W/K)'],
+    elementWhere: { foot: 'Fuß unter dem unteren Randträger', wall: 'durch eine Wand', roof: 'durch das Dach', floor: 'durch den Boden' },
+    elementMissing: 'Angaben fehlen',
+    elementDefault: { foot: 'Füße', through: 'Durchdringung' },
+    elementsTotal: (h) => `Summe Füße und Durchdringungen: ${h} W/K (in H_T enthalten).`,
+    elementsNotVerified: {
+      done: 'Füße und Durchdringungen: mit der eingegebenen Geometrie berechnet (§ 5); nicht erfasste Fußplatten, Befestigungen und Durchdringungen sind nicht berücksichtigt.',
+      off: 'Füße, Fußplatten und technische Durchdringungen (Leitungen, Rohre, Befestigungen): nicht erfasst, nicht berücksichtigt.',
+    },
     pointsTotal: (h) => `Summe der punktförmigen Wärmebrücken: ${h} W/K (in H_T enthalten).`,
     noCap: 'ohne Dämmkappe',
     verifyMaterial: (n) => `λ von „${n}“: Standardwert, mit dem Datenblatt des Produkts zu prüfen`,

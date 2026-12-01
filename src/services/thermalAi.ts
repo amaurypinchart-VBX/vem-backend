@@ -193,3 +193,110 @@ export function checkProductAnswer(data: any, inp: ThermalProductInputT, usage: 
     usage,
   };
 }
+
+// ─── paroi décrite en texte → couches (A. Pinchart 01.12.2026 : « lors de cette recherche je pense que tu dois faire
+// appel à l'IA ») : l'IA range la description en couches, avec les matériaux de la bibliothèque seulement ; chaque
+// épaisseur / largeur / entraxe doit venir du texte (mm, ou cm / m convertis) — sinon il est retiré et demandé. L'outil
+// calcule ensuite U, condensation et conseils ; l'IA ne calcule rien.
+
+const WALL_KINDS = ['board', 'insulation', 'vapour', 'breather', 'air', 'vented', 'cladding'] as const;
+
+export const ThermalWallInput = z.object({
+  text: z.string().trim().min(5).max(2000),
+  materials: z
+    .array(z.object({ key: z.string().max(120), name: z.string().max(200), family: z.string().max(40).optional(), product: z.boolean().optional() }))
+    .min(1)
+    .max(400),
+});
+export type ThermalWallInputT = z.infer<typeof ThermalWallInput>;
+
+const WallOut = z.object({
+  system: z.enum(['timber', 'steel', 'none']).catch('none'),
+  stud: z
+    .object({ width: z.number().nullable().optional().transform(nul), spacing: z.number().nullable().optional().transform(nul), wall: z.number().nullable().optional().transform(nul) })
+    .nullable()
+    .optional()
+    .transform(nul),
+  layers: z
+    .array(
+      z.object({
+        kind: z.enum(WALL_KINDS).catch('board'),
+        material: z.string().max(120).nullable().optional().transform(nul),
+        t: z.number().nullable().optional().transform(nul),
+        framed: z.boolean().optional().default(false),
+        label: z.string().max(200).default(''),
+      }),
+    )
+    .max(15)
+    .default([]),
+  questions: z.array(z.string().max(400)).max(10).default([]),
+  notes: z.string().max(2000).default(''),
+});
+
+const WALL_SYSTEM = [
+  'Tu assistes VEM, l’outil interne de Viewbox International SA, pour la pré-étude thermique de constructions modulaires temporaires.',
+  'Règle absolue : tu ne calcules rien et tu n’inventes aucun chiffre. Tu ranges seulement la description d’une paroi (mur) en couches.',
+  'Les couches vont de l’INTÉRIEUR vers l’EXTÉRIEUR (si la description part de l’extérieur, inverse l’ordre). Genres : board (panneau, plaque, parement), insulation (isolant), vapour (pare-vapeur, frein-vapeur), breather (pare-pluie, écran HPV), air (vide technique, lame d’air non ventilée), vented (lame d’air ventilée derrière un bardage), cladding (bardage dehors).',
+  '« material » : uniquement une clé de la liste fournie (la plus proche du texte), sinon null et une question. Pour air / vented : null.',
+  '« t » : épaisseur en mm, uniquement si le texte la donne (convertis seulement cm ou m en mm) ; sinon null et une question. Pour vapour / breather : null (film mince).',
+  'Ossature : « system » timber (bois, KVH, C24, montants bois), steel (montants métalliques, C acier) ou none ; « framed » = true sur l’isolant posé entre les montants (son épaisseur est la profondeur des montants). « stud.width » = largeur des montants et « stud.spacing » = entraxe, en mm, seulement si le texte les donne, sinon null.',
+  '« label » : les mots du texte pour cette couche. « questions » : ce qui manque ou est ambigu. Réponds uniquement par un objet JSON :',
+  '{"system": "timber|steel|none", "stud": {"width": null, "spacing": null, "wall": null}, "layers": [{"kind": "insulation", "material": "LAINE-ROCHE-035", "t": 140, "framed": true, "label": "laine de roche 140"}], "questions": ["..."], "notes": ""}',
+].join('\n');
+
+/** Nombres écrits dans un texte (unités collées comprises : « 140mm », « 4cm », « 60x140 »). */
+export function wallTextNumbers(text: string): number[] {
+  return [...text.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => Number(m[0].replace(',', '.'))).filter(Number.isFinite);
+}
+
+/** Contrôle de la réponse : matériaux de la liste, nombres venant du texte (mm, cm × 10, m × 1000). Pur (tests). */
+export function checkWallAnswer(raw: unknown, inp: ThermalWallInputT) {
+  const out = WallOut.parse(raw);
+  const keys = new Set(inp.materials.map((m) => m.key));
+  const nums = wallTextNumbers(inp.text);
+  const allowed = (v: number) => nums.some((n) => [n, n * 10, n * 1000].some((x) => Math.abs(x - v) < 1e-6));
+  const questions = [...out.questions];
+  const removed: string[] = [];
+  const num = (v: number | null, what: string) => {
+    if (v === null) return null;
+    if (v > 0 && allowed(v)) return v;
+    removed.push(`${what} ${v}`);
+    questions.push(`${what} : à préciser (${v} ne vient pas de la description)`);
+    return null;
+  };
+  const layers = out.layers.map((l, i) => {
+    const name = l.label || `couche ${i + 1}`;
+    let material = l.material;
+    if (l.kind === 'air' || l.kind === 'vented') material = null;
+    else if (material && !keys.has(material)) {
+      questions.push(`« ${name} » : matériau à choisir dans la bibliothèque (${material} inconnu)`);
+      material = null;
+    }
+    const t = l.kind === 'vapour' || l.kind === 'breather' ? null : num(l.t, `épaisseur de « ${name} »`);
+    return { kind: l.kind, material, t, framed: !!l.framed && l.kind === 'insulation', label: l.label };
+  });
+  const stud = out.stud ? { width: num(out.stud.width, 'largeur des montants'), spacing: num(out.stud.spacing, 'entraxe des montants'), wall: num(out.stud.wall, 'épaisseur de tôle des montants') } : null;
+  return { system: out.system, stud, layers, questions: [...new Set(questions)], notes: out.notes, removed };
+}
+
+export async function describeWall(inp: ThermalWallInputT, ctx: CallContext) {
+  if (!aiEnabled()) throw new AppError('IA non configurée (clé API absente) : composer la paroi à la main.', 503);
+  const t0 = Date.now();
+  const list = inp.materials.map((m) => `${m.key} — ${m.name}${m.family ? ` (${m.family})` : ''}${m.product ? ' [produit]' : ''}`).join('\n');
+  let data: any;
+  try {
+    data = await anthropicRequest({ model: THERMAL_MODEL, max_tokens: 4000, system: WALL_SYSTEM, messages: [{ role: 'user', content: [{ type: 'text', text: `Matériaux de la bibliothèque (clé — nom) :\n${list}\n\nDescription de la paroi :\n${inp.text}` }] }] }, { timeoutMs: 120000, retries: 1 });
+  } catch (e: any) {
+    await logAiCall('thermal-wall', ctx, { model: THERMAL_MODEL, durationMs: Date.now() - t0 }, false, e.message);
+    throw e;
+  }
+  const model = data.model ?? THERMAL_MODEL;
+  const usage = { input_tokens: data.usage?.input_tokens ?? 0, output_tokens: data.usage?.output_tokens ?? 0 };
+  const u: Usage = { model, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, costUsd: costOf(model, usage), durationMs: Date.now() - t0 };
+  await logAiCall('thermal-wall', ctx, u, data.stop_reason !== 'refusal', data.stop_reason === 'refusal' ? 'stop_reason=refusal' : undefined);
+  if (data.stop_reason === 'refusal') throw new AppError('L’IA a refusé de répondre : composer la paroi à la main.', 422);
+  if (data.stop_reason === 'max_tokens') throw new AppError('Réponse de l’IA coupée : raccourcir la description.', 502);
+  const text = (data.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+  const raw = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  return { ...checkWallAnswer(raw, inp), usage: u };
+}

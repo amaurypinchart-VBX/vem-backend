@@ -1,8 +1,10 @@
-// Paroi des murs dessinée (coupe en plan d'une période des montants) et « 🧱 Composer une paroi » : ossature bois KVH
-// ou acier C, isolant entre montants, pare-vapeur, panneaux intérieur / extérieur, pare-pluie, lame d'air ventilée +
-// bardage → paroi type utilisée par l'étude (dessinée dans tous les détails des ponts thermiques), mémorisable dans la
-// bibliothèque. Aperçu et U (méthode combinée, calcul 2D) recalculés à chaque changement.
-import { useMemo, useState } from 'react';
+// Paroi des murs dessinée (coupe en plan d'une période des montants) et « 🧱 Composer une paroi » : couche par couche de
+// l'intérieur vers l'extérieur (épaisseurs au choix, matériaux et produits de la bibliothèque, sd des membranes),
+// ossature bois / acier dans l'isolant « entre montants », vide technique, lame ventilée + bardage → paroi type utilisée
+// par l'étude (dessinée dans tous les détails), mémorisable. Aperçu et U recalculés à chaque changement ; conseils
+// calculés (Worker : épaisseur pour l'objectif, pare-vapeur, panneau extérieur…), essai sur toute l'étude, IA qui range
+// une description en couches.
+import { useEffect, useMemo, useState } from 'react';
 import type { DetailSpec, DetailRegion } from '../../thermal/core/detail';
 import { FAMILY_COLOR, VOID, computeDetail } from '../../thermal/core/detail';
 import type { Construction } from '../../thermal/core/types';
@@ -11,8 +13,9 @@ import { materialLookup } from '../../thermal/library/merge';
 import type { ViewboxBuild } from '../../thermal/core/presets';
 import { BUILD_VIEWBOX, wallBands, wallPeriod } from '../../thermal/core/presets';
 import { buildWithWall } from '../../thermal/core/wallDraw';
-import type { WallRecipe } from '../../thermal/core/wallRecipe';
-import { DEFAULT_RECIPE, SPACINGS, STEEL_STUDS, TIMBER_STUDS, wallFromRecipe } from '../../thermal/core/wallRecipe';
+import type { LayerKind, RecipeLayer, WallRecipe } from '../../thermal/core/wallRecipe';
+import { DEFAULT_RECIPE, LAYER_DEFAULT_MATERIAL, LAYER_DEFAULT_T, SPACINGS, STEEL_STUDS, TIMBER_STUDS, checkLayers, framedIndex, toLayered, wallFromRecipe } from '../../thermal/core/wallRecipe';
+import type { WallAdvice } from '../../thermal/core/wallAdvice';
 import { computeConstruction } from '../../thermal/core/layers';
 import { fmtNumber } from '../../thermal/core/units';
 
@@ -129,6 +132,28 @@ export function WallSection({ spec, lib, legend, height = 170, testid = 'wall-se
 /** Recette d'une paroi composée (pour la rouvrir). */
 export const recipeOf = (c: Construction | undefined): WallRecipe | undefined => (c as (Construction & { recipe?: WallRecipe }) | undefined)?.recipe;
 
+/** Matériaux / produits proposés pour un genre de couche (bibliothèque). */
+function optionsFor(lib: ThermalLibrary, kind: LayerKind): Array<{ key: string; name: string; product?: boolean; status: string }> {
+  const fam: Record<LayerKind, string[]> = {
+    board: ['board', 'timber', 'polymer', 'concrete', 'other'],
+    insulation: ['insulation'],
+    vapour: ['membrane'],
+    breather: ['membrane'],
+    air: [],
+    vented: [],
+    cladding: ['timber', 'steel', 'aluminium', 'board', 'other', 'polymer'],
+  };
+  const mats = [...lib.materials.values()].filter((m) => fam[kind].includes(m.family) && (m.lambda || kind === 'vapour' || kind === 'breather') && m.key !== 'AIR').map((m) => ({ key: m.key, name: m.name.fr, status: m.status }));
+  const prods =
+    kind === 'insulation' || kind === 'board'
+      ? [...lib.products.values()].filter((p) => (kind === 'insulation' ? p.family === 'insulation' || p.kind === 'insulation' || p.kind === 'sandwich' : p.kind === 'board') && (p.lambdaD || p.lambdaDesign || p.declaredU?.length)).map((p) => ({ key: p.key, name: `${p.brand ? `${p.brand} ` : ''}${p.name}`, product: true, status: p.status }))
+      : [];
+  return [...mats, ...prods];
+}
+
+const KIND_LABEL: Record<LayerKind, string> = { board: 'Panneau / plaque', insulation: 'Isolant', vapour: 'Pare-vapeur', breather: 'Pare-pluie', air: 'Vide (lame d’air non ventilée)', vented: 'Lame d’air ventilée', cladding: 'Bardage (dehors)' };
+const KIND_ICON: Record<LayerKind, string> = { board: '▭', insulation: '▒', vapour: '┄', breather: '┈', air: '◌', vented: '≋', cladding: '▤' };
+
 export function WallComposerDialog({
   lib,
   initial,
@@ -136,6 +161,9 @@ export function WallComposerDialog({
   onClose,
   onUse,
   onMemorize,
+  advise,
+  trial,
+  aiDescribe,
 }: {
   lib: ThermalLibrary;
   initial?: WallRecipe;
@@ -143,32 +171,89 @@ export function WallComposerDialog({
   onClose: () => void;
   onUse: (c: Construction) => void;
   onMemorize: (c: Construction) => Promise<void>;
+  /** conseils calculés (Worker de l'étude) */
+  advise?: (r: WallRecipe) => Promise<WallAdvice[]>;
+  /** essai sur toute l'étude : U moyen avec cette paroi partout */
+  trial?: (c: Construction) => Promise<{ Umean?: number; H?: number; before?: number }>;
+  /** IA : description en texte → couches (épaisseurs vérifiées dans le texte) */
+  aiDescribe?: (text: string) => Promise<{ recipe: WallRecipe; questions: string[]; notes?: string }>;
 }) {
-  const [r, setR] = useState<WallRecipe>(initial ?? DEFAULT_RECIPE);
+  const [r, setR] = useState<WallRecipe>(() => toLayered(initial ?? DEFAULT_RECIPE));
   const [busy, setBusy] = useState('');
-  const set = (patch: Partial<WallRecipe>) => setR((x) => ({ ...x, ...patch }));
-  const insulations = [...lib.materials.values()].filter((m) => m.family === 'insulation' && m.lambda);
-  const insName = (k: string) => lib.materials.get(k)?.name.fr.replace(/ \(générique.*\)$/, '') ?? k;
+  const [advice, setAdvice] = useState<{ list: WallAdvice[]; busy: boolean; error?: string }>({ list: [], busy: false });
+  const [trialRes, setTrialRes] = useState<{ busy: boolean; text?: string }>({ busy: false });
+  const [aiText, setAiText] = useState('');
+  const [aiRes, setAiRes] = useState<{ busy: boolean; questions?: string[]; notes?: string; error?: string }>({ busy: false });
+  const set = (patch: Partial<WallRecipe>) => setR((x) => ({ ...x, ...patch, name: patch.name ?? (patch.layers || patch.stud || patch.system || patch.spacing ? undefined : x.name) }));
+  const L = r.layers ?? [];
+  const setLayer = (i: number, patch: Partial<RecipeLayer>) => set({ layers: L.map((l, k) => (k === i ? { ...l, ...patch } : patch.framed ? { ...l, framed: false } : l)) });
+  const move = (i: number, d: -1 | 1) => {
+    const j = i + d;
+    if (j < 0 || j >= L.length) return;
+    const next = [...L];
+    [next[i], next[j]] = [next[j], next[i]];
+    set({ layers: next });
+  };
+  const add = (kind: LayerKind) => {
+    const l: RecipeLayer = { kind, t: LAYER_DEFAULT_T[kind], ...(LAYER_DEFAULT_MATERIAL[kind] ? { material: LAYER_DEFAULT_MATERIAL[kind] } : {}) };
+    // une lame ventilée et le bardage vont dehors ; le reste avant la lame ventilée
+    const vi = L.findIndex((x) => x.kind === 'vented');
+    const next = kind === 'vented' || kind === 'cladding' || vi < 0 ? [...L, l] : [...L.slice(0, vi), l, ...L.slice(vi)];
+    set({ layers: next });
+  };
+  const insName = (k: string) => (lib.materials.get(k)?.name.fr ?? lib.products.get(k)?.name ?? k).replace(/ \(générique.*\)$/, '');
   const c = useMemo(() => wallFromRecipe(r, insName), [r, lib]); // eslint-disable-line react-hooks/exhaustive-deps
+  const problems = useMemo(() => checkLayers(r), [r]);
   const preview = useMemo(() => {
     const libC: ThermalLibrary = { ...lib, constructions: new Map(lib.constructions).set(c.key, c) };
     const b = buildWithWall(BUILD_VIEWBOX, c, libC);
     const spec = wallPeriod(b);
     let d: ReturnType<typeof computeDetail> | null = null;
-    try {
-      d = computeDetail(spec, materialLookup(libC), { skipCondensation: true });
-    } catch {
-      d = null;
-    }
+    if (!problems.length)
+      try {
+        d = computeDetail(spec, materialLookup(libC), { skipCondensation: true });
+      } catch {
+        d = null;
+      }
     return { b, spec, d, one: computeConstruction(c, libC), legend: wallLegend(b, libC) };
-  }, [c, lib]);
+  }, [c, lib, problems.length]);
+  // conseils recalculés 0,8 s après un changement
+  useEffect(() => {
+    if (!advise || problems.length) return;
+    let alive = true;
+    setAdvice((a) => ({ ...a, busy: true }));
+    const t = setTimeout(() => {
+      advise(r)
+        .then((list) => alive && setAdvice({ list, busy: false }))
+        .catch((e: Error) => alive && e.message !== 'remplacé' && setAdvice({ list: [], busy: false, error: e.message }));
+    }, 800);
+    setTrialRes({ busy: false });
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [r, advise, problems.length]);
   const T = preview.b.wall.draw ? wallBands(preview.b.wall.draw).T : 0;
+  const fi = r.system === 'none' ? -1 : framedIndex(L);
   const studs = r.system === 'steel' ? STEEL_STUDS.map(([w, h, t]) => ({ w, h, t })) : TIMBER_STUDS.map(([w, h]) => ({ w, h, t: undefined as number | undefined }));
+  const depth = fi >= 0 ? L[fi].t : r.stud.depth;
   const row = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const, marginTop: 6 };
-  const numIn = (v: number, on: (n: number) => void, testid: string, w = 64) => <input type="number" value={v} style={{ width: w }} onChange={(e) => on(Number(e.target.value))} data-testid={testid} />;
+  const numIn = (v: number | undefined, on: (n: number) => void, testid: string, w = 64, step = 1) => <input type="number" value={v ?? ''} step={step} min={0} style={{ width: w }} onChange={(e) => on(Number(e.target.value))} data-testid={testid} />;
+  const setDepth = (d: number) => (fi >= 0 ? set({ layers: L.map((l, k) => (k === fi ? { ...l, t: d } : l)), stud: { ...r.stud, depth: d } }) : set({ stud: { ...r.stud, depth: d } }));
+  const runAi = async () => {
+    if (!aiDescribe || !aiText.trim()) return;
+    setAiRes({ busy: true });
+    try {
+      const a = await aiDescribe(aiText.trim());
+      setR(toLayered(a.recipe));
+      setAiRes({ busy: false, questions: a.questions, notes: a.notes });
+    } catch (e) {
+      setAiRes({ busy: false, error: (e as Error).message });
+    }
+  };
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 60, overflow: 'auto', padding: 20 }}>
-      <div className="card" style={{ maxWidth: 1050, margin: '0 auto' }} data-testid="wall-composer">
+      <div className="card" style={{ maxWidth: 1180, margin: '0 auto' }} data-testid="wall-composer">
         <div className="card-head">
           <h2>🧱 Composer une paroi</h2>
           <div style={{ flex: 1 }} />
@@ -176,25 +261,57 @@ export function WallComposerDialog({
             ✕
           </button>
         </div>
-        <div className="card-body" style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 1fr) minmax(320px, 1.2fr)', gap: 16 }}>
+        <div className="card-body" style={{ display: 'grid', gridTemplateColumns: 'minmax(420px, 1.3fr) minmax(320px, 1fr)', gap: 16 }}>
           <div>
+            {aiDescribe && (
+              <div style={{ marginBottom: 10, padding: 8, border: '1px dashed var(--line, #475569)', borderRadius: 6 }} data-testid="wc-ai">
+                <b>🤖 Décrire la paroi</b> <span className="hint">— l’IA range ta description en couches (matériaux de la bibliothèque) ; les épaisseurs viennent de ton texte, rien d’autre</span>
+                <textarea
+                  value={aiText}
+                  onChange={(e) => setAiText(e.target.value)}
+                  rows={2}
+                  style={{ width: '100%', marginTop: 4 }}
+                  placeholder="ex. ossature bois 140 mm avec laine de roche, pare-vapeur, vide technique de 40 mm, MDF 12 mm à l’intérieur"
+                  data-testid="wc-ai-text"
+                />
+                <button className="btn small" disabled={aiRes.busy || !aiText.trim()} onClick={runAi} data-testid="wc-ai-run">
+                  {aiRes.busy ? '🤖 …' : '🤖 Composer avec l’IA'}
+                </button>
+                {aiRes.error && <div className="error-box" style={{ marginTop: 4 }}>{aiRes.error}</div>}
+                {!!aiRes.questions?.length && (
+                  <ul className="hint" style={{ margin: '4px 0 0 16px', color: '#b45309' }} data-testid="wc-ai-questions">
+                    {aiRes.questions.map((q) => (
+                      <li key={q}>{q}</li>
+                    ))}
+                  </ul>
+                )}
+                {aiRes.notes && <div className="hint">{aiRes.notes}</div>}
+              </div>
+            )}
             <div style={row}>
               <b>Ossature</b>
-              <select value={r.system} onChange={(e) => set({ system: e.target.value as WallRecipe['system'], stud: e.target.value === 'steel' ? { width: 50, depth: 100, wall: 1 } : { width: 60, depth: 140 } })} data-testid="wc-system">
+              <select
+                value={r.system}
+                onChange={(e) => {
+                  const system = e.target.value as WallRecipe['system'];
+                  const stud = system === 'steel' ? { width: 50, depth, wall: 1 } : { width: 60, depth };
+                  const hasFramed = L.some((l) => l.framed);
+                  const first = L.findIndex((l) => l.kind === 'insulation');
+                  set({ system, stud, layers: system !== 'none' && !hasFramed && first >= 0 ? L.map((l, k) => (k === first ? { ...l, framed: true } : l)) : L });
+                }}
+                data-testid="wc-system"
+              >
                 <option value="timber">Bois (KVH / C24)</option>
                 <option value="steel">Acier (montants C)</option>
-                <option value="none">Sans ossature (isolant continu)</option>
+                <option value="none">Sans ossature</option>
               </select>
-            </div>
-            {r.system !== 'none' ? (
-              <>
-                <div style={row}>
-                  Montants
+              {r.system !== 'none' && (
+                <>
                   <select
-                    value={`${r.stud.width}x${r.stud.depth}`}
+                    value={`${r.stud.width}x${depth}`}
                     onChange={(e) => {
                       const st = studs.find((x) => `${x.w}x${x.h}` === e.target.value);
-                      if (st) set({ stud: { width: st.w, depth: st.h, wall: st.t ?? r.stud.wall } });
+                      if (st) set({ stud: { width: st.w, depth: st.h, wall: st.t ?? r.stud.wall }, layers: fi >= 0 ? L.map((l, k) => (k === fi ? { ...l, t: st.h } : l)) : L });
                     }}
                     data-testid="wc-stud"
                   >
@@ -203,96 +320,144 @@ export function WallComposerDialog({
                         {r.system === 'steel' ? `C ${x.w} × ${x.h} × ${x.t}` : `${x.w} × ${x.h}`}
                       </option>
                     ))}
-                    {!studs.some((x) => x.w === r.stud.width && x.h === r.stud.depth) && <option value={`${r.stud.width}x${r.stud.depth}`}>{`${r.stud.width} × ${r.stud.depth} (saisi)`}</option>}
+                    {!studs.some((x) => x.w === r.stud.width && x.h === depth) && <option value={`${r.stud.width}x${depth}`}>{`${r.stud.width} × ${depth} (saisi)`}</option>}
                   </select>
-                  ou {numIn(r.stud.width, (w) => set({ stud: { ...r.stud, width: w } }), 'wc-stud-w', 56)} × {numIn(r.stud.depth, (h) => set({ stud: { ...r.stud, depth: h } }), 'wc-stud-d', 56)} mm
-                  {r.system === 'steel' && <>tôle {numIn(r.stud.wall ?? 1, (t) => set({ stud: { ...r.stud, wall: t } }), 'wc-stud-t', 50)} mm</>}
-                </div>
-                <div style={row}>
-                  Entraxe
+                  ou {numIn(r.stud.width, (w) => set({ stud: { ...r.stud, width: w } }), 'wc-stud-w', 52)} × {numIn(depth, setDepth, 'wc-stud-d', 56)} mm
+                  {r.system === 'steel' && <>tôle {numIn(r.stud.wall ?? 1, (t) => set({ stud: { ...r.stud, wall: t } }), 'wc-stud-t', 46, 0.1)} mm</>}
+                  entraxe
                   <select value={SPACINGS.includes(r.spacing) ? r.spacing : ''} onChange={(e) => set({ spacing: Number(e.target.value) })} data-testid="wc-spacing">
                     {SPACINGS.map((e) => (
                       <option key={e} value={e}>
-                        {e} mm
+                        {e}
                       </option>
                     ))}
-                    {!SPACINGS.includes(r.spacing) && <option value="">{r.spacing} mm (saisi)</option>}
+                    {!SPACINGS.includes(r.spacing) && <option value="">{r.spacing}</option>}
                   </select>
-                  ou {numIn(r.spacing, (v) => set({ spacing: v }), 'wc-spacing-mm', 70)} mm
-                </div>
-              </>
-            ) : (
-              <div style={row}>Épaisseur d’isolant {numIn(r.insT ?? 100, (t) => set({ insT: t }), 'wc-ins-t')} mm</div>
-            )}
-            <div style={row}>
-              Isolant {r.system !== 'none' ? 'entre les montants' : ''}
-              <select value={r.insulation} onChange={(e) => set({ insulation: e.target.value })} data-testid="wc-insulation">
-                {insulations.map((m) => (
-                  <option key={m.key} value={m.key}>
-                    {m.name.fr} {m.status === 'known' ? '' : '(à vérifier)'}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div style={{ ...row, marginTop: 12 }}>
-              <b>Côté intérieur</b>
-            </div>
-            <div style={row}>
-              Panneau
-              <select value={r.inner} onChange={(e) => set({ inner: e.target.value as WallRecipe['inner'] })} data-testid="wc-inner">
-                <option value="none">aucun</option>
-                <option value="osb">OSB 15</option>
-                <option value="platre">plaque de plâtre 12,5</option>
-                <option value="osb-platre">OSB 15 + plaque de plâtre 12,5</option>
-                <option value="contreplaque">contreplaqué 18</option>
-              </select>
-              <label>
-                <input type="checkbox" checked={r.vapour} onChange={(e) => set({ vapour: e.target.checked })} data-testid="wc-vapour" /> pare-vapeur
-              </label>
-            </div>
-            <div style={{ ...row, marginTop: 12 }}>
-              <b>Côté extérieur</b>
-            </div>
-            <div style={row}>
-              Panneau
-              <select value={r.outer} onChange={(e) => set({ outer: e.target.value as WallRecipe['outer'] })} data-testid="wc-outer">
-                <option value="none">aucun</option>
-                <option value="fibre-bois">fibre de bois (isolant)</option>
-                <option value="osb">OSB 12</option>
-                <option value="contreplaque">contreplaqué 15</option>
-              </select>
-              {r.outer === 'fibre-bois' && <>{numIn(r.outerT ?? 60, (t) => set({ outerT: t }), 'wc-outer-t', 56)} mm</>}
-              <label>
-                <input type="checkbox" checked={r.breather} onChange={(e) => set({ breather: e.target.checked })} data-testid="wc-breather" /> pare-pluie
-              </label>
-            </div>
-            <div style={row}>
-              Lame d’air ventilée {numIn(r.vented, (v) => set({ vented: Math.max(0, v) }), 'wc-vented', 56)} mm
-              {r.vented > 0 && (
-                <select value={r.cladding} onChange={(e) => set({ cladding: e.target.value as WallRecipe['cladding'] })} data-testid="wc-cladding">
-                  <option value="bois">bardage bois 20</option>
-                  <option value="tole">bardage tôle</option>
-                  <option value="fibre-ciment">bardage fibre-ciment 8</option>
-                </select>
+                  {numIn(r.spacing, (v) => set({ spacing: v }), 'wc-spacing-mm', 62)} mm
+                </>
               )}
             </div>
+            <div className="hint" style={{ marginTop: 8, fontWeight: 600, color: '#b91c1c' }}>
+              INTÉRIEUR ↓
+            </div>
+            <table className="list" style={{ marginTop: 2 }} data-testid="wc-layers">
+              <tbody>
+                {L.map((l, i) => {
+                  const opts = optionsFor(lib, l.kind);
+                  const isAir = l.kind === 'air' || l.kind === 'vented';
+                  const mem = l.kind === 'vapour' || l.kind === 'breather';
+                  return (
+                    <tr key={i} data-testid={`wc-layer-${i}`}>
+                      <td style={{ width: 22 }} title={KIND_LABEL[l.kind]}>
+                        {KIND_ICON[l.kind]}
+                      </td>
+                      <td>
+                        <select
+                          value={l.kind}
+                          onChange={(e) => {
+                            const kind = e.target.value as LayerKind;
+                            setLayer(i, { kind, material: kind === 'air' || kind === 'vented' ? undefined : (LAYER_DEFAULT_MATERIAL[kind] ?? l.material), t: kind === l.kind ? l.t : LAYER_DEFAULT_T[kind], product: false, framed: kind === 'insulation' ? l.framed : false, sd: undefined });
+                          }}
+                          data-testid={`wc-layer-${i}-kind`}
+                        >
+                          {(Object.keys(KIND_LABEL) as LayerKind[]).map((k) => (
+                            <option key={k} value={k}>
+                              {KIND_LABEL[k]}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        {!isAir && (
+                          <select
+                            value={l.material ?? ''}
+                            onChange={(e) => {
+                              const o = opts.find((x) => x.key === e.target.value);
+                              setLayer(i, { material: e.target.value, product: !!o?.product });
+                            }}
+                            style={{ maxWidth: 240 }}
+                            data-testid={i === fi ? 'wc-insulation' : `wc-layer-${i}-material`}
+                          >
+                            {!l.material && <option value="">— choisir —</option>}
+                            {opts.map((o) => (
+                              <option key={o.key} value={o.key}>
+                                {o.name}
+                                {o.status === 'known' ? '' : ' (à vérifier)'}
+                              </option>
+                            ))}
+                            {l.material && !opts.some((o) => o.key === l.material) && <option value={l.material}>{insName(l.material)}</option>}
+                          </select>
+                        )}
+                        {l.kind === 'air' && <span className="hint">vide technique (peut être isolé)</span>}
+                        {l.kind === 'vented' && <span className="hint">ce qui est dehors n’isole pas</span>}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {mem ? (
+                          <span className="hint">
+                            sd {numIn(l.sd, (v) => setLayer(i, { sd: Number.isFinite(v) ? v : undefined }), `wc-layer-${i}-sd`, 56, 0.01)} m
+                          </span>
+                        ) : (
+                          <>
+                            {numIn(l.t, (v) => (i === fi ? setDepth(v) : setLayer(i, { t: v })), `wc-layer-${i}-t`, 62)} mm
+                          </>
+                        )}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {l.kind === 'insulation' && r.system !== 'none' && (
+                          <label className="hint" title="Isolant posé entre les montants : son épaisseur = la profondeur des montants">
+                            <input type="radio" name="wc-framed" checked={i === fi} onChange={() => set({ layers: L.map((x, k) => ({ ...x, framed: k === i })), stud: { ...r.stud, depth: l.t } })} data-testid={`wc-layer-${i}-framed`} /> entre montants
+                          </label>
+                        )}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="btn small" onClick={() => move(i, -1)} disabled={i === 0} title="Vers l’intérieur" data-testid={`wc-layer-${i}-up`}>
+                          ↑
+                        </button>
+                        <button className="btn small" onClick={() => move(i, 1)} disabled={i === L.length - 1} title="Vers l’extérieur" data-testid={`wc-layer-${i}-down`}>
+                          ↓
+                        </button>
+                        <button className="btn small" onClick={() => set({ layers: L.filter((_, k) => k !== i) })} title="Retirer" data-testid={`wc-layer-${i}-del`}>
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="hint" style={{ fontWeight: 600, color: '#1d4ed8' }}>
+              EXTÉRIEUR ↑
+            </div>
+            <div style={row}>
+              ＋
+              {(Object.keys(KIND_LABEL) as LayerKind[]).map((k) => (
+                <button key={k} className="btn small" onClick={() => add(k)} data-testid={`wc-add-${k}`}>
+                  {KIND_ICON[k]} {KIND_LABEL[k].split(' (')[0]}
+                </button>
+              ))}
+            </div>
+            {problems.map((m) => (
+              <div key={m} className="error-box" style={{ marginTop: 4 }} data-testid="wc-problem">
+                {m}
+              </div>
+            ))}
             <div style={{ ...row, marginTop: 12 }}>
               Nom
-              <input value={r.name ?? c.name} onChange={(e) => set({ name: e.target.value })} style={{ flex: 1, minWidth: 220 }} data-testid="wc-name" />
+              <input value={r.name ?? c.name} onChange={(e) => set({ name: e.target.value })} style={{ flex: 1, minWidth: 260 }} data-testid="wc-name" />
             </div>
             <div className="hint" style={{ marginTop: 8 }}>
-              La paroi est posée dans le plan de l’ossature Viewbox, au nu extérieur des poteaux ; plus épaisse que les poteaux, elle passe derrière eux. Lame d’air ventilée et bardage sont dessinés mais pas calculés (Rse = Rsi,
-              EN ISO 6946 § 6.9.4).
+              Couches de l’intérieur vers l’extérieur ; chaque épaisseur au choix. La paroi est posée dans le plan de l’ossature Viewbox, au nu extérieur des poteaux ; plus épaisse que les poteaux, elle passe derrière eux. Le sd des
+              membranes vient de la fiche du produit (sert au calcul de condensation). Lame d’air ventilée et bardage sont dessinés mais pas calculés (Rse = Rsi, EN ISO 6946 § 6.9.4).
             </div>
           </div>
           <div>
             <WallSection spec={preview.spec} lib={lib} legend={preview.legend} height={190} testid="wc-preview" />
             <div style={{ marginTop: 8, fontSize: 13 }} data-testid="wc-result">
               <div>
-                Épaisseur calculée <b>{fmtNumber(T, 0)} mm</b> (sans lame d’air ni bardage)
+                Épaisseur calculée <b>{fmtNumber(T, 0)} mm</b> (sans lame d’air ventilée ni bardage)
               </div>
               <div>
-                U avec les montants (calcul 2D) : <b data-testid="wc-u2d">{preview.d?.Ueq !== undefined ? fmtNumber(preview.d.Ueq, 3) : '—'}</b> W/m²K
+                U {fi >= 0 ? 'avec les montants (calcul 2D)' : '(calcul 2D)'} : <b data-testid="wc-u2d">{preview.d?.Ueq !== undefined ? fmtNumber(preview.d.Ueq, 3) : '—'}</b> W/m²K
               </div>
               {preview.one.combined && (
                 <div className="hint">
@@ -307,14 +472,57 @@ export function WallComposerDialog({
               ))}
               {preview.one.toVerify.length > 0 && <div className="hint">À vérifier : {[...new Set(preview.one.toVerify)].join(', ')}</div>}
             </div>
+            {advise && (
+              <div style={{ marginTop: 10 }} data-testid="wc-advice">
+                <b>💡 Conseils {advice.busy ? <span className="hint">(calcul…)</span> : null}</b>
+                {advice.error && <div className="error-box">{advice.error}</div>}
+                {advice.list.map((a) => (
+                  <div key={a.id} className={a.level === 'warn' ? 'warning' : 'hint'} style={{ marginTop: 4, color: a.level === 'ok' ? '#15803d' : undefined }} data-testid={`wc-advice-${a.id}`}>
+                    {a.level === 'ok' ? '✔' : a.level === 'tip' ? '💡' : '⚠'} {a.title}
+                    {!a.computed && <span className="hint"> (règle de l’art)</span>}
+                    {a.detail && <div className="hint">{a.detail}</div>}
+                    {a.recipe && (
+                      <button className="btn small" style={{ marginLeft: 6 }} onClick={() => setR(toLayered(a.recipe as WallRecipe))} data-testid={`wc-advice-${a.id}-apply`}>
+                        Appliquer
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {trial && (
+              <div style={{ marginTop: 10 }}>
+                <button
+                  className="btn small"
+                  disabled={trialRes.busy || !!problems.length}
+                  onClick={async () => {
+                    setTrialRes({ busy: true });
+                    try {
+                      const t = await trial(c);
+                      setTrialRes({ busy: false, text: `Avec cette paroi partout, tout recalculé (ponts thermiques compris) : U moyen ${fmtNumber(t.Umean ?? NaN, 3)} W/m²K${t.before !== undefined ? ` (actuel ${fmtNumber(t.before, 3)})` : ''}` });
+                    } catch (e) {
+                      setTrialRes({ busy: false, text: `Essai impossible : ${(e as Error).message}` });
+                    }
+                  }}
+                  data-testid="wc-trial"
+                >
+                  {trialRes.busy ? '🧪 Calcul…' : '🧪 Essayer sur l’étude (sans l’appliquer)'}
+                </button>
+                {trialRes.text && (
+                  <div className="hint" style={{ marginTop: 4 }} data-testid="wc-trial-result">
+                    {trialRes.text}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="row" style={{ marginTop: 12, gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn primary" onClick={() => onUse(c)} data-testid="wc-use">
+              <button className="btn primary" disabled={!!problems.length} onClick={() => onUse(c)} data-testid="wc-use">
                 Utiliser pour les murs de l’étude
               </button>
               {canEdit && (
                 <button
                   className="btn"
-                  disabled={!!busy}
+                  disabled={!!busy || !!problems.length}
                   onClick={async () => {
                     setBusy('…');
                     try {

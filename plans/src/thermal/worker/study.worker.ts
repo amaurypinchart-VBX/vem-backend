@@ -6,6 +6,7 @@ import { runThermalStudy } from '../core/study';
 import { evaluateLevers, planToTarget } from '../core/levers';
 import { autoCaps } from '../core/caps';
 import { thermalReportData } from '../report/data';
+import { adviceFor } from './advice';
 
 const cache: DetailCache = new Map();
 
@@ -23,8 +24,12 @@ self.onmessage = (ev: MessageEvent<StudyRequest>) => {
       const d = thermalReportData(q.env, q.settings, q.lib, cache);
       return post({ id: q.id, result: d.result, report: d });
     }
+    if (q.kind === 'advice' && q.recipe) {
+      const fast = runThermalStudy(q.env, q.settings, q.lib, { cache, fast: true });
+      return post({ id: q.id, result: fast, advice: adviceFor(fast, q.settings, q.lib, q.recipe) });
+    }
     const base = runThermalStudy(q.env, q.settings, q.lib, { cache });
-    if (q.kind === 'run') return post({ id: q.id, result: base });
+    if (q.kind === 'run' || q.kind === 'trial') return post({ id: q.id, result: base });
     if (q.kind === 'levers') return post({ id: q.id, result: base, levers: evaluateLevers(q.env, q.settings, q.lib, base, cache, (f) => post({ id: q.id, progress: f })) });
     const plan = planToTarget(q.env, q.settings, q.lib, q.mode ?? 'impact', cache);
     return post({ id: q.id, result: base, plan: { ...plan } });

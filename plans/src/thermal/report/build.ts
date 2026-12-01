@@ -552,7 +552,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     h2(`5.${n5 + 1}`, L.t.pointsTitle);
     para(L.t.pointsIntro);
     const capsOf = (p: NonNullable<typeof r.points>[number]) =>
-      [p.capPlan ? capTextIn(lang, p.kind, p.capPlan) : '', p.capRim ? `${L.t.pointZones[p.zone]} : ${capTextIn(lang, p.zone === 'top' ? 'roof-edge' : 'floor-edge', p.capRim)}`.replace(' : ', lang === 'fr' ? ' : ' : ': ') : '']
+      [p.capPlan ? capTextIn(lang, p.kind, p.capPlan) : '', p.capRim ? `${L.t.pointZones[p.zone]} : ${capTextIn(lang, p.zone === 'top' ? 'roof-edge' : p.zone === 'bottom' ? 'floor-edge' : 'stack-edge', p.capRim)}`.replace(' : ', lang === 'fr' ? ' : ' : ': ') : '']
         .filter(Boolean)
         .join(' ; ') || L.t.noCap;
     table(
@@ -574,6 +574,15 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         records.push(rec);
         if (inp.variant === 'detailed') record(rec);
       }
+  }
+  if (r.elements?.length) {
+    h2(`5.${n5 + (r.points?.length ? 2 : 1)}`, L.t.elementsTitle);
+    para(L.t.elementsIntro);
+    table(
+      L.t.elementsCols.map((t, k) => ({ title: t, w: k === 0 ? 2 : k === 1 ? 2.6 : 1, align: k >= 2 ? ('end' as const) : undefined })),
+      r.elements.map((e) => [e.name === THERMAL_LABELS.fr.t.elementDefault[e.kind] ? L.t.elementDefault[e.kind] : e.name, e.kind === 'foot' ? L.t.elementWhere.foot : L.t.elementWhere[e.element ?? 'wall'], String(e.count), e.missing.length ? L.t.elementMissing : N(e.chi, 4), N(e.H, 2)]),
+    );
+    para(L.t.elementsTotal(N(r.Helements, 2)), { size: SIZE.small });
   }
 
   // ─── 6 humidité ───
@@ -727,7 +736,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
 
   // ─── 10 non vérifié ───
   h1('10', L.s.notVerified);
-  blocks.push({ t: 'bullets', items: [r.points ? L.t.pointsNotVerified.done : L.t.pointsNotVerified.off, ...L.t.notVerifiedList] });
+  blocks.push({ t: 'bullets', items: [r.points ? L.t.pointsNotVerified.done : L.t.pointsNotVerified.off, r.elements?.length ? L.t.elementsNotVerified.done : L.t.elementsNotVerified.off, ...L.t.notVerifiedList] });
   // à vérifier : matériaux et produits « suggested » utilisés, portes, vitrages
   const verify = new Set<string>();
   if (wr && wc) wr.layers.forEach((l, k) => l.status === 'suggested' && verify.add(L.t.verifyMaterial(nameOf(lib, wc.layers[k]?.ref ?? {}, lang) || l.name)));

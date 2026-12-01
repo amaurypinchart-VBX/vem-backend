@@ -8,7 +8,7 @@ import { prisma } from '../config/database';
 import { AppError } from '../utils/AppError';
 import { upload, uploadToCloudinary, deleteFromCloudinary, FILE_MAX_BYTES } from '../services/cloudinaryService';
 import { aiEnabled } from '../services/structureAi';
-import { THERMAL_MODEL, ThermalProductInput, searchThermalProduct } from '../services/thermalAi';
+import { THERMAL_MODEL, ThermalProductInput, ThermalWallInput, describeWall, searchThermalProduct } from '../services/thermalAi';
 import { searchClimate } from '../services/thermalClimate';
 
 const router = Router();
@@ -244,6 +244,16 @@ router.post('/ai/product', async (req: AuthRequest, res: Response, next: NextFun
     const parsed = ThermalProductInput.safeParse(req.body);
     if (!parsed.success) throw new AppError('Décris le produit (marque, nom, épaisseur…)', 400);
     const data = await searchThermalProduct(parsed.data, { userId: req.user?.id });
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
+// POST /thermal/ai/wall {text, materials} — description d'une paroi rangée en couches par l'IA (nombres du texte seulement) ; ne crée rien
+router.post('/ai/wall', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = ThermalWallInput.safeParse(req.body);
+    if (!parsed.success) throw new AppError('Décrire la paroi (couches, épaisseurs…)', 400);
+    const data = await describeWall(parsed.data, { userId: req.user?.id });
     res.json({ success: true, data });
   } catch (err) { next(err); }
 });

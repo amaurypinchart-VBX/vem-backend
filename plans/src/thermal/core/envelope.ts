@@ -97,7 +97,8 @@ export interface Envelope {
   loops: EnvelopeLoop[];
   totals: Record<EnvelopeElement, number> & { total: number };
   lengths: Partial<Record<BridgeClass, number>>;
-  counts: { modules: number; levels: number; doors: number; facadeJunctions: number; outerCorners: number; innerCorners: number };
+  /** `ground` = box chauffées posées au sol (rien dessous) : leurs pieds */
+  counts: { modules: number; levels: number; doors: number; facadeJunctions: number; outerCorners: number; innerCorners: number; ground?: number };
   warnings: string[];
 }
 
@@ -519,7 +520,7 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
     loops,
     totals,
     lengths,
-    counts: { modules: heated.length, levels: levels.length, doors, facadeJunctions, outerCorners, innerCorners },
+    counts: { modules: heated.length, levels: levels.length, doors, facadeJunctions, outerCorners, innerCorners, ground: heated.filter((m) => !m.below.length).length },
     warnings,
   };
 }
