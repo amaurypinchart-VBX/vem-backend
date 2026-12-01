@@ -9,7 +9,7 @@ import type { DetailResult, DetailSpec, MaterialLookup } from './detail';
 import { computeDetail } from './detail';
 import type { BridgeClass, Envelope, EnvelopeElement } from './envelope';
 import type { Cap, JunctionClass, ViewboxBuild, WallPose } from './presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, capLabel, floorPeriod, roofPeriod, wallPeriod } from './presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, STACK_GAP, capLabel, floorPeriod, roofPeriod, wallPeriod } from './presets';
 import type { ThermalLibrary } from '../library/merge';
 import { materialLookup } from '../library/merge';
 import { computeConstruction } from './layers';
@@ -54,6 +54,11 @@ export interface ThermalStudySettings {
   wallPose?: WallPose;
   /** capots posés aussi par l'extérieur (autour des poteaux, sur les rives) — absent = seulement par l'intérieur */
   capsOutside?: boolean;
+  /**
+   * box posée sur une box : vide entre les deux fermé en façade (absent = fermé : jonction entre niveaux calculée) ou
+   * ouvert à l'air (toiture du bas et plancher du haut extérieurs) — passé à `buildEnvelope`
+   */
+  stackGap?: 'closed' | 'open';
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
   caps: Partial<Record<JunctionClass, Cap | null>>;
   /**
@@ -316,7 +321,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.wallPose ?? null, s.capsOutside ?? false, s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.lining, s.wallPose ?? null, s.capsOutside ?? false, s.stackGap ?? 'closed', s.caps, s.capsAt ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -567,7 +572,6 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     missing.push(...[...missingCls].map((m) => `${BRIDGE_LABEL[cls]} : ${m}`));
   }
   const stack = length('stack-edge');
-  if (stack > 0) missing.push(`${BRIDGE_LABEL['stack-edge']} (${num(stack, 1)} m) : détail entre niveaux à dessiner (ψ inconnu)`);
 
   // ─── portes ───
   const Adoor = area('door');
@@ -644,7 +648,6 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
         });
       }
   }
-  if (stack > 0) postes.push({ key: 'stack-edge', label: BRIDGE_LABEL['stack-edge'], kind: 'bridge', qty: stack, status: 'missing' });
   for (const p of postes) if (p.H !== undefined && Number.isFinite(H)) p.share = p.H / H;
   postes.sort((a, b) => (b.H ?? 0) - (a.H ?? 0));
 
@@ -680,7 +683,10 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     'Étanchéité à l’air, ventilation, apports solaires, régime dynamique, besoins de chauffage',
     'Jonctions des parois intérieures (cloisons) avec l’enveloppe',
   ];
-  if (stack > 0) notVerified.unshift('Jonctions entre niveaux (détail à dessiner)');
+  if (stack > 0) {
+    toVerify.push(`jonctions entre niveaux : vide de ${num(build.stack?.gap ?? STACK_GAP, 0)} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande — hypothèse à confirmer`);
+    if (points) notVerified.unshift('Ponts ponctuels aux jonctions entre niveaux (angles et poteaux × jonction entre niveaux) : pas encore calculés en 3D');
+  }
   return {
     inputKey: studyKey(env, settings),
     ...(points ? { points, Hpoints } : {}),

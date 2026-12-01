@@ -112,6 +112,12 @@ export interface EnvelopeOptions {
   defaultDoorHeight?: number;
   /** hauteur occupée par un élément de façade (y bas, y haut, mm, repère du modèle), pour le dessin des façades */
   elementSpan?: (nodeId: string) => [number, number] | undefined;
+  /**
+   * box posée sur une box : vide entre les deux fermé sur le pourtour (défaut : toiture du bas et plancher du haut
+   * intérieurs, jonction entre niveaux) ou ouvert à l'air extérieur (toiture du bas et plancher du haut extérieurs,
+   * rive haute en bas et rive basse en haut)
+   */
+  stackGap?: 'closed' | 'open';
 }
 
 const GAP = 60; // écart toléré entre box jointives pour l'union du contour (mm)
@@ -335,6 +341,10 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
   const bU = opts.bUnheated ?? 0.5;
   const heated = topo.modules.filter((m) => !unheated.has(m.id));
   const mod = new Map(topo.modules.map((m) => [m.id, m]));
+  // vide entre niveaux ouvert : rien ne couvre la toiture du bas ni ne porte le plancher du haut (thermiquement)
+  const openGap = opts.stackGap === 'open';
+  const aboveOf = (m: { above: string[] }) => (openGap ? [] : m.above);
+  const belowOf = (m: { below: string[] }) => (openGap ? [] : m.below);
   const junction = new Map(topo.junctions.map((j) => [j.id, j]));
   const height = (id: string) => {
     const m = mod.get(id);
@@ -412,10 +422,10 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
   for (const m of heated) {
     const a = polyArea(m.outline) / 1e6;
     const coverBy = (ids: string[]) => ids.filter((i) => !unheated.has(i)).reduce((s, i) => s + convexOverlapArea(m.outline, mod.get(i)!.outline), 0) / 1e6;
-    const roof = a - coverBy(m.above);
-    const floor = a - coverBy(m.below);
-    if (roof > 0.05) surfaces.push({ id: `${m.id}:toit`, element: 'roof', moduleId: m.id, area: roof, label: `Toiture ${m.id}` });
-    if (floor > 0.05) surfaces.push({ id: `${m.id}:plancher`, element: 'floor', moduleId: m.id, area: floor, label: `Plancher ${m.id}${m.below.length ? ' (porte-à-faux)' : ''}` });
+    const roof = a - coverBy(aboveOf(m));
+    const floor = a - coverBy(belowOf(m));
+    if (roof > 0.05) surfaces.push({ id: `${m.id}:toit`, element: 'roof', moduleId: m.id, area: roof, label: `Toiture ${m.id}${openGap && m.above.length ? ' (sous la box du haut, vide ouvert)' : ''}` });
+    if (floor > 0.05) surfaces.push({ id: `${m.id}:plancher`, element: 'floor', moduleId: m.id, area: floor, label: `Plancher ${m.id}${m.below.length ? (openGap ? ' (sur la box du bas, vide ouvert)' : ' (porte-à-faux)') : ''}` });
   }
 
   // ─── jonctions de box : en façade (bouts du contact à l'extérieur), en toiture, en plancher ───
@@ -443,8 +453,8 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
         bridges.push({ id: `${j.id}:${dir < 0 ? 'a' : 'b'}`, cls: 'box-junction', length: hj / 1000, modules: [...j.modules], label: `Jonction ${j.modules.join(' / ')} en façade`, at: e });
       }
     }
-    const topFree = !ma.above.length && !mb.above.length;
-    const onGround = !ma.below.length && !mb.below.length;
+    const topFree = !aboveOf(ma).length && !aboveOf(mb).length;
+    const onGround = !belowOf(ma).length && !belowOf(mb).length;
     if (topFree) bridges.push({ id: `${j.id}:toit`, cls: 'roof-junction', length: j.overlap / 1000, modules: [...j.modules], label: `Jonction de toiture ${j.modules.join(' / ')}`, at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], segment: [a, b] });
     if (onGround) bridges.push({ id: `${j.id}:plancher`, cls: 'floor-junction', length: j.overlap / 1000, modules: [...j.modules], label: `Jonction de plancher ${j.modules.join(' / ')}`, at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], segment: [a, b] });
   }
@@ -468,8 +478,8 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
     }
     // contours pour le dessin
     for (const [kind, list] of [
-      ['rive-haute', atLevel.filter((m) => !m.above.some((i) => !unheated.has(i)))],
-      ['rive-basse', atLevel.filter((m) => !m.below.some((i) => !unheated.has(i)))],
+      ['rive-haute', atLevel.filter((m) => !aboveOf(m).some((i) => !unheated.has(i)))],
+      ['rive-basse', atLevel.filter((m) => !belowOf(m).some((i) => !unheated.has(i)))],
     ] as Array<[EnvelopeLoop['kind'], typeof atLevel]>)
       for (const { loop } of unionContours(list.map((m) => m.outline))) loops.push({ level: L, kind, loop, perimeter: perimeter(loop) / 1000 });
   }
@@ -481,13 +491,18 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
     const seg: [P2, P2] = [s.a, s.b];
     const mid: P2 = [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
     const side = `${s.kind === 'long' ? 'grand' : 'petit'} côté ${s.label}`;
-    if (!m.above.some((i) => !unheated.has(i)))
+    if (!aboveOf(m).some((i) => !unheated.has(i)))
       bridges.push({ id: `rive-haute:${s.id}`, cls: 'roof-edge', length: open / 1000, modules: [m.id], label: `Rive haute ${m.id} (${side})`, at: mid, segment: seg });
-    if (!m.below.some((i) => !unheated.has(i)))
+    if (!belowOf(m).some((i) => !unheated.has(i)))
       bridges.push({ id: `rive-basse:${s.id}`, cls: 'floor-edge', length: open / 1000, modules: [m.id], label: `Rive basse ${m.id} (${side})`, at: mid, segment: seg });
     else bridges.push({ id: `etage:${s.id}`, cls: 'stack-edge', length: open / 1000, modules: [m.id], label: `Jonction entre niveaux ${m.id} (${side})`, at: mid, segment: seg });
   }
-  if (levels.length > 1) warnings.push('Installation sur plusieurs niveaux : la jonction entre niveaux n’a pas encore de détail calculé (à dessiner), et le contour des rives est une approximation.');
+  if (levels.length > 1)
+    warnings.push(
+      openGap
+        ? 'Installation sur plusieurs niveaux, vide entre les box ouvert à l’air : toiture du bas et plancher du haut comptés comme extérieurs (rive haute en bas, rive basse en haut) ; contour des rives approché.'
+        : 'Installation sur plusieurs niveaux : vide entre les box superposées supposé fermé en façade (jonction entre niveaux calculée), à confirmer ; contour des rives approché.',
+    );
   if (topo.modules.some((m) => unheated.has(m.id)) && !surfaces.some((s) => s.b !== undefined)) warnings.push('Box non chauffées : aucune paroi commune avec une box chauffée trouvée.');
   if (surfaces.some((s) => s.heightFrom === 'defaut')) warnings.push(`Hauteur de porte non lue dans le modèle : ${opts.defaultDoorHeight ?? DOOR_H} mm par défaut.`);
   void levelOf;

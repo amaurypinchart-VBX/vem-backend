@@ -11,13 +11,14 @@ import type { CapCode } from '../core/caps';
 import { UNRESOLVED_HINT, capCodes, capText } from '../core/caps';
 
 type P2 = [number, number];
-export type CapView = 'facade' | 'roof' | 'floor';
+export type CapView = 'facade' | 'roof' | 'floor' | 'stack';
 export type CapLang = 'fr' | 'en' | 'de';
 
 export const CAP_VIEWS: Array<{ key: CapView; classes: JunctionClass[] }> = [
   { key: 'facade', classes: ['box-junction', 'corner-out', 'corner-in'] },
   { key: 'roof', classes: ['roof-edge', 'roof-junction'] },
   { key: 'floor', classes: ['floor-edge', 'floor-junction'] },
+  { key: 'stack', classes: ['stack-edge'] },
 ];
 export const viewOf = (cls: JunctionClass): CapView => CAP_VIEWS.find((v) => v.classes.includes(cls))?.key ?? 'facade';
 const POINT_CLASSES = new Set<JunctionClass>(['box-junction', 'corner-out', 'corner-in']);
@@ -51,7 +52,7 @@ export const CAP_LABELS: Record<
 > = {
   fr: {
     title: 'Plan des capots',
-    views: { facade: 'Façades — poteaux et angles (vue de dessus)', roof: 'Toiture — rives hautes et jonctions de toit', floor: 'Plancher — rives basses et jonctions de plancher' },
+    views: { facade: 'Façades — poteaux et angles (vue de dessus)', roof: 'Toiture — rives hautes et jonctions de toit', floor: 'Plancher — rives basses et jonctions de plancher', stack: 'Entre niveaux — box posées sur une box' },
     classes: {
       'box-junction': 'Jonction de box en façade (poteaux)',
       'corner-out': 'Angle sortant',
@@ -60,6 +61,7 @@ export const CAP_LABELS: Record<
       'floor-edge': 'Rive basse',
       'roof-junction': 'Jonction de toiture',
       'floor-junction': 'Jonction de plancher',
+      'stack-edge': 'Jonction entre niveaux',
     },
     capped: 'Capot à poser (code)',
     risk: 'Risque de moisissure / condensation',
@@ -85,7 +87,7 @@ export const CAP_LABELS: Record<
   },
   en: {
     title: 'Insulation cap plan',
-    views: { facade: 'Façades — posts and corners (top view)', roof: 'Roof — top edges and roof junctions', floor: 'Floor — bottom edges and floor junctions' },
+    views: { facade: 'Façades — posts and corners (top view)', roof: 'Roof — top edges and roof junctions', floor: 'Floor — bottom edges and floor junctions', stack: 'Between levels — boxes standing on a box' },
     classes: {
       'box-junction': 'Box junction in the façade (posts)',
       'corner-out': 'Outer corner',
@@ -94,6 +96,7 @@ export const CAP_LABELS: Record<
       'floor-edge': 'Bottom edge',
       'roof-junction': 'Roof junction',
       'floor-junction': 'Floor junction',
+      'stack-edge': 'Junction between levels',
     },
     capped: 'Cap to fit (code)',
     risk: 'Mould / condensation risk',
@@ -119,7 +122,7 @@ export const CAP_LABELS: Record<
   },
   de: {
     title: 'Plan der Dämmkappen',
-    views: { facade: 'Fassaden — Stützen und Ecken (Draufsicht)', roof: 'Dach — obere Randträger und Dachstöße', floor: 'Boden — untere Randträger und Bodenstöße' },
+    views: { facade: 'Fassaden — Stützen und Ecken (Draufsicht)', roof: 'Dach — obere Randträger und Dachstöße', floor: 'Boden — untere Randträger und Bodenstöße', stack: 'Zwischen den Ebenen — Boxen auf einer Box' },
     classes: {
       'box-junction': 'Modulstoß in der Fassade (Stützen)',
       'corner-out': 'Außenecke',
@@ -128,6 +131,7 @@ export const CAP_LABELS: Record<
       'floor-edge': 'Unterer Randträger',
       'roof-junction': 'Dachstoß',
       'floor-junction': 'Bodenstoß',
+      'stack-edge': 'Geschossstoß (Box auf Box)',
     },
     capped: 'Kappe anbringen (Code)',
     risk: 'Schimmel- / Tauwasserrisiko',
@@ -156,6 +160,18 @@ export const CAP_LABELS: Record<
 /** Libellé d'un capot dans la langue du plan. */
 export function capTextIn(lang: CapLang, cls: JunctionClass, cap: Cap | null): string {
   if (lang === 'fr') return capText(cls, cap);
+  if (cls === 'stack-edge') {
+    if (lang === 'en') {
+      if (!cap) return 'no cap';
+      if (cap.side === 'outside') return `PIR cap ${cap.t} mm outside over both rims`;
+      if (cap.t === 0) return 'rim channels and edge of the gap filled with PIR';
+      return `channels and gap filled + PIR cap ${cap.t} mm inside${cap.side === 'both' ? ' and outside' : ''}`;
+    }
+    if (!cap) return 'ohne Kappe';
+    if (cap.side === 'outside') return `PIR-Kappe ${cap.t} mm außen über beide Randträger`;
+    if (cap.t === 0) return 'Kanäle der Randträger und Rand des Zwischenraums mit PIR gefüllt';
+    return `Kanäle und Zwischenraum gefüllt + PIR-Kappe ${cap.t} mm innen${cap.side === 'both' ? ' und außen' : ''}`;
+  }
   const rim = cls === 'roof-edge' || cls === 'floor-edge' || cls === 'roof-junction' || cls === 'floor-junction';
   const two = cls === 'roof-junction' || cls === 'floor-junction';
   const under = cls === 'floor-edge' || cls === 'floor-junction';
@@ -187,6 +203,7 @@ const HINT_IN: Record<CapLang, Record<JunctionClass, string>> = {
     'floor-edge': 'continuous insulation under the floor (under the joists and rims)',
     'roof-junction': 'insulate the plenum above the ceiling, or lower the room humidity',
     'floor-junction': 'continuous insulation under the floor (under the joists and rims)',
+    'stack-edge': 'insulate the band between the two levels, or lower the room humidity',
   },
   de: {
     'box-junction': 'Innendämmung der Wände, oder Raumfeuchte senken (Lüftung)',
@@ -196,6 +213,7 @@ const HINT_IN: Record<CapLang, Record<JunctionClass, string>> = {
     'floor-edge': 'durchgehende Dämmung unter dem Boden (unter Trägern und Randträgern)',
     'roof-junction': 'Plenum über der Decke dämmen, oder Raumfeuchte senken',
     'floor-junction': 'durchgehende Dämmung unter dem Boden (unter Trägern und Randträgern)',
+    'stack-edge': 'das Band zwischen den Ebenen dämmen, oder Raumfeuchte senken',
   },
 };
 

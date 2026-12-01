@@ -22,7 +22,7 @@ import type { ThermalLibraryState } from './useThermalLibrary';
 import type { LeverResult, Plan } from '../../thermal/core/levers';
 import { applyLever } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET } from '../../thermal/core/presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, STACK_GAP } from '../../thermal/core/presets';
 import type { AutoCapsResult } from '../../thermal/core/caps';
 import { capAllowed, capText, capVariants, setClassCap } from '../../thermal/core/caps';
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
@@ -165,7 +165,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
     .sort()
     .join('|');
   const unheated = useMemo(() => new Set(unheatedKey ? unheatedKey.split('|') : []), [unheatedKey]);
-  const env: Envelope = useMemo(() => buildEnvelope(topology, { elementHeight: (id) => nodeHeight.get(id), elementSpan: (id) => nodeSpan.get(id), unheated }), [topology, nodeHeight, nodeSpan, unheated]);
+  const env: Envelope = useMemo(() => buildEnvelope(topology, { elementHeight: (id) => nodeHeight.get(id), elementSpan: (id) => nodeSpan.get(id), unheated, stackGap: settings.stackGap }), [topology, nodeHeight, nodeSpan, unheated, settings.stackGap]);
 
   // bilan recalculé 0,5 s après un changement
   useEffect(() => {
@@ -337,6 +337,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
               {env.warnings.map((w) => (
                 <div key={w} className="warning" style={{ marginTop: 6 }}>⚠ {w}</div>
               ))}
+              {(env.counts.levels > 1 || topology.modules.some((m) => m.below.length)) && <StackChoice settings={settings} set={set} />}
               <Quantities env={env} settings={settings} set={set} />
             </div>
           </div>
@@ -564,6 +565,48 @@ function EnvelopePlan({ env, topology, zones }: { env: Envelope; topology: Retur
         ))}
       </g>
     </svg>
+  );
+}
+
+/** Box posée sur une box : ce qu'il y a entre la toiture du bas et le plancher du haut. */
+function StackChoice({ settings, set }: { settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void }) {
+  const open = settings.stackGap === 'open';
+  const gap = settings.build.stack?.gap ?? STACK_GAP;
+  return (
+    <div style={{ marginTop: 10, padding: 8, border: '1px solid var(--line, #e5e7eb)', borderRadius: 6 }} data-testid="stack-choice">
+      <b>Entre deux niveaux (box posée sur une box)</b>
+      <label className="row" style={{ marginTop: 4, gap: 6 }}>
+        <input type="radio" name="stack-gap" checked={!open} onChange={() => set((s) => ({ ...s, stackGap: undefined }))} data-testid="stack-closed" />
+        Vide fermé en façade (bande, bavette) : toiture du bas et plancher du haut entre deux locaux chauffés
+      </label>
+      <label className="row" style={{ marginTop: 2, gap: 6 }}>
+        <input type="radio" name="stack-gap" checked={open} onChange={() => set((s) => ({ ...s, stackGap: 'open' }))} data-testid="stack-open" />
+        Vide ouvert à l’air : toiture du bas et plancher du haut comptés comme extérieurs
+      </label>
+      {!open && (
+        <label className="row" style={{ marginTop: 4, gap: 6 }}>
+          Hauteur du vide entre la toiture du bas et la rive de plancher du haut
+          <input
+            type="number"
+            min={0}
+            step={5}
+            style={{ width: 70 }}
+            value={gap}
+            onChange={(e) => {
+              const v = Math.max(0, Number(e.target.value) || 0);
+              set((s) => ({ ...s, build: { ...s.build, stack: v === STACK_GAP ? undefined : { gap: v } } }));
+            }}
+            data-testid="stack-gap"
+          />
+          mm
+        </label>
+      )}
+      <div className="hint">
+        {open
+          ? 'Le vide laisse passer l’air extérieur : la box du bas a une toiture et une rive haute exposées, la box du haut un plancher et une rive basse exposés.'
+          : `Coupe « Jonction entre niveaux » calculée (étape 2). ${gap} mm = gabarit Viewbox (rives à 290 mm d’entraxe), à confirmer sur une installation à étages.`}
+      </div>
+    </div>
   );
 }
 

@@ -30,6 +30,8 @@ export const CAP_VARIANTS: Record<JunctionClass, Cap[]> = {
   'floor-edge': [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both'), pirCap(60, 'both')],
   'roof-junction': [pirCap(0, 'inside')],
   'floor-junction': [pirCap(0, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both'), pirCap(60, 'both')],
+  // jonction entre niveaux : t = 0 intérieur = canaux des deux rives et pourtour du vide remplis de PIR
+  'stack-edge': [pirCap(0, 'inside'), pirCap(40, 'inside'), pirCap(60, 'inside'), pirCap(40, 'outside'), pirCap(60, 'outside'), pirCap(40, 'both'), pirCap(60, 'both')],
 };
 
 /**
@@ -49,6 +51,7 @@ export const UNRESOLVED_HINT: Record<JunctionClass, string> = {
   'floor-edge': 'isolant continu sous le plancher (sous les solives et les rives)',
   'roof-junction': 'isoler le plénum au-dessus du plafond, ou baisser l’humidité du local',
   'floor-junction': 'isolant continu sous le plancher (sous les solives et les rives)',
+  'stack-edge': 'isoler la bande entre les deux niveaux, ou baisser l’humidité du local',
 };
 
 const RIMS = new Set<JunctionClass>(['roof-edge', 'floor-edge', 'roof-junction', 'floor-junction']);
@@ -56,6 +59,11 @@ const RIMS = new Set<JunctionClass>(['roof-edge', 'floor-edge', 'roof-junction',
 /** Libellé court d'un capot pour un type (le canal rempli d'une rive n'est pas un « capot de 0 mm »). */
 export function capText(cls: JunctionClass, cap: Cap | null | undefined): string {
   if (!cap) return 'sans capot';
+  if (cls === 'stack-edge') {
+    if (cap.side === 'outside') return `capot PIR ${cap.t} mm extérieur sur les deux rives`;
+    if (cap.t === 0) return 'canaux des rives et pourtour du vide remplis de PIR';
+    return `canaux et vide remplis + capot PIR ${cap.t} mm intérieur${cap.side === 'both' ? ' et extérieur' : ''}`;
+  }
   if (!RIMS.has(cls)) return capLabel(cap);
   if (cap.side === 'outside') return cls === 'floor-junction' || cls === 'floor-edge' ? `capot PIR ${cap.t} mm sous la rive` : capLabel(cap);
   if (cap.t === 0) return cls === 'roof-junction' || cls === 'floor-junction' ? 'canaux des rives remplis de PIR' : 'canal de la rive rempli de PIR';

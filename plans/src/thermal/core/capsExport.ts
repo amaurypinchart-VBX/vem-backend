@@ -6,7 +6,7 @@
 // Y en haut : point SketchUp = (X, −Z, Y)). Pur.
 import type { ModuleTopo, P2, Topology } from '../../loading/topology/types';
 import type { Cap, JunctionClass, ViewboxBuild } from './presets';
-import { wallInnerFace } from './presets';
+import { STACK_FILL, stackLevels, wallInnerFace } from './presets';
 import type { LocationResult } from './study';
 import { capCodes } from './caps';
 
@@ -116,6 +116,15 @@ function capRects(cls: JunctionClass, cap: Cap, b: ViewboxBuild): Array<[number,
     // coupe : x en travers de la jonction (0 = joint entre les deux rives), y vers le haut depuis le bas des rives
     const insBot = h - tf - b.roof.ins.t;
     if (isIn) out.push([-g - w, tf, -g - tw, insBot], [g + tw, tf, g + w, insBot]);
+  } else if (cls === 'stack-edge') {
+    // coupe : x vers l'intérieur depuis la façade, y vers le haut depuis le bas de la rive de toiture de la box du bas
+    const L = stackLevels(b);
+    if (isIn) {
+      out.push([tw, tf, w, h - tf - b.roof.ins.t], [tw, L.yU + tf, w, L.topU - tf]);
+      if (L.gap > 0) out.push([0, L.roofTop, STACK_FILL, L.yU], [w, L.yU, STACK_FILL, L.topU - b.floor.ins.t]);
+      if (t > 0) out.push([w, 0, inner + t, L.insBottom], [inner, -ov, inner + t, 0]);
+    }
+    if (isOut) out.push([-t, -ov, 0, L.topU + ov]);
   } else if (cls === 'floor-junction') {
     const ut = b.floor.under?.t ?? 0;
     if (isIn) out.push([-g - w, tf, -g - tw, h - tf], [g + tw, tf, g + w, h - tf]);
@@ -211,6 +220,18 @@ export function capsForSketchup(topo: Topology, locations: LocationResult[], bui
         const L = Math.hypot(side.b[0] - side.a[0], side.b[1] - side.a[1]);
         const base = l.cls === 'roof-edge' ? rimTopOf(m) - build.rim.h : m.y[0];
         // x vers l'intérieur (−n), y vers le haut
+        frame = { pos: (x, y) => [add(side.a, mul(n, -x)), base + y], ea: [mul(n, -1), 0], eb: up, along: [mul(t, L), 0] };
+      }
+    } else if (l.cls === 'stack-edge') {
+      // côté de la box du haut ; y = 0 au bas de la rive de toiture de la box du bas
+      const side = sides.get(l.id.slice(l.id.indexOf(':') + 1));
+      const m = side && mods.get(side.moduleId);
+      if (!side || !m) why = 'côté introuvable';
+      else {
+        const t = unit(sub(side.b, side.a));
+        const n = unit(side.normal);
+        const L = Math.hypot(side.b[0] - side.a[0], side.b[1] - side.a[1]);
+        const base = m.y[0] - stackLevels(build).yU;
         frame = { pos: (x, y) => [add(side.a, mul(n, -x)), base + y], ea: [mul(n, -1), 0], eb: up, along: [mul(t, L), 0] };
       }
     } else if (l.cls === 'roof-junction' || l.cls === 'floor-junction') {

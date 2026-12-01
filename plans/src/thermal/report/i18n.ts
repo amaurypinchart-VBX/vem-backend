@@ -140,7 +140,10 @@ export interface ThermalLabels {
     capVariants: string;
     tempLegend: (thetaE: string, thetaI: string) => string;
     coldPoint: string;
-    stackMissing: (l: string) => string;
+    /** jonction entre niveaux : vide fermé (hauteur du vide), vide ouvert, à vérifier */
+    stackNote: (gap: string) => string;
+    stackOpen: string;
+    verifyStack: (gap: string) => string;
     moistureIntro: string;
     roomsMouldCols: string[];
     riskCols: string[];
@@ -362,7 +365,9 @@ const FR: ThermalLabels = {
     capVariants: 'Capots utilisés pour ce type',
     tempLegend: (e, i) => `Températures pour θe = ${e} °C et θi = ${i} °C`,
     coldPoint: 'point le plus froid',
-    stackMissing: (l) => `Jonctions entre niveaux : ${l} m, détail à dessiner (ψ inconnu).`,
+    stackNote: (gap) => `Jonctions entre niveaux : la box du haut est posée sur la box du bas avec un vide de ${gap} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande ; la toiture du bas et le plancher du haut séparent deux locaux chauffés (pas de perte), le pont thermique est calculé sur la coupe de la jonction.`,
+    stackOpen: 'Jonctions entre niveaux : vide entre les box superposées ouvert à l’air extérieur ; la toiture du bas et le plancher du haut sont comptés comme parois extérieures, avec une rive haute en bas et une rive basse en haut.',
+    verifyStack: (gap) => `jonctions entre niveaux : vide de ${gap} mm fermé en façade par une bande (hypothèse à confirmer sur l’installation)`,
     moistureIntro: 'Une surface intérieure ne doit pas dépasser 80 % d’humidité relative au mois le plus froid (moisissure) ni descendre sous le point de rosée à la température extérieure de calcul (condensation). Chaque endroit est comparé au local le plus exigeant des box qui le touchent.',
     roomsMouldCols: ['Usage', 'θi (°C)', 'HR (%)', 'θsi min. moisissure (°C)', 'fRsi,min moisissure', 'fRsi,min rosée'],
     riskCols: ['Endroit', 'Capot', 'fRsi', 'Minimum', 'Local'],
@@ -591,7 +596,9 @@ const EN: ThermalLabels = {
     capVariants: 'Caps used for this type',
     tempLegend: (e, i) => `Temperatures for θe = ${e} °C and θi = ${i} °C`,
     coldPoint: 'coldest point',
-    stackMissing: (l) => `Junctions between levels: ${l} m, detail to be drawn (ψ unknown).`,
+    stackNote: (gap) => `Junctions between levels: the upper box stands on the lower box with a ${gap} mm gap between the lower roof and the upper floor, closed at the façade by a band; the lower roof and the upper floor separate two heated rooms (no loss), the thermal bridge is calculated on the section of the junction.`,
+    stackOpen: 'Junctions between levels: the gap between the stacked boxes is open to the outside air; the lower roof and the upper floor are counted as external elements, with a top edge below and a bottom edge above.',
+    verifyStack: (gap) => `junctions between levels: ${gap} mm gap closed at the façade by a band (assumption to be confirmed on the installation)`,
     moistureIntro: 'An internal surface must not exceed 80 % relative humidity in the coldest month (mould) nor fall below the dew point at the external design temperature (condensation). Each location is compared with the most demanding room among the boxes it touches.',
     roomsMouldCols: ['Use', 'θi (°C)', 'RH (%)', 'Min. θsi mould (°C)', 'fRsi,min mould', 'fRsi,min dew'],
     riskCols: ['Location', 'Cap', 'fRsi', 'Minimum', 'Room'],
@@ -659,7 +666,8 @@ const EN: ThermalLabels = {
     dimsExt: 'external dimensions',
   },
   warnings: [
-    [/^Installation sur plusieurs niveaux.*/, () => 'Installation on several levels: the junction between levels has no calculated detail yet (to be drawn), and the edge outline is an approximation.'],
+    [/^Installation sur plusieurs niveaux, vide entre les box ouvert.*/, () => 'Installation on several levels, gap between the boxes open to the air: lower roof and upper floor counted as external (top edge below, bottom edge above); edge outline approximated.'],
+    [/^Installation sur plusieurs niveaux.*/, () => 'Installation on several levels: gap between the stacked boxes assumed closed at the façade (junction between levels calculated), to be confirmed; edge outline approximated.'],
     [/^Box non chauffées : aucune paroi commune.*/, () => 'Unheated boxes: no common element with a heated box found.'],
     [/^Hauteur de porte non lue dans le modèle : (\d+) mm par défaut\.$/, (m) => `Door height not read in the model: ${m[1]} mm by default.`],
     [/^(.+) : les ouvertures dépassent la surface du mur$/, (m) => `${m[1]}: the openings exceed the wall area`],
@@ -825,7 +833,9 @@ const DE: ThermalLabels = {
     capVariants: 'Kappen dieses Typs',
     tempLegend: (e, i) => `Temperaturen für θe = ${e} °C und θi = ${i} °C`,
     coldPoint: 'kältester Punkt',
-    stackMissing: (l) => `Stöße zwischen Ebenen: ${l} m, Detail zu zeichnen (ψ unbekannt).`,
+    stackNote: (gap) => `Stöße zwischen Ebenen: die obere Box steht auf der unteren mit einem Zwischenraum von ${gap} mm zwischen dem unteren Dach und dem oberen Boden, an der Fassade durch ein Band geschlossen; unteres Dach und oberer Boden trennen zwei beheizte Räume (kein Verlust), die Wärmebrücke wird am Schnitt des Stoßes berechnet.`,
+    stackOpen: 'Stöße zwischen Ebenen: der Zwischenraum zwischen den gestapelten Boxen ist zur Außenluft offen; unteres Dach und oberer Boden zählen als Außenbauteile, mit einem oberen Randträger unten und einem unteren Randträger oben.',
+    verifyStack: (gap) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, an der Fassade durch ein Band geschlossen (Annahme, an der Anlage zu bestätigen)`,
     moistureIntro: 'Eine Innenoberfläche darf im kältesten Monat 80 % relative Feuchte nicht überschreiten (Schimmel) und bei der Außenbemessungstemperatur nicht unter den Taupunkt fallen (Tauwasser). Jede Stelle wird mit dem anspruchsvollsten Raum der angrenzenden Module verglichen.',
     roomsMouldCols: ['Nutzung', 'θi (°C)', 'rF (%)', 'Min. θsi Schimmel (°C)', 'fRsi,min Schimmel', 'fRsi,min Taupunkt'],
     riskCols: ['Stelle', 'Kappe', 'fRsi', 'Minimum', 'Raum'],
@@ -893,7 +903,8 @@ const DE: ThermalLabels = {
     dimsExt: 'Außenmaße',
   },
   warnings: [
-    [/^Installation sur plusieurs niveaux.*/, () => 'Anlage auf mehreren Ebenen: für den Stoß zwischen den Ebenen gibt es noch kein berechnetes Detail (zu zeichnen), und der Umriss der Randträger ist eine Näherung.'],
+    [/^Installation sur plusieurs niveaux, vide entre les box ouvert.*/, () => 'Anlage auf mehreren Ebenen, Zwischenraum zwischen den Boxen zur Luft offen: unteres Dach und oberer Boden zählen als außen (oberer Randträger unten, unterer Randträger oben); Umriss der Randträger angenähert.'],
+    [/^Installation sur plusieurs niveaux.*/, () => 'Anlage auf mehreren Ebenen: Zwischenraum zwischen den gestapelten Boxen an der Fassade als geschlossen angenommen (Stoß zwischen den Ebenen berechnet), zu bestätigen; Umriss der Randträger angenähert.'],
     [/^Box non chauffées : aucune paroi commune.*/, () => 'Unbeheizte Module: kein gemeinsames Bauteil mit einem beheizten Modul gefunden.'],
     [/^Hauteur de porte non lue dans le modèle : (\d+) mm par défaut\.$/, (m) => `Türhöhe nicht im Modell gelesen: ${m[1]} mm als Standard.`],
     [/^(.+) : les ouvertures dépassent la surface du mur$/, (m) => `${m[1]}: die Öffnungen übersteigen die Wandfläche`],
@@ -928,6 +939,19 @@ export const DEFAULT_TEXTS: Array<{ fr: string; en: string; de: string }> = [
   },
   { fr: 'saisi dans l’étude', en: 'entered in the study', de: 'in der Studie eingegeben' },
   { fr: 'Berne (CH)', en: 'Bern (CH)', de: 'Bern (CH)' },
+  // bibliothèque de départ : noms des produits et sources (annexe des rapports EN / DE)
+  { fr: 'QuadCore — panneau de façade', en: 'QuadCore — façade panel', de: 'QuadCore — Fassadenpaneel' },
+  { fr: 'Panneau sandwich de toiture 60 mm (Viewbox Light, entre traverses)', en: 'Roof sandwich panel 60 mm (Viewbox Light, between cross-members)', de: 'Dach-Sandwichpaneel 60 mm (Viewbox Light, zwischen den Querträgern)' },
+  { fr: 'Panneau sandwich de toiture 45 mm (Viewbox Light, sur traverses)', en: 'Roof sandwich panel 45 mm (Viewbox Light, on the cross-members)', de: 'Dach-Sandwichpaneel 45 mm (Viewbox Light, auf den Querträgern)' },
+  { fr: 'Mur Nidaplast (Viewbox)', en: 'Nidaplast wall (Viewbox)', de: 'Nidaplast-Wand (Viewbox)' },
+  { fr: 'Porte extérieure Viewbox', en: 'Viewbox external door', de: 'Viewbox-Außentür' },
+  { fr: 'EN ISO 10456:2007 tableau 3', en: 'EN ISO 10456:2007 table 3', de: 'EN ISO 10456:2007 Tabelle 3' },
+  { fr: 'Kingspan QuadCore KS1000RW / AWP — fiches techniques (spec annexe B)', en: 'Kingspan QuadCore KS1000RW / AWP — data sheets (spec annex B)', de: 'Kingspan QuadCore KS1000RW / AWP — Datenblätter (Spezifikation Anhang B)' },
+  { fr: 'Spec étude thermique, annexe A (hypothèse du pré-calcul de Berne)', en: 'Thermal study spec, annex A (assumption of the Bern pre-calculation)', de: 'Spezifikation Wärmeschutz-Studie, Anhang A (Annahme der Vorberechnung Bern)' },
+  { fr: 'U de la porte à fournir (fabricant)', en: 'Door U to be supplied (manufacturer)', de: 'U der Tür vom Hersteller anzugeben' },
+  { fr: 'fiche à fournir', en: 'data sheet to be supplied', de: 'Datenblatt anzugeben' },
+  { fr: 'film mince : résistance thermique négligée', en: 'thin film: thermal resistance neglected', de: 'dünne Folie: Wärmedurchlasswiderstand vernachlässigt' },
+  { fr: 'valeur typique du marché (λD courant)', en: 'typical market value (usual λD)', de: 'marktüblicher Wert (üblicher λD)' },
 ];
 
 export function defaultTextIn(lang: Lang, text: string): string {

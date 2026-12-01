@@ -122,9 +122,10 @@ export function CapsCard({
           <nav className="tabs">
             {CAP_VIEWS.map((v) => {
               const c = counts(v.key);
+              if (v.key === 'stack' && !c.all) return null;
               return (
                 <button key={v.key} className={`tab ${view === v.key ? 'active' : ''}`} onClick={() => setView(v.key)} data-testid={`caps-view-${v.key}`}>
-                  {v.key === 'facade' ? 'Façades (poteaux, angles)' : v.key === 'roof' ? 'Toiture (rives hautes)' : 'Plancher (rives basses)'}{' '}
+                  {v.key === 'facade' ? 'Façades (poteaux, angles)' : v.key === 'roof' ? 'Toiture (rives hautes)' : v.key === 'floor' ? 'Plancher (rives basses)' : 'Entre niveaux'}{' '}
                   <span style={{ opacity: 0.75 }}>
                     {c.capped}/{c.all}
                     {c.risk ? ` · ⚠ ${c.risk}` : ''}

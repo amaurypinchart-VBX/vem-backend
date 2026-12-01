@@ -127,6 +127,11 @@ export interface ViewboxBuild {
     /** isolant continu sous la structure du plancher (sous les solives et les rives) */
     under?: BuildLayer;
   };
+  /**
+   * box posée sur une box : vide d'air entre le dessus de la toiture du bas (membrane) et le bas de la rive de plancher
+   * du haut (mm ; absent = STACK_GAP). Le pourtour du vide est fermé (bande / tôle) — sinon l'étude le traite ouvert.
+   */
+  stack?: { gap: number };
   source: Source;
 }
 
@@ -1048,7 +1053,159 @@ export function wallPeriod(b: ViewboxBuild = BUILD_VIEWBOX): DetailSpec {
 }
 
 /** Détail d'un type de jonction (moteur de l'étude). */
-export type JunctionClass = 'box-junction' | 'corner-out' | 'corner-in' | 'roof-edge' | 'floor-edge' | 'roof-junction' | 'floor-junction';
+/**
+ * Vide entre deux box superposées par défaut (mm) : entraxe des rives de 290 mm entre la toiture du bas et le plancher
+ * du haut (gabarit structure Viewbox 5900 : z 2 790 → 3 080), moins une rive de 160 mm, le panneau de toiture 45 et
+ * l'EPDM 5 ⇒ ≈ 80 mm. Hypothèse, à confirmer sur une installation à étages.
+ */
+export const STACK_GAP = 80;
+/** Pourtour du vide rempli d'isolant (capot intérieur d'une jonction entre niveaux), depuis la façade (mm). */
+export const STACK_FILL = 300;
+
+/** Niveaux de la coupe « jonction entre niveaux » (mm, y = 0 au bas de la rive de toiture du bas). */
+export function stackLevels(b: ViewboxBuild) {
+  const { h, tf } = b.rim;
+  const panelTop = h + b.roof.panel.t;
+  const roofTop = panelTop + (b.roof.membrane?.t ?? 0);
+  const gap = Math.max(0, b.stack?.gap ?? STACK_GAP);
+  const yU = roofTop + gap;
+  const topU = yU + h;
+  const boardTop = topU + b.floor.board.t;
+  const fin = boardTop + (b.floor.finish?.t ?? 0);
+  const insBottom = b.roof.flush ? h - b.roof.ins.t : h - tf - b.roof.ins.t;
+  return { top: h, panelTop, roofTop, gap, yU, topU, boardTop, fin, panel0: topU + b.baseJoint.t, insBottom };
+}
+
+/**
+ * Jonction entre niveaux : la box du haut posée sur la box du bas (coupe verticale en façade). En bas : mur, rive de
+ * toiture et toiture de la box du bas (comme la rive haute) ; au-dessus : le vide entre les deux box, fermé en façade
+ * par une bande (tôle) ; puis la rive de plancher, le plancher et le mur de la box du haut (comme la rive basse). Les deux
+ * étages sont chauffés (deux points intérieurs) ; toiture du bas et plancher du haut sont intérieurs (pas de flanc),
+ * ψ = L2D − U mur × hauteur des deux murs. Capots : intérieur = canaux des deux rives et pourtour du vide remplis de
+ * PIR (+ capot en L côté étage du bas si t > 0) ; extérieur = PIR sur les deux rives et le vide.
+ */
+export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec {
+  const { b: w, tw, tf } = b.rim;
+  const cutX = 1200;
+  const cutY = -1000;
+  const L = stackLevels(b);
+  const { top, panelTop, roofTop, gap, yU, topU, boardTop, fin, panel0, insBottom } = L;
+  const cutYu = fin + 1000;
+  const dw = b.wall.draw;
+  const inner = wallT(b);
+  const ext = wallExt(b);
+  const rc = dw ? 0 : b.wall.recess;
+  // mur du bas : s'arrête sous la rive ; ce qui dépasse dehors monte devant la rive (jusqu'au plancher du haut) si on le décide
+  const lower = dw
+    ? drawnWall(
+        dw,
+        {
+          inner: (d0, d1) => [[[d0, cutY, d1, 0], 'x']],
+          innerSpans: (d0, d1) => [[[d0, cutY, d1, 0], 'x']],
+          outer: (d0, d1, over) => [[[d0, cutY, d1, over ? yU : 0], 'x']],
+          line: (d, mode, over) => [
+            [
+              [d, cutY],
+              [d, mode === 'outer' && over ? yU : 0],
+            ],
+          ],
+          depth: w,
+          over: !!dw.pose?.overRims,
+        },
+        'étage du bas',
+      )
+    : { regions: layer([b.wall.recess, cutY, inner, 0], 'x', wallLayer(b), `${b.wall.name} (étage du bas)`), display: [] as DetailDisplay[] };
+  // mur du haut : commence sur la rive ; ce qui dépasse descend devant la rive si on le décide
+  const upper = dw
+    ? drawnWall(
+        dw,
+        {
+          inner: (d0, d1) => [[[d0, panel0, d1, cutYu], 'x']],
+          innerSpans: (d0, d1) => [[[d0, panel0, d1, cutYu], 'x']],
+          outer: (d0, d1, over) => [[[d0, over ? yU : panel0, d1, cutYu], 'x']],
+          line: (d, mode, over) => [
+            [
+              [d, mode === 'outer' && over ? yU : panel0],
+              [d, cutYu],
+            ],
+          ],
+          depth: w,
+          over: !!dw.pose?.overRims,
+        },
+        'étage du haut',
+      )
+    : { regions: layer([b.wall.recess, panel0, inner, cutYu], 'x', wallLayer(b), `${b.wall.name} (étage du haut)`), display: [] as DetailDisplay[] };
+  const sb = dw && studBand(dw);
+  const ut = b.floor.under?.t ?? 0;
+  const regions: DetailRegion[] = [
+    // étage du bas : mur, toiture, rive de toiture
+    ...lower.regions,
+    ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], -dw.framing.width, sb[1], 0], 'y', `Lisse haute ${dw.framing.name} (étage du bas)`) : []),
+    ...insAgainstRim(b, b.roof.ins.skins && !b.roof.flush ? b.wall.recess - tw : 0, 1, cutX, top, b.roof.ins, b.roof.flush, `${b.roof.ins.name} (toiture du bas)`),
+    ...layer([0, top, cutX, panelTop], 'y', { ...b.roof.panel, name: `${b.roof.panel.name} (toiture du bas)` }),
+    ...(b.roof.membrane ? [rect([0, panelTop, cutX, roofTop], b.roof.membrane.material, `${b.roof.membrane.name} (toiture du bas)`, b.roof.membrane.lambda)] : []),
+    ...rimRegions(b, 0, 0, 1, `Rive de toiture ${b.rim.name} (box du bas)`),
+    // étage du haut : plancher, rive de plancher, mur
+    ...(b.floor.under && ut > 0
+      ? [rect([0, Math.max(roofTop, yU - ut), cutX, yU], b.floor.under.material, `${b.floor.under.name} (box du haut)`, b.floor.under.lambda), rect([w, yU, cutX, topU - b.floor.ins.t], b.floor.under.material, `${b.floor.under.name} (calage, box du haut)`, b.floor.under.lambda)]
+      : []),
+    rect([w, topU - b.floor.ins.t, cutX, topU], b.floor.ins.material, `${b.floor.ins.name} (plancher du haut)`, b.floor.ins.lambda),
+    b.floor.channel === 'filled'
+      ? rect([tw, yU + tf, w, topU - tf], b.floor.ins.material, `${b.floor.ins.name} (canal, box du haut)`, b.floor.ins.lambda)
+      : rect([tw, topU - tf - b.floor.ins.t, w, topU - tf], b.floor.ins.material, `${b.floor.ins.name} (canal, box du haut)`, b.floor.ins.lambda),
+    rect([inner, topU, cutX, boardTop], b.floor.board.material, `${b.floor.board.name} (plancher du haut)`, b.floor.board.lambda),
+    ...(b.floor.finish ? [rect([inner, boardTop, cutX, fin], b.floor.finish.material, b.floor.finish.name, b.floor.finish.lambda)] : []),
+    rect([rc, topU, inner, panel0], b.baseJoint.material, `${b.baseJoint.name} (box du haut)`, b.baseJoint.lambda),
+    ...upper.regions,
+    ...(dw?.framing && sb ? studRegions(dw.framing, [sb[0], panel0, sb[1], panel0 + dw.framing.width], 'y', `Lisse basse ${dw.framing.name} (étage du haut)`) : []),
+    ...rimRegions(b, 0, yU, 1, `Rive de plancher ${b.rim.name} (box du haut)`),
+    // le vide entre les deux box, fermé en façade
+    ...(gap > 0 ? [rect([-1.5, roofTop, 0, yU], 'ACIER', 'Bande de fermeture entre niveaux (tôle)')] : []),
+  ];
+  if (lt(b)) regions.push(liningRegion(b, [inner, cutY, inner + lt(b), 0], 'Doublage intérieur (étage du bas)'), liningRegion(b, [inner, fin, inner + lt(b), cutYu], 'Doublage intérieur (étage du haut)'));
+  if (isIn(cap)) {
+    regions.push(
+      capRegion([tw, tf, w, top - tf - b.roof.ins.t], cap, 'Isolant dans le canal de la rive (box du bas)'),
+      capRegion([tw, yU + tf, w, topU - tf], cap, 'Isolant dans le canal de la rive (box du haut)'),
+    );
+    if (gap > 0) regions.push(capRegion([0, roofTop, STACK_FILL, yU], cap, `Isolant dans le vide entre niveaux (pourtour, ${STACK_FILL} mm)`), capRegion([w, yU, STACK_FILL, topU - b.floor.ins.t], cap, 'Isolant sous le plancher du haut (pourtour)'));
+    if (cap.t > 0) {
+      const xi = inner + lt(b);
+      regions.push(capRegion([w, 0, xi + cap.t, insBottom], cap, 'Capot isolant intérieur sur la rive (étage du bas)'), capRegion([xi, -cap.overlap, xi + cap.t, 0], cap, 'Capot isolant intérieur (retour sur le mur du bas)'));
+    }
+  }
+  if (isOut(cap)) regions.push(capRegion([-cap.t, -cap.overlap, 0, topU + cap.overlap], cap, 'Capot isolant extérieur sur les deux rives'));
+  const ct = Math.max(isOut(cap) ? cap.t : 0, ext, 2);
+  const display = [...lower.display, ...upper.display];
+  const xIn = Math.max(600, inner + 300);
+  return {
+    key: `VBX-ENTRE-NIVEAUX-${b.key}-G${gap}${capKey(cap)}`,
+    name: `Jonction entre niveaux — ${b.rim.name} sur ${b.rim.name}, vide ${gap} mm fermé en façade${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${stackCapName(cap)}` : ''}`,
+    kind: 'linear',
+    section: 'vertical',
+    junction: 'stack-edge',
+    regions,
+    ...(display.length ? { display } : {}),
+    seeds: { in: [xIn, -400], inMore: [[xIn, fin + 400]], out: [-60 - ct, (roofTop + yU) / 2] },
+    focus: [-100 - ct, -250, Math.max(500, inner + 250), fin + 250],
+    flanks: [
+      { name: 'Mur (étage du bas)', U: wallFieldU(b), lengthExt: yU - cutY, lengthInt: insBottom - cutY },
+      { name: 'Mur (étage du haut)', U: wallFieldU(b), lengthExt: cutYu - yU, lengthInt: cutYu - fin },
+    ],
+    note: `Box du haut posée sur la box du bas : vide de ${gap} mm entre la toiture du bas et la rive de plancher du haut, fermé en façade par une bande (tôle) ; toiture du bas et plancher du haut entre deux locaux chauffés (pas de perte), le canal de la rive du bas donne sur le plénum.${dw ? ` ${drawNote(dw)}.` : ''} Hauteur du vide : hypothèse (gabarit Viewbox), à confirmer.`,
+    ...base(b),
+  };
+}
+
+/** Capot d'une jonction entre niveaux : t = 0 intérieur = canaux et pourtour du vide remplis. */
+const stackCapName = (c: Cap) =>
+  c.side === 'outside'
+    ? `capot PIR ${c.t} mm extérieur sur les deux rives`
+    : c.t === 0
+      ? 'canaux des rives et pourtour du vide remplis de PIR'
+      : `canaux et vide remplis + capot PIR ${c.t} mm intérieur${c.side === 'both' ? ' et extérieur' : ''}`;
+
+export type JunctionClass = 'box-junction' | 'corner-out' | 'corner-in' | 'roof-edge' | 'floor-edge' | 'roof-junction' | 'floor-junction' | 'stack-edge';
 export const JUNCTION_PRESET: Record<JunctionClass, (b: ViewboxBuild, cap?: Cap) => DetailSpec> = {
   'box-junction': boxJunction,
   'corner-out': outerCorner,
@@ -1057,6 +1214,7 @@ export const JUNCTION_PRESET: Record<JunctionClass, (b: ViewboxBuild, cap?: Cap)
   'floor-edge': floorEdge,
   'roof-junction': roofJunction,
   'floor-junction': floorJunction,
+  'stack-edge': stackEdge,
 };
 
 /** Détails Viewbox de départ (bibliothèque). */

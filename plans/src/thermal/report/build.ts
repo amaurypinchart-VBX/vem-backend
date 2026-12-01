@@ -33,7 +33,7 @@ import { detailFigureHeight, detailSvg, envelopePlanSvg, layeredSectionSvg, post
 import type { FacadeRun } from './facades';
 import { FACADE_LABELS, facadeRuns, facadesLayout, facadesSvg } from './facades';
 import { FAMILY_COLOR } from '../core/detail';
-import { placedBands } from '../core/presets';
+import { STACK_GAP, placedBands } from '../core/presets';
 
 
 type P2 = [number, number];
@@ -142,7 +142,7 @@ function nameOf(lib: ThermalLibrary, ref: { material?: string; product?: string 
   const m = lib.materials.get(key);
   if (m) return m.name[lang] || m.name.fr;
   const p = lib.products.get(key);
-  if (p) return `${p.brand ? `${p.brand} ` : ''}${p.name}`.trim();
+  if (p) return `${p.brand ? `${p.brand} ` : ''}${defaultTextIn(lang, p.name)}`.trim();
   return key;
 }
 
@@ -496,7 +496,9 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     }),
   );
   const stackL = s.overrides.lengths?.['stack-edge'] ?? env.lengths['stack-edge'] ?? 0;
-  if (stackL > 0) para(L.t.stackMissing(N(stackL, 1)), { color: VERDICT_COLORS.incomplete });
+  const stackGapMm = N(s.build.stack?.gap ?? STACK_GAP, 0);
+  if (stackL > 0) para(L.t.stackNote(stackGapMm), { size: SIZE.small, color: GREY });
+  else if (s.stackGap === 'open' && env.counts.levels > 1) para(L.t.stackOpen, { size: SIZE.small, color: GREY });
   let n5 = 1;
   for (const b of r.bridges) {
     n5++;
@@ -692,6 +694,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   if (r.U.glazing !== undefined) verify.add(s.glazingU ? L.t.verifyGlazingTyped(N(s.glazingU, 2)) : L.t.verifyGlazingSingle);
   if (env.totals.door > 0 && !(s.door.mode === 'custom' && s.door.U)) verify.add(L.t.verifyDoorClass(N(r.U.door, 1)));
   if ((env.lengths['door-install'] ?? 0) > 0) verify.add(L.t.verifyDoorPsi(N(s.door.psi, 2)));
+  if (stackL > 0) verify.add(L.t.verifyStack(stackGapMm));
   if (verify.size) {
     h2('10.1', L.s.toVerify);
     blocks.push({ t: 'bullets', items: [...verify], size: SIZE.small });
@@ -703,7 +706,6 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     if (inp.periods.roof?.res.missing.length) missing.push(L.t.missingPeriod(L.s.roof));
     if (inp.periods.floor?.res.missing.length) missing.push(L.t.missingPeriod(L.s.floor));
     for (const b of r.bridges) if (b.missing.length) missing.push(L.t.missingDetail(L.classes[b.cls]));
-    if (stackL > 0) missing.push(L.t.stackMissing(N(stackL, 1)));
   }
   if (missing.length) {
     h2(verify.size ? '10.2' : '10.1', L.s.missing);
@@ -733,8 +735,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     const addKey = (key: string) => {
       const m = lib.materials.get(key);
       const p = lib.products.get(key);
-      if (m) used.set(key, { name: m.name[lang] || m.name.fr, lambda: m.lambda, status: m.status, source: m.source.ref });
-      else if (p) used.set(key, { name: nameOf(lib, key, lang), lambda: p.lambdaDesign ?? p.lambdaD, status: p.status, source: p.source.ref });
+      if (m) used.set(key, { name: m.name[lang] || m.name.fr, lambda: m.lambda, status: m.status, source: defaultTextIn(lang, m.source.ref) });
+      else if (p) used.set(key, { name: nameOf(lib, key, lang), lambda: p.lambdaDesign ?? p.lambdaD, status: p.status, source: defaultTextIn(lang, p.source.ref) });
     };
     if (wc) for (const l of wc.layers) addKey(l.ref.product ?? l.ref.material ?? '');
     for (const d of [...inp.details, ...(inp.periods.roof ? [{ res: inp.periods.roof.res }] : []), ...(inp.periods.floor ? [{ res: inp.periods.floor.res }] : [])]) for (const m of d.res.materials) addKey(m.key);

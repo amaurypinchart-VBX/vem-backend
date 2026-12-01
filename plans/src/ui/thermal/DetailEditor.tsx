@@ -45,7 +45,7 @@ function fitView(d: DetailSpec, full = false): View {
     x1 = Math.max(x1, b[2]);
     y1 = Math.max(y1, b[3]);
   }
-  for (const p of [d.seeds.in, d.seeds.out]) {
+  for (const p of [d.seeds.in, d.seeds.out, ...(d.seeds.inMore ?? [])]) {
     x0 = Math.min(x0, p[0]);
     x1 = Math.max(x1, p[0]);
     y0 = Math.min(y0, p[1]);
@@ -529,6 +529,17 @@ export function DetailEditor({ lib, draft, setDraft, footer }: EditorProps) {
                   <circle cx={x} cy={y} r={9} fill={k === 'in' ? '#ef4444' : '#3b82f6'} stroke="#fff" />
                   <text x={x} y={y + 4} fontSize={10} fill="#fff" textAnchor="middle">
                     {k === 'in' ? 'int' : 'ext'}
+                  </text>
+                </g>
+              );
+            })}
+            {(draft.seeds.inMore ?? []).map((p, k) => {
+              const [x, y] = toScreen(p[0], p[1]);
+              return (
+                <g key={`in${k}`}>
+                  <circle cx={x} cy={y} r={9} fill="#ef4444" stroke="#fff" />
+                  <text x={x} y={y + 4} fontSize={10} fill="#fff" textAnchor="middle">
+                    int
                   </text>
                 </g>
               );

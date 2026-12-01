@@ -78,8 +78,11 @@ export interface DetailSpec {
   section: 'plan' | 'vertical';
   junction?: JunctionType;
   regions: DetailRegion[];
-  /** un point dans l'air intérieur et un dans l'air extérieur (mm) */
-  seeds: { in: [number, number]; out: [number, number] };
+  /**
+   * un point dans l'air intérieur et un dans l'air extérieur (mm) ; `inMore` = autres locaux chauffés de la coupe
+   * (jonction entre niveaux : l'étage du bas et l'étage du haut), à la même température intérieure
+   */
+  seeds: { in: [number, number]; out: [number, number]; inMore?: Array<[number, number]> };
   /** températures de projet pour l'affichage (le calcul se fait pour 1 K) */
   theta?: { in: number; out: number; rh?: number };
   /** résistances superficielles imposées (sinon EN ISO 6946 selon l'orientation de chaque face) */
@@ -203,7 +206,7 @@ export function prepareDetail(spec: DetailSpec, lookup: MaterialLookup, grid: Pa
   if (bx.length < 2) throw new Error('Détail vide : aucune région dessinée');
   // le domaine s'étend jusqu'aux points d'air (+ 20 mm) : l'air entoure les faces exposées ; les bords du dessin
   // qui ne touchent que de la matière restent adiabatiques (coupures)
-  for (const p of [spec.seeds.in, spec.seeds.out]) {
+  for (const p of [spec.seeds.in, spec.seeds.out, ...(spec.seeds.inMore ?? [])]) {
     bx.push(p[0] - 20, p[0] + 20);
     by.push(p[1] - 20, p[1] + 20);
   }
@@ -266,8 +269,8 @@ export function prepareDetail(spec: DetailSpec, lookup: MaterialLookup, grid: Pa
         }
     }
   };
-  for (const [which, label] of [['in', -1], ['out', -2]] as const) {
-    const p = spec.seeds[which];
+  const seedList: Array<['in' | 'out', -1 | -2, [number, number]]> = [['in', -1, spec.seeds.in], ...(spec.seeds.inMore ?? []).map((p) => ['in', -1, p] as ['in', -1, [number, number]]), ['out', -2, spec.seeds.out]];
+  for (const [which, label, p] of seedList) {
     if (!inside(p)) {
       missing.push(`point d’air ${which === 'in' ? 'intérieur' : 'extérieur'} hors du dessin`);
       continue;
@@ -275,7 +278,7 @@ export function prepareDetail(spec: DetailSpec, lookup: MaterialLookup, grid: Pa
     const k = cellAt(p);
     const v = cellMat[k];
     if (v === -100) fill(k, label);
-    else if (v === -1 && label === -2) missing.push('l’air intérieur et l’air extérieur communiquent : fermer le dessin');
+    else if ((v === -1 && label === -2) || (v === -2 && label === -1)) missing.push('l’air intérieur et l’air extérieur communiquent : fermer le dessin');
     else if (v >= 0) missing.push(`point d’air ${which === 'in' ? 'intérieur' : 'extérieur'} placé dans un matériau (${materials[v]?.name})`);
   }
   // cavités fermées : composantes restantes
