@@ -164,6 +164,7 @@ export function WallComposerDialog({
   advise,
   trial,
   aiDescribe,
+  useLabel,
 }: {
   lib: ThermalLibrary;
   initial?: WallRecipe;
@@ -177,6 +178,8 @@ export function WallComposerDialog({
   trial?: (c: Construction) => Promise<{ Umean?: number; H?: number; before?: number }>;
   /** IA : description en texte → couches (épaisseurs vérifiées dans le texte) */
   aiDescribe?: (text: string) => Promise<{ recipe: WallRecipe; questions: string[]; notes?: string }>;
+  /** texte du bouton principal (défaut : « Utiliser pour les murs de l'étude ») */
+  useLabel?: string;
 }) {
   const [r, setR] = useState<WallRecipe>(() => toLayered(initial ?? DEFAULT_RECIPE));
   const [busy, setBusy] = useState('');
@@ -517,7 +520,7 @@ export function WallComposerDialog({
             )}
             <div className="row" style={{ marginTop: 12, gap: 8, flexWrap: 'wrap' }}>
               <button className="btn primary" disabled={!!problems.length} onClick={() => onUse(c)} data-testid="wc-use">
-                Utiliser pour les murs de l’étude
+                {useLabel ?? 'Utiliser pour les murs de l’étude'}
               </button>
               {canEdit && (
                 <button

@@ -190,6 +190,10 @@ export interface ThermalLabels {
     pointsCols: string[];
     pointKinds: Record<'corner-out' | 'corner-in' | 'box-junction', string>;
     pointZones: Record<'top' | 'bottom' | 'stack', string>;
+    otherWalls: string;
+    otherWallsCols: string[];
+    sideHeated: (letter: string) => string;
+    sideUnheated: (letter: string, b: string) => string;
     elementsTitle: string;
     elementsIntro: string;
     elementsCols: string[];
@@ -449,6 +453,10 @@ const FR: ThermalLabels = {
     pointsCols: ['Point', 'Capots', 'Nombre', 'χ (W/K)', 'H (W/K)'],
     pointKinds: { 'corner-out': 'Angle sortant', 'corner-in': 'Angle rentrant', 'box-junction': 'Jonction de 2 box (poteaux)' },
     pointZones: { top: 'rive haute', bottom: 'rive basse', stack: 'jonction entre niveaux' },
+    otherWalls: 'Autres types de murs, choisis façade par façade (les ponts thermiques de ces façades sont calculés avec leur mur) :',
+    otherWallsCols: ['Mur', 'U (W/m²K)', 'Surface (m²)', 'H (W/K)'],
+    sideHeated: (l) => `Façade ${l} : contre un bâtiment chauffé et isolé — mur, portes, vitrages et ponts thermiques de cette façade non comptés (b = 0).`,
+    sideUnheated: (l, b) => `Façade ${l} : contre un local non chauffé — pertes × b = ${b} (EN ISO 13789).`,
     elementsTitle: 'Pieds et traversées (calcul 3D)',
     elementsIntro: 'Éléments saisis dans l’étude : pieds sous la rive basse (réception de pied plat 130 × 15 de la bibliothèque structure, pied à la distance de la façade du gabarit Viewbox) et traversées d’un mur, de la toiture ou du plancher (gaine, tuyau, fixation…), avec la géométrie saisie. χ = flux avec l’élément − flux sans, sur le même modèle 3D (la partie courante ou la rive basse sur 1,2 m) ; un rond est pris comme un carré de même section.',
     elementsCols: ['Élément', 'Où', 'Nombre', 'χ (W/K)', 'H (W/K)'],
@@ -711,6 +719,10 @@ const EN: ThermalLabels = {
     pointsCols: ['Point', 'Caps', 'Number', 'χ (W/K)', 'H (W/K)'],
     pointKinds: { 'corner-out': 'External corner', 'corner-in': 'Internal corner', 'box-junction': 'Junction of 2 boxes (posts)' },
     pointZones: { top: 'top rim', bottom: 'bottom rim', stack: 'junction between levels' },
+    otherWalls: 'Other wall types, chosen façade by façade (the thermal bridges of those façades are calculated with their wall):',
+    otherWallsCols: ['Wall', 'U (W/m²K)', 'Area (m²)', 'H (W/K)'],
+    sideHeated: (l) => `Façade ${l}: against a heated and insulated building — wall, doors, glazing and thermal bridges of this façade not counted (b = 0).`,
+    sideUnheated: (l, b) => `Façade ${l}: against an unheated room — losses × b = ${b} (EN ISO 13789).`,
     elementsTitle: 'Feet and penetrations (3D calculation)',
     elementsIntro: 'Elements entered in the study: feet under the bottom rim (foot reception as the 130 × 15 flat of the structure library, foot at the Viewbox template distance from the façade) and penetrations of a wall, the roof or the floor (duct, pipe, fixing…), with the geometry entered. χ = heat flow with the element − without it, on the same 3D model (the plain part or the bottom rim over 1.2 m); a round section is taken as a square of the same area.',
     elementsCols: ['Element', 'Where', 'Number', 'χ (W/K)', 'H (W/K)'],
@@ -979,6 +991,10 @@ const DE: ThermalLabels = {
     pointsCols: ['Punkt', 'Dämmkappen', 'Anzahl', 'χ (W/K)', 'H (W/K)'],
     pointKinds: { 'corner-out': 'Außenecke', 'corner-in': 'Innenecke', 'box-junction': 'Stoß zweier Boxen (Stützen)' },
     pointZones: { top: 'oberer Randträger', bottom: 'unterer Randträger', stack: 'Geschossstoß' },
+    otherWalls: 'Weitere Wandtypen, Fassade für Fassade gewählt (die Wärmebrücken dieser Fassaden sind mit ihrer Wand berechnet):',
+    otherWallsCols: ['Wand', 'U (W/m²K)', 'Fläche (m²)', 'H (W/K)'],
+    sideHeated: (l) => `Fassade ${l}: an ein beheiztes, gedämmtes Gebäude angrenzend — Wand, Türen, Verglasungen und Wärmebrücken dieser Fassade nicht gerechnet (b = 0).`,
+    sideUnheated: (l, b) => `Fassade ${l}: an einen unbeheizten Raum angrenzend — Verluste × b = ${b} (EN ISO 13789).`,
     elementsTitle: 'Füße und Durchdringungen (3D-Berechnung)',
     elementsIntro: 'In der Studie erfasste Elemente: Füße unter dem unteren Randträger (Fußaufnahme als Flachstahl 130 × 15 der Tragwerksbibliothek, Fuß im Abstand der Viewbox-Vorlage von der Fassade) und Durchdringungen einer Wand, des Daches oder des Bodens (Leitung, Rohr, Befestigung…), mit der eingegebenen Geometrie. χ = Wärmestrom mit dem Element − ohne, am selben 3D-Modell (Regelbereich oder unterer Randträger auf 1,2 m); ein runder Querschnitt wird als flächengleiches Quadrat gerechnet.',
     elementsCols: ['Element', 'Ort', 'Anzahl', 'χ (W/K)', 'H (W/K)'],

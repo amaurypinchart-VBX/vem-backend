@@ -20,7 +20,7 @@ import type { Construction } from '../../thermal/core/types';
 import { WallComposerDialog, WallSection, recipeOf, wallLegend } from './WallComposer';
 import type { ThermalLibraryState } from './useThermalLibrary';
 import type { LeverResult, Plan } from '../../thermal/core/levers';
-import { applyLever } from '../../thermal/core/levers';
+import { applyLever, wallsEverywhere } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
 import { BUILD_VIEWBOX, JUNCTION_PRESET, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, upgradeBuild } from '../../thermal/core/presets';
 import type { AutoCapsResult } from '../../thermal/core/caps';
@@ -29,6 +29,8 @@ import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
 import { ClimateSearchLine, VapourCard } from './VapourCard';
 import { ElementsCard } from './ElementsCard';
+import { SidesCard } from './SidesCard';
+import { WallTrialCard } from './WallTrialCard';
 import { useWallAi } from './wallAi';
 import type { ClimateSearchState } from './VapourCard';
 import { applyClimateSearch, monthsTyped, needsClimateSearch, placeKey } from '../../thermal/core/climateSearch';
@@ -368,6 +370,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
               {env.warnings.map((w) => (
                 <div key={w} className="warning" style={{ marginTop: 6 }}>⚠ {w}</div>
               ))}
+              <SidesCard env={env} settings={settings} set={set} lib={lib} />
               {(env.counts.levels > 1 || topology.modules.some((m) => m.below.length)) && <StackChoice settings={settings} set={set} />}
               <Quantities env={env} settings={settings} set={set} />
             </div>
@@ -489,6 +492,7 @@ export function ThermalPage({ scene, model, active, framesVersion }: Props) {
           onApplyPlan={(p) => set(() => ({ ...p.settings }))}
         />
       )}
+      {step === 'solutions' && result && <WallTrialCard env={env} settings={settings} set={set} lib={lib} result={result} state={state} />}
 
       {step === 'report' && (
         <ReportStep
@@ -897,7 +901,7 @@ function BuildCard({
               }}
               advise={async (r) => (await studyAsync('advice', env, settings, lib, { recipe: r })).advice ?? []}
               trial={async (c) => {
-                const t = await studyAsync('trial', env, { ...settings, customWalls: [...(settings.customWalls ?? []).filter((x) => x.key !== c.key), c], wall: c.key }, lib);
+                const t = await studyAsync('trial', env, { ...settings, customWalls: [...(settings.customWalls ?? []).filter((x) => x.key !== c.key), c], wall: c.key, sides: wallsEverywhere(settings.sides) }, lib);
                 return { Umean: t.result.Umean, H: t.result.H, before: result?.Umean };
               }}
               aiDescribe={aiWall.enabled ? (text) => aiWall.run(text, lib) : undefined}
@@ -1401,7 +1405,7 @@ function LEVER_CHANGE(l: LeverResult, s: ThermalStudySettings): ((x: ThermalStud
     return (x) => setClassCap(x, cls, cap);
   }
   if (parts[0] === 'lining') return (x) => ({ ...x, lining: { t: Number(parts[1]), lambda: 0.022 } });
-  if (parts[0] === 'wall') return (x) => ({ ...x, wall: parts.slice(1).join(':') });
+  if (parts[0] === 'wall') return (x) => ({ ...x, wall: parts.slice(1).join(':'), sides: wallsEverywhere(x.sides) });
   if (parts[0] === 'under') {
     const t = Number(parts[1]);
     return (x) => ({ ...x, build: { ...x.build, floor: { ...x.build.floor, under: { t, lambda: 0.022, material: 'PIR-022', name: `PIR ${t} mm sous le plancher` } } } });

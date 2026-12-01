@@ -105,7 +105,7 @@ export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: St
       // paroi à montants : U équivalent 2D (comme l'étude), y compris acier
       const u = c.framing ? (studyBuild({ ...s, wall: c.key }, lib).wall.d.Ueq ?? computeConstruction(c, wlib).Uc) : computeConstruction(c, wlib).Uc;
       if (u === undefined || base.U.wall === undefined || u >= base.U.wall - 1e-3) continue;
-      out.push({ id: `wall:${c.key}`, group: 'wall', element: 'walls', label: `Murs en « ${c.name} » (U ${num(u, 3)})`, qty: area('wall'), unit: 'm²', priceKey: `wall-${c.key}`, priceLabel: `${c.name} (par m²)`, change: { wall: c.key } });
+      out.push({ id: `wall:${c.key}`, group: 'wall', element: 'walls', label: `Murs en « ${c.name} » partout (U ${num(u, 3)})`, qty: area('wall'), unit: 'm²', priceKey: `wall-${c.key}`, priceLabel: `${c.name} (par m²)`, change: { wall: c.key, sides: wallsEverywhere(s.sides) } });
     }
   }
   if (!locks.floor && area('floor') > 0) {
@@ -271,4 +271,16 @@ export function planToTarget(env: Envelope, s0: ThermalStudySettings, lib: Therm
     steps.push({ lever: strip(best.l), Umean: cur.Umean, H: cur.H, cost: best.r.cost });
   }
   return { steps, reached: cur.Umean !== undefined && cur.Umean <= s.target.value + 1e-9, Umean: cur.Umean, cost: anyPrice ? cost : undefined, priceMissing, settings: s };
+}
+
+/** Côtés sans type de mur propre (« remplacer tous les murs ») ; ce qu'il y a derrière chaque côté est gardé. */
+export function wallsEverywhere(sides: ThermalStudySettings['sides']): ThermalStudySettings['sides'] {
+  if (!sides) return undefined;
+  const out: NonNullable<ThermalStudySettings['sides']> = {};
+  for (const [id, x] of Object.entries(sides)) {
+    const { wall: _w, ...rest } = x;
+    void _w;
+    if (Object.keys(rest).length) out[id] = rest;
+  }
+  return Object.keys(out).length ? out : undefined;
 }

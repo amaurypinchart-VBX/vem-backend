@@ -96,6 +96,8 @@ export interface FacadeRun {
   boxes: Array<{ moduleId: string; x0: number; x1: number; y0: number; y1: number }>;
   /** milieu de la façade en plan (lettre du plan) */
   mid: P2;
+  /** côtés de box de cette façade (ids, « VBX-01:+x ») */
+  sides: string[];
 }
 
 const dot = (a: P2, b: P2) => a[0] * b[0] + a[1] * b[1];
@@ -138,6 +140,7 @@ export function facadeRuns(facades: Facade[]): FacadeRun[] {
     const ys = g.fs.flatMap((f) => f.y);
     const modules = [...new Set([...boxes].sort((p, q) => p.x0 - q.x0 || p.y0 - q.y0).map((b) => b.moduleId))];
     return {
+      sides: g.fs.map((f) => f.id),
       letter: i < 26 ? String.fromCharCode(65 + i) : `Z${i - 25}`,
       normal: g.n,
       right,
