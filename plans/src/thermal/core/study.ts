@@ -23,6 +23,9 @@ import { DEFAULT_CLIMATE, fRsiMin, zoneConditions } from './zones';
 import type { LayerSheet, MontageRow, MontageSettings, UnderfloorSetting } from './layerSheet';
 import { layerSheet, montageRows } from './layerSheet';
 import { suspendedFloor } from './iso13370';
+import { DEFAULT_TARGET } from './target';
+import type { RequirementCheck, RequirementSet } from './requirements';
+import { checkRequirements } from './requirements';
 import { RS } from './surface';
 import type { VapourCheck } from './vapour';
 import { vapourChecks, vapourElements } from './vapour';
@@ -127,6 +130,8 @@ export interface ThermalStudySettings {
    * joints du PIR alu de la toiture scotchés (A. Pinchart 01.12.2026 : « oui ») — absent = oui ; false = non confirmé
    */
   roofJointsTaped?: boolean;
+  /** exigences (T17) : U max par paroi, U moyen, ψ max, fRsi min, avec leur source */
+  requirement?: RequirementSet;
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
   caps: Partial<Record<JunctionClass, Cap | null>>;
   /**
@@ -165,7 +170,7 @@ export function defaultSettings(): ThermalStudySettings {
     door: { mode: 'recommended', psi: DOOR_PSI_DEFAULT },
     zones: {},
     climate: DEFAULT_CLIMATE,
-    target: { value: 0.2, source: 'A. Pinchart 30.11.2026 : « U ≤ 0,20 W/m²K pour l’enveloppe » (Berne)' },
+    target: { ...DEFAULT_TARGET },
     overrides: {},
     locks: {},
     prices: {},
@@ -329,6 +334,8 @@ export interface StudyResult {
   montage?: MontageRow[];
   /** humidité calculée des box (occupation, ventilation, chauffage) */
   moisture?: Array<{ id: string; rh: number; G: number; Q: number; alerts: string[] }>;
+  /** contrôle des exigences saisies (T17) */
+  requirements?: RequirementCheck;
 }
 
 export const BRIDGE_LABEL: Record<BridgeClass, string> = {
@@ -989,7 +996,17 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const incomplete = missing.length > 0 || !Number.isFinite(H);
   const quality: StudyResult['quality'] = incomplete ? 'incomplete' : toVerify.length ? 'suggested' : 'ok';
   const eta = Umean !== undefined && Number.isFinite(Umean) ? Umean / target : undefined;
-  const verdict = thermalVerdict(eta, quality);
+  const verdict0 = thermalVerdict(eta, quality);
+  // exigences saisies (T17) : U de chaque paroi, U moyen, pire ψ, pire fRsi des endroits
+  const requirements = settings.requirement
+    ? checkRequirements(settings.requirement, {
+        U: { wall: Math.max(Uwall ?? NaN, ...[...wallTypes.values()].map((t) => t.U ?? -Infinity)), roof: Uroof, floor: Ufloor, window: area('glazing') > 0 ? glazingU : undefined, door: Adoor > 0 ? Udoor : undefined },
+        Umean: Umean !== undefined && Number.isFinite(Umean) ? Umean : undefined,
+        worstPsi: bridges.some((b) => b.psi !== undefined) ? Math.max(...bridges.map((b) => b.psi ?? -Infinity)) : undefined,
+        worstFRsi: locResults.some((l) => l.fRsi !== undefined) ? Math.min(...locResults.map((l) => l.fRsi ?? Infinity)) : undefined,
+      })
+    : undefined;
+  const verdict = requirements?.verdict === 'fail' && verdict0 !== 'incomplete' ? 'fail' : verdict0;
   if (Number.isFinite(H)) {
     records.push({
       key: 'thermal.HT',
@@ -1034,6 +1051,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     ...(sheets ? { sheets } : {}),
     ...(montage ? { montage } : {}),
     ...(moisture.length ? { moisture } : {}),
+    ...(requirements ? { requirements } : {}),
     ...(points ? { points, Hpoints } : {}),
     ...(elements ? { elements, Helements } : {}),
     U: { wall: Uwall, roof: Uroof, floor: Ufloor, door: Udoor, doorFrom, glazing: area('glazing') > 0 ? glazingU : undefined },

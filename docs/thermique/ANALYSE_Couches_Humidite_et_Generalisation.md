@@ -369,6 +369,10 @@ de la Viewbox.
 
 ---
 
+## 6 bis. Fait le 02.12.2026
+
+T14, T15, T16 et T17 sont faits (voir `PLAN.md` § « Réponses du 02.12.2026 et T14 – T17 »). T18 (import SketchUp « espaces » / IFC) reste une option.
+
 ## 7. Fait le 01.12.2026 : moisissure en partie courante
 
 - `plans/src/thermal/core/study.ts` : les périodes toiture / plancher sont calculées avec le facteur de température

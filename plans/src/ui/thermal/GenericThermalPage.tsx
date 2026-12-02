@@ -12,8 +12,7 @@ import type { GenericStudyResult, GenericStudySettings } from '../../thermal/cor
 import { defaultGenericSettings, genericJunctionDetail } from '../../thermal/core/genericStudy';
 import type { GenericBuilding, GenericFloorKind, GenericOpening, P2 } from '../../thermal/core/genericBuilding';
 import { edgesOf, rectOutline } from '../../thermal/core/genericBuilding';
-import type { GenericJunctionKind } from '../../thermal/core/genericJunction';
-import type { RequirementSet } from '../../thermal/core/requirements';
+import { GENERIC_JUNCTION_LABEL, type GenericJunctionKind } from '../../thermal/core/genericJunction';
 import type { DetailSpec } from '../../thermal/core/detail';
 import type { UseKey } from '../../thermal/core/zones';
 import { ZONE_USES, zoneConditions } from '../../thermal/core/zones';
@@ -21,7 +20,6 @@ import { VERDICT_LABEL } from '../../thermal/core/records';
 import { fmtNumber } from '../../thermal/core/units';
 import { applyClimateSearch } from '../../thermal/core/climateSearch';
 import { genericAsync } from '../../thermal/worker/genericClient';
-import { GJ_LABEL } from '../../thermal/report/genericReport';
 import type { Lang } from '../../thermal/report/i18n';
 import { titleBlockFromProject } from '../../sheets/titleBlock';
 import { downloadBlob } from '../common';
@@ -29,6 +27,7 @@ import { freshImport } from '../newVersion';
 import { useThermalLibrary } from './useThermalLibrary';
 import { DetailEditor } from './DetailEditor';
 import { SheetBlock } from './LayersCard';
+import { RequirementFields } from './RequirementFields';
 
 type Tab = 'building' | 'parts' | 'results' | 'report';
 type Set = (f: (s: GenericStudySettings) => GenericStudySettings) => void;
@@ -118,9 +117,6 @@ function BuildingTab({ s, set }: { s: GenericStudySettings; set: Set }) {
       setClimateMsg(`Climat non trouvé : ${(e as Error).message}`);
     }
   };
-  const req = s.requirement;
-  const setReq = (patch: Partial<RequirementSet>) =>
-    set((x) => ({ ...x, requirement: { id: x.requirement?.id ?? `REQ-${Date.now().toString(36)}`, name: '', source: { kind: 'user', ref: '', date: new Date().toISOString().slice(0, 10) }, status: 'suggested', ...x.requirement, ...patch } }));
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <div className="card">
@@ -217,33 +213,7 @@ function BuildingTab({ s, set }: { s: GenericStudySettings; set: Set }) {
               source <input value={s.target.source ?? ''} onChange={(e) => set((x) => ({ ...x, target: { ...x.target, source: e.target.value } }))} style={{ width: 260 }} />
             </label>
           </div>
-          <details open={!!req} data-testid="generic-requirement">
-            <summary>Exigences (U max par paroi, avec leur source) — T17</summary>
-            <div className="row" style={{ flexWrap: 'wrap', gap: 10, marginTop: 6 }}>
-              <label>
-                nom <input value={req?.name ?? ''} onChange={(e) => setReq({ name: e.target.value })} placeholder="ex. exigence du canton / de la ville" style={{ width: 220 }} data-testid="req-name" />
-              </label>
-              <label>
-                source (texte, article) <input value={req?.source.ref ?? ''} onChange={(e) => setReq({ source: { ...(req?.source ?? { kind: 'user', date: new Date().toISOString().slice(0, 10) }), ref: e.target.value } as RequirementSet['source'] })} style={{ width: 260 }} data-testid="req-source" />
-              </label>
-              {(['wall', 'roof', 'floor', 'window', 'door'] as const).map((k) => (
-                <label key={k}>
-                  {{ wall: 'Murs', roof: 'Toiture', floor: 'Plancher', window: 'Fenêtres', door: 'Portes' }[k]} U ≤ {numIn(req?.umax?.[k], (v) => setReq({ umax: { ...(req?.umax ?? {}), [k]: v } }), `req-${k}`, 56, '0.01')}
-                </label>
-              ))}
-              <label>U moyen ≤ {numIn(req?.umean, (v) => setReq({ umean: v }), 'req-umean', 56, '0.01')}</label>
-              <label>ψ ≤ {numIn(req?.psiMax, (v) => setReq({ psiMax: v }), 'req-psi', 56, '0.01')}</label>
-              <label>fRsi ≥ {numIn(req?.fRsiMin, (v) => setReq({ fRsiMin: v }), 'req-frsi', 56, '0.01')}</label>
-              <label>
-                <input type="checkbox" checked={req?.status === 'known'} onChange={(e) => setReq({ status: e.target.checked ? 'known' : 'suggested' })} /> vérifié sur le texte
-              </label>
-              {req && (
-                <button className="btn small ghost" onClick={() => set((x) => ({ ...x, requirement: undefined }))}>
-                  ✕ Retirer
-                </button>
-              )}
-            </div>
-          </details>
+          <RequirementFields req={s.requirement} onChange={(requirement) => set((x) => ({ ...x, requirement }))} testid="generic-requirement" />
         </div>
       </div>
     </div>
@@ -484,7 +454,7 @@ function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; 
 }
 
 function PsiOverrides({ s, set }: { s: GenericStudySettings; set: Set }) {
-  const kinds = Object.keys(GJ_LABEL.fr) as GenericJunctionKind[];
+  const kinds = Object.keys(GENERIC_JUNCTION_LABEL) as GenericJunctionKind[];
   const ov = s.psiOverrides ?? {};
   return (
     <details className="card" data-testid="psi-overrides">
@@ -492,7 +462,7 @@ function PsiOverrides({ s, set }: { s: GenericStudySettings; set: Set }) {
       <div className="card-body">
         {kinds.map((k) => (
           <div key={k} className="row" style={{ gap: 8 }}>
-            <span style={{ width: 240 }}>{GJ_LABEL.fr[k]}</span>
+            <span style={{ width: 240 }}>{GENERIC_JUNCTION_LABEL[k]}</span>
             {numIn(ov[k]?.psi, (v) => set((x) => ({ ...x, psiOverrides: { ...(x.psiOverrides ?? {}), [k]: v === undefined ? undefined : { psi: v, source: x.psiOverrides?.[k]?.source ?? '' } } })), `psi-${k}`, 60, '0.001')}
             <input placeholder="source (catalogue, page)" value={ov[k]?.source ?? ''} onChange={(e) => set((x) => ({ ...x, psiOverrides: { ...(x.psiOverrides ?? {}), [k]: { psi: x.psiOverrides?.[k]?.psi ?? 0, source: e.target.value } } }))} style={{ width: 260 }} />
           </div>

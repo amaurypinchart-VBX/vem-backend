@@ -31,6 +31,7 @@ import { CapsCard } from './CapsCard';
 import { ClimateSearchLine, VapourCard } from './VapourCard';
 import { ElementsCard } from './ElementsCard';
 import { LayersCard } from './LayersCard';
+import { RequirementFields } from './RequirementFields';
 import { SideControls, SidesCard } from './SidesCard';
 import { WallTrialCard } from './WallTrialCard';
 import { useWallAi } from './wallAi';
@@ -1326,6 +1327,20 @@ function BilanCard({ r, settings, set, env }: { r: StudyResult; settings: Therma
           <h2>Objectif</h2>
         </div>
         <div className="card-body">
+          <RequirementFields req={settings.requirement} onChange={(requirement) => set((s) => ({ ...s, requirement }))} testid="viewbox-requirement" />
+          {r.requirements && (
+            <table className="list" style={{ margin: '6px 0 10px' }} data-testid="viewbox-requirement-rows">
+              <tbody>
+                {r.requirements.rows.map((x) => (
+                  <tr key={x.key}>
+                    <td>{x.label}</td>
+                    <td style={{ textAlign: 'right' }}>{n2(x.value, 3)}</td>
+                    <td>{VERDICT_LABEL[x.verdict]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           <div className="row">
             U moyen de l’enveloppe, ponts thermiques compris ≤
             <input type="number" step={0.01} style={{ width: 80 }} value={settings.target.value} onChange={(e) => set((s) => ({ ...s, target: { ...s.target, value: Number(e.target.value), source: 'saisi dans l’étude' } }))} data-testid="target" />

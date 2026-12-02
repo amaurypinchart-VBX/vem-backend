@@ -261,6 +261,25 @@ check('détail du capot ouvert (calcul 2D)', (await page.getByTestId('detail-psi
 await page.screenshot({ path: SHOTS + 'thermal-study-detail.png' });
 await page.getByTestId('detail-close').click();
 await page.screenshot({ path: SHOTS + 'thermal-study-parts.png', fullPage: true });
+// ─── T14 : couches et humidité (fiche des couches, dessous du plancher, humidité calculée) ───
+await page.getByTestId('layers-card').waitFor({ timeout: 60000 });
+await page.getByTestId('sheet-roof').waitFor({ timeout: 60000 });
+check('fiche des couches : murs, toiture, plancher', (await page.getByTestId('sheet-wall').count()) === 1 && (await page.getByTestId('sheet-floor').count()) === 1);
+const roofIds = await page.getByTestId('sheet-roof-items').locator('li').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')));
+check(`toiture : extérieur étanche ⇒ intérieur étanche (${roofIds.join(', ')})`, roofIds.includes('vapour-tight-both') || roofIds.includes('sealed'));
+const floorIds = await page.getByTestId('sheet-floor-items').locator('li').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')));
+check('plancher : fermeture du dessous calculée', floorIds.includes('floor-close'));
+check('métré des joints (PIR de toiture)', (await page.getByTestId('montage-roof-joints').count()) === 1);
+const uBefore = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+await page.getByTestId('underfloor-mode').selectOption('closed');
+await page.getByTestId('underfloor-h').fill('400');
+await page.waitForTimeout(800);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
+const uClosed = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
+check(`plinthe fermée (EN ISO 13370) : U moyen ${uClosed} < ${uBefore}`, uClosed < uBefore);
+await page.getByTestId('layers-card').screenshot({ path: SHOTS + 'thermal-layers.png' });
+await page.getByTestId('underfloor-mode').selectOption('open');
+await page.waitForTimeout(800);
 // pieds et traversées : un tuyau acier Ø48 × 3 à travers un mur, χ calculé en 3D
 await page.getByTestId('element-add-through').click();
 const elId = (await page.locator('[data-testid^="element-"][data-testid$="-name"]').first().getAttribute('data-testid')).replace(/^element-|-name$/g, '');

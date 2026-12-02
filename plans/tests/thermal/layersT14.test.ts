@@ -196,3 +196,26 @@ describe('T14 — dessous du plancher fermé par une plinthe (EN ISO 13370)', ()
     expect(vent).toBeLessThanOrEqual(open * 1.05);
   });
 });
+
+describe('T17 — exigences dans l’étude Viewbox', () => {
+  it('U max des murs dépassé : ligne « non respectée », verdict « pas atteint » ; rapport FR / EN / DE', async () => {
+    const s = defaultSettings();
+    s.target = { value: 5 };
+    s.requirement = { id: 'R1', name: 'Exigence test', source: { kind: 'user', ref: 'texte test, art. 1', date: '2026-12-02' }, status: 'known', umax: { wall: 0.1, roof: 1 } };
+    const r = runThermalStudy(env, s, lib);
+    const wall = r.requirements!.rows.find((x) => x.key === 'umax.wall')!;
+    expect(wall.value).toBeCloseTo(r.U.wall!, 6);
+    expect(wall.verdict).toBe('fail');
+    expect(r.requirements!.rows.find((x) => x.key === 'umax.roof')!.ok).toBe(true);
+    expect(r.verdict).toBe('fail');
+    const { thermalReportData } = await import('../../src/thermal/report/data');
+    const { buildThermalReport } = await import('../../src/thermal/report/build');
+    const topo = buildTopology({ index, frames: new Map<string, ModuleFrame>([['VBX-01', frame]]), catalogue: cat });
+    const data = thermalReportData(env, s, lib);
+    const textOf = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join('\n');
+    for (const [lang, word] of [['fr', 'non respectée'], ['en', 'not met'], ['de', 'nicht erfüllt']] as const) {
+      const out = buildThermalReport({ lang, variant: 'compact', project: { name: 'T', number: '1', client: 'C', address: 'A' }, author: 'A', date: new Date(2026, 11, 2), model: { fileName: 'x.zip', date: '02.12.2026' }, version: 'T17', env, sides: topo.sides.map((x) => ({ id: x.id, a: x.a as [number, number], b: x.b as [number, number] })), modules: topo.modules.map((m) => ({ id: m.id, outline: m.outline as Array<[number, number]>, level: m.level })), settings: s, result: data.result, lib, details: data.details, periods: data.periods });
+      expect(out.pages.map((p) => textOf(p.svg)).join('\n')).toContain(word);
+    }
+  }, 60000);
+});

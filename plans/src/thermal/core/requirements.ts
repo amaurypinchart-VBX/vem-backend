@@ -5,7 +5,7 @@
 import type { Source, Status } from './types';
 import type { Verdict } from './records';
 import { num, thermalVerdict, worstVerdict } from './records';
-import { defaultSettings } from './study';
+import { DEFAULT_TARGET } from './target';
 
 export type RequirementElement = 'wall' | 'roof' | 'floor' | 'window' | 'door';
 
@@ -82,9 +82,9 @@ export function checkRequirements(set: RequirementSet, v: RequirementValues): Re
   return { set: { id: set.id, name: set.name }, rows, verdict, quality };
 }
 
-/** Le seul jeu de départ : l'objectif de l'étude par défaut (lu dans `defaultSettings()`, jamais recopié). */
+/** Le seul jeu de départ : l'objectif de l'étude par défaut (`DEFAULT_TARGET`, celui de `defaultSettings()`, jamais recopié). */
 export function seedRequirements(): RequirementSet[] {
-  const t = defaultSettings().target;
+  const t = DEFAULT_TARGET;
   return [
     {
       id: 'REQ-OBJECTIF-ENVELOPPE',

@@ -203,6 +203,31 @@ function fieldName(name: string, lang: Lang): string {
   return name.replace(/[A-Za-zÀ-ÿ]+/g, (w) => words[w]?.[lang] ?? w).replace(/(\d),(\d)/g, lang === 'en' ? '$1.$2' : '$1,$2');
 }
 
+/** Exigences saisies (T17) : libellés dans la langue du rapport (les valeurs viennent de `checkRequirements`). */
+const REQ_TEXT: Record<Lang, { title: string; noSource: string; cols: string[]; verdict: Record<Verdict, string>; row: (key: string, lim: string) => string }> = {
+  fr: {
+    title: 'Exigences',
+    noSource: 'source à saisir',
+    cols: ['Exigence', 'Valeur', 'Limite', 'η', 'État'],
+    verdict: { ok: 'respectée', limit: 'limite', fail: 'non respectée', incomplete: 'incomplet' },
+    row: (k, l) => (k.startsWith('umax.') ? `${({ wall: 'Murs', roof: 'Toiture', floor: 'Plancher', window: 'Fenêtres', door: 'Portes' } as Record<string, string>)[k.slice(5)]} : U ≤ ${l} W/m²K` : k === 'umean' ? `U moyen ≤ ${l} W/m²K` : k === 'psiMax' ? `ψ ≤ ${l} W/mK` : `fRsi ≥ ${l}`),
+  },
+  en: {
+    title: 'Requirements',
+    noSource: 'source to enter',
+    cols: ['Requirement', 'Value', 'Limit', 'η', 'Status'],
+    verdict: { ok: 'met', limit: 'limit', fail: 'not met', incomplete: 'incomplete' },
+    row: (k, l) => (k.startsWith('umax.') ? `${({ wall: 'Walls', roof: 'Roof', floor: 'Floor', window: 'Windows', door: 'Doors' } as Record<string, string>)[k.slice(5)]}: U ≤ ${l} W/m²K` : k === 'umean' ? `Mean U ≤ ${l} W/m²K` : k === 'psiMax' ? `ψ ≤ ${l} W/mK` : `fRsi ≥ ${l}`),
+  },
+  de: {
+    title: 'Anforderungen',
+    noSource: 'Quelle einzugeben',
+    cols: ['Anforderung', 'Wert', 'Grenze', 'η', 'Zustand'],
+    verdict: { ok: 'erfüllt', limit: 'knapp', fail: 'nicht erfüllt', incomplete: 'unvollständig' },
+    row: (k, l) => (k.startsWith('umax.') ? `${({ wall: 'Wände', roof: 'Dach', floor: 'Boden', window: 'Fenster', door: 'Türen' } as Record<string, string>)[k.slice(5)]}: U ≤ ${l} W/m²K` : k === 'umean' ? `Mittlerer U-Wert ≤ ${l} W/m²K` : k === 'psiMax' ? `ψ ≤ ${l} W/mK` : `fRsi ≥ ${l}`),
+  },
+};
+
 function worstRoom(modules: string[], s: ThermalStudySettings): { id: string; use: string; f: number } | null {
   let best: { id: string; use: string; f: number } | null = null;
   for (const id of modules) {
@@ -826,6 +851,15 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   record(recU);
   records.push(recHT, recU);
   blocks.push({ t: 'eta', eta: r.eta, label: L.t.eta, verdict });
+  // exigences saisies (T17)
+  if (r.requirements && s.requirement) {
+    const RQ = REQ_TEXT[lang];
+    para(`${RQ.title} — ${s.requirement.name || '—'} (${s.requirement.source.ref || RQ.noSource})`, { bold: true });
+    table(
+      RQ.cols.map((t, k) => ({ title: t, w: k === 0 ? 3.2 : 1, align: k && k < 4 ? ('end' as const) : undefined })),
+      r.requirements.rows.map((x) => [RQ.row(x.key, N(x.limit, 2)), x.value !== undefined ? N(x.value, 3) : '—', N(x.limit, 2), N(x.eta, 2), { text: RQ.verdict[x.verdict], color: VERDICT_COLORS[x.verdict] }]),
+    );
+  }
 
   // ─── 9 solutions ───
   h1('9', L.s.solutions);

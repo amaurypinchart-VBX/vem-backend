@@ -24,8 +24,10 @@ Spec : `docs/thermique/PROMPT_Etude_Thermique.md` (A. Pinchart, 30.11.2026). Cod
 | T12 | Ponts ponctuels 3D **entre niveaux** (angles × jonction entre niveaux) ; **pieds et traversées** saisis (gaines, tuyaux, pieds sous plancher) avec χ calculé en 3D | ✅ 01.12.2026 |
 | T13 | Parois **couche par couche** (épaisseur au choix, ossature), **conseils calculés** (« isoler le vide technique », « pare-vapeur », « + 50 mm »…), description à l'**IA** ; **mur façade par façade** ; côté **contre un bâtiment chauffé / non chauffé** ; « 🧪 Essayer une autre paroi partout » dans Solutions | ✅ 01.12.2026 |
 | T13b | **Analyse couches / humidité / généralisation** (`docs/thermique/ANALYSE_Couches_Humidite_et_Generalisation.md`) ; **moisissure en partie courante** (au droit des solives / gîtes / montants) contrôlée — le plancher Viewbox par défaut (multiplex 18 sur solives acier) sortait sans alerte avec fRsi 0,47 | ✅ 01.12.2026 |
-| T14 | Couches et humidité : fiche des couches, sd mini / maxi, réserve de séchage, étanchéité à l'air + quantités + check-list, hygrovariables, humidité intérieure calculée, plancher sur vide | proposé |
-| T15–T18 | Bâtiment quelconque (bois, béton, métal léger), jonctions génériques, baies, exigences par pays, import | proposé |
+| T14 | **Couches et humidité** : fiche des couches par paroi (rôle de chaque couche, couche étanche à l'air, pare-vapeur conseillé = plage de sd calculée, frein-vapeur hygrovariable, réserve de séchage, règle ⅔ – ⅓, rapport sd, cas où Glaser ne suffit pas), produits Soudal / Würth (valeurs à compléter depuis les fiches), points de montage, métrés des joints à fermer, humidité intérieure calculée (personnes, air neuf, chauffage gaz), dessous du plancher fermé (EN ISO 13370) | ✅ 02.12.2026 |
+| T15 | **Bâtiment saisi** (sans SketchUp) : niveaux et contours, 13 systèmes constructifs types, plancher sur terre-plein / vide sanitaire / air extérieur / local non chauffé (EN ISO 13370), écran Modèles › « 🌡 Thermique — bâtiment saisi », rapport PDF FR / EN / DE | ✅ 02.12.2026 |
+| T16 | **Jonctions génériques** : coupe 2D de n'importe quelles deux parois (angles, mur ↔ toiture, mur ↔ planchers, plancher intermédiaire traversant ou non, appui / linteau / tableau de baie, poteau dans le mur), continuité de l'isolant, raccords d'étanchéité à l'air / au vent ; ψ de catalogue saisissables | ✅ 02.12.2026 |
+| T17 | **Baies** (Uw EN ISO 10077-1 depuis Ug / Uf / ψg / cadre), **exigences** saisies avec leur source (U max par paroi, U moyen, ψ max, fRsi min) dans les deux études | ✅ 02.12.2026 |
 
 ## Réponses d'A. Pinchart (30.11.2026) et ce qui en a été fait
 
@@ -165,6 +167,15 @@ rien sous le PIR, la toiture en PIR ; et rendre l'outil utilisable pour du bois,
 complète, chiffres calculés avec le moteur, propositions T14–T18 et questions : `ANALYSE_Couches_Humidite_et_Generalisation.md`.
 Trouvé en chemin et corrigé : la moisissure n'était contrôlée qu'aux jonctions ; la **partie courante** (au droit des
 solives acier du plancher, des gîtes, des montants) l'est maintenant (`StudyResult.fields`, étape 2, rapport § 6.1).
+
+## Réponses du 02.12.2026 et T14 – T17
+
+Ses réponses : plancher **1 ou 2 multiplex** selon les cas, **posés directement sur l'acier** ; joints du PIR alu de la toiture **scotchés** (oui) ; joints entre panneaux / poteaux / box : **« ça dépend »** (choisis dans l'étude, produit par joint) ; généralisation : **« métal acier puis bois dans les murs »** (structure acier + murs à ossature bois en premier) ; produits : **Soudal et Würth** ; « lance la suite T14 à T17 ».
+
+- **T14** (`core/hygro.ts`, `core/moisture.ts`, `core/layerSheet.ts`, `report/layersI18n.ts`, `ui/thermal/LayersCard.tsx`) : voir CLAUDE.md. Viewbox par défaut : murs QuadCore « étanches des deux côtés, l'étanchéité se joue aux joints » + extrémités des poteaux ; toiture « extérieur étanche ⇒ intérieur étanche » (PIR alu scotché ✔) ; plancher « pas de pare-vapeur à ajouter, fermeture du dessous ouverte à la vapeur sd ≤ 0,5 m ». Les joints scotchés ne sortent plus en « à vérifier » (case décochable).
+- **Soudal / Würth** (`library/accessories.data.ts`) : 17 produits par fonction (pare-vapeur, frein-vapeur hygrovariable, pare-pluie, pare-pluie UV, rubans intérieurs / extérieurs / aluminium, mousse PU, mastic, membrane liquide, bande pré-comprimée), **sans valeur** : les sites des fabricants n'étaient pas joignables depuis la session. À compléter depuis la fiche (sd, courbe hygrovariable « 40 % = 10 ; 80 % = 0,3 », rouleau, cartouche) ou par « 🔎 Chercher une fiche (IA) » sur Railway.
+- **T15 – T17** (`core/genericBuilding.ts`, `genericJunction.ts`, `iso13370.ts`, `windows.ts`, `requirements.ts`, `genericStudy.ts`, `library/systems.data.ts`, `report/genericReport.ts`, `ui/thermal/GenericThermalPage.tsx`) : voir CLAUDE.md. Exemple : maison ossature bois 10 × 6 m sur terre-plein ≈ 0,23 W/m²K ; structure acier + remplissage bois avec poteaux HEA aux angles : le poteau dans le mur ψ ≈ 0,33 W/mK, premier pont thermique ; béton + ETICS avec dalle traversante : isolant continu, ψ ≈ 0.
+- Limites : formules EN ISO 13370 / 10077-1 et conditions de la réserve de séchage saisies sans relecture des textes (à confirmer) ; modèle de sol plus petit que ce que demande EN ISO 10211 ; dormants de fenêtre simplifiés (pas EN ISO 10077-2) ; toiture d'un retrait = même construction que la toiture principale ; un contour par niveau.
 
 ## Ce qu'il manque pour la suite
 
