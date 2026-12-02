@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { DetailSpec } from '../../src/thermal/core/detail';
 import { VOID, computeDetail } from '../../src/thermal/core/detail';
 import { axisLines } from '../../src/thermal/core/fv2d';
-import { BERNE, BUILD_BERNE_A, boxJunction, floorEdge, floorFieldU, floorPeriod, outerCorner, roofEdge, roofPeriod, viewboxPresets, wallU } from '../../src/thermal/core/presets';
+import { BERNE, BUILD_BERNE_A, boxJunction, floorEdge, floorFieldU, floorPeriod, outerCorner, roofEdge, roofFieldU, roofJunction, roofPeriod, viewboxPresets, wallU } from '../../src/thermal/core/presets';
 
 const A = BUILD_BERNE_A;
 const canalIsole = { t: 0, side: 'inside' as const, lambda: BERNE.floorInsulation, overlap: 0 };
@@ -116,9 +116,9 @@ describe('moteur 2D', () => {
 });
 
 /**
- * Détails Viewbox (géométrie mesurée, matériaux de l'annexe A) comparés au pré-calcul Python de Berne (spec § 3.4).
- * Les scripts du pré-calcul ne sont pas encore dans le repo : la géométrie fine (contact des peaux, position des
- * panneaux) est supposée ; écarts connus notés dans docs/thermique/PLAN.md. Seuls les cas alignés sont exigés à ± 10 %.
+ * Détails Permabox de Berne (géométrie mesurée dans le DAE le 02.12.2026 — panneau de toiture 45 et plaque de plancher
+ * entre les rives —, matériaux de l'annexe A) comparés au pré-calcul de Berne (spec § 3.4). Les scripts du pré-calcul ne
+ * sont pas dans le repo ; écarts connus notés dans docs/thermique/PLAN.md. Seuls les cas alignés sont exigés à ± 10 %.
  */
 describe('Berne — comparaison au pré-calcul', () => {
   const within = (v: number, ref: number, tol = 0.1) => Math.abs(v - ref) / Math.abs(ref) <= tol;
@@ -132,12 +132,29 @@ describe('Berne — comparaison au pré-calcul', () => {
     expect(within(r.psiE as number, 0.27)).toBe(true);
     expect(Math.abs((r.fRsiCalc as number) - 0.1)).toBeLessThan(0.03);
   });
-  it('rive haute ouverte sur le plénum : pont majeur, condensation (fRsi < 0,3)', () => {
+  it('rive haute ouverte sur le plénum : ψe ≈ 1,06, fRsi ≈ 0,23 (pont majeur, condensation)', () => {
     const r = computeDetail(roofEdge(A), look);
-    expect(r.psiE as number).toBeGreaterThan(1.0); // pré-calcul 1,06
-    expect(r.fRsiCalc as number).toBeLessThan(0.3); // pré-calcul 0,23
+    expect(within(r.psiE as number, 1.06)).toBe(true);
+    expect(Math.abs((r.fRsiCalc as number) - 0.23)).toBeLessThan(0.03);
     // −8 °C dehors : surface sous le point de rosée de 20 °C / 60 % (12 °C)
     expect(r.thetaSiMin as number).toBeLessThan(12);
+  });
+  it('rive basse, plaque entre les rives : ψe ≈ 0,06, fRsi ≈ 0,70 (sous le point de rosée)', () => {
+    const r = computeDetail(floorEdge(A), look);
+    expect(Math.abs((r.psiE as number) - 0.06)).toBeLessThan(0.03);
+    expect(r.fRsiCalc as number).toBeLessThan(0.75);
+    // plaque posée sur les rives (Viewbox) : la rive est sous l'isolant, pas de condensation
+    const over = computeDetail(floorEdge({ ...A, floor: { ...A.floor, inRim: false } }), look);
+    expect(over.fRsiCalc as number).toBeGreaterThan(0.85);
+  });
+  it('jonction de toiture : aucune fuite d’air extérieur au bord de la coupe (ψ ≤ ce que laisse passer le panneau)', () => {
+    // panneau 45 + EPDM par-dessus les deux rives : le flux ne peut pas dépasser celui du panneau seul sur 2,4 m
+    const over = { ...A, roof: { ...A.roof, inRim: false } };
+    const r = computeDetail(roofJunction(over), look, { skipCondensation: true });
+    const bound = 2.4 / (45 / 1000 / BERNE.roofCore + 0.005 / BERNE.epdm + 0.04) - 2.4 * roofFieldU(over);
+    expect(r.psiE as number).toBeLessThan(bound);
+    // panneau entre les rives (mesuré à Berne) : les deux rives ne sont couvertes que par l'EPDM
+    expect(computeDetail(roofJunction(A), look, { skipCondensation: true }).psiE as number).toBeGreaterThan(0.8);
   });
   it('écarts connus, en attente des scripts du pré-calcul', () => {
     const out: Record<string, number | undefined> = {};

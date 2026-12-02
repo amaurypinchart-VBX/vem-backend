@@ -6,7 +6,7 @@
 // Y en haut : point SketchUp = (X, −Z, Y)). Pur.
 import type { ModuleTopo, P2, Topology } from '../../loading/topology/types';
 import type { Cap, JunctionClass, ViewboxBuild } from './presets';
-import { STACK_FILL, roofLevels, stackBandFaces, stackLevels, wallInnerFace } from './presets';
+import { STACK_FILL, floorInsBottom, roofChannelInsBottom, roofInsBottom, roofLevels, stackBandFaces, stackLevels, wallInnerFace } from './presets';
 import type { LocationResult } from './study';
 import { capCodes } from './caps';
 
@@ -102,10 +102,10 @@ function capRects(cls: JunctionClass, cap: Cap, b: ViewboxBuild): Array<[number,
     if (isOut) out.push([0, 0, ov, t], [0, 0, t, ov]);
   } else if (cls === 'roof-edge') {
     // coupe : x vers l'intérieur depuis la face extérieure de la rive, y vers le haut depuis le bas de la rive
-    const insBottom = b.roof.flush ? h - b.roof.ins.t : h - tf - b.roof.ins.t;
+    const insBottom = roofInsBottom(b, h);
     const roofTop = roofLevels(b, h).roofTop;
     if (isIn) {
-      out.push([tw, tf, w, h - tf - b.roof.ins.t]);
+      out.push([tw, tf, w, roofChannelInsBottom(b, h)]);
       if (t > 0) out.push([w, 0, inner + t, insBottom], [inner, -ov, inner + t, 0]);
     }
     if (isOut) out.push([-t, -ov, 0, roofTop]);
@@ -114,14 +114,14 @@ function capRects(cls: JunctionClass, cap: Cap, b: ViewboxBuild): Array<[number,
     if (isOut) out.push([-t, -ov, 0, h + ov]);
   } else if (cls === 'roof-junction') {
     // coupe : x en travers de la jonction (0 = joint entre les deux rives), y vers le haut depuis le bas des rives
-    const insBot = h - tf - b.roof.ins.t;
+    const insBot = roofChannelInsBottom(b, h);
     if (isIn) out.push([-g - w, tf, -g - tw, insBot], [g + tw, tf, g + w, insBot]);
   } else if (cls === 'stack-edge') {
     // coupe : x vers l'intérieur depuis la façade, y vers le haut depuis le bas de la rive de toiture de la box du bas
     const L = stackLevels(b);
     if (isIn) {
-      out.push([tw, tf, w, h - tf - b.roof.ins.t], [tw, L.yU + tf, w, L.topU - tf]);
-      if (L.gap > 0) out.push([0, L.roofTop, STACK_FILL, L.yU], [w, L.yU, STACK_FILL, L.topU - b.floor.ins.t]);
+      out.push([tw, tf, w, roofChannelInsBottom(b, h)], [tw, L.yU + tf, w, L.topU - tf]);
+      if (L.gap > 0) out.push([0, L.roofTop, STACK_FILL, L.yU], [w, L.yU, STACK_FILL, floorInsBottom(b, L.topU)]);
       if (t > 0) out.push([w, 0, inner + t, L.insBottom], [inner, -ov, inner + t, 0]);
     }
     // devant l'isolant extérieur de la jonction quand le vide est réisolé par l'extérieur

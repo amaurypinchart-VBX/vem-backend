@@ -22,7 +22,7 @@ import type { ThermalLibraryState } from './useThermalLibrary';
 import type { LeverResult, Plan } from '../../thermal/core/levers';
 import { applyLever, wallsEverywhere } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
-import { BUILD_VIEWBOX, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, upgradeBuild } from '../../thermal/core/presets';
+import { BUILD_BERNE_A, BUILD_VIEWBOX, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, upgradeBuild } from '../../thermal/core/presets';
 import type { AutoCapsResult } from '../../thermal/core/caps';
 import type { MouldRescue } from '../../thermal/core/levers';
 import { capAllowed, capKeyOf, capText, capVariants, setClassCap } from '../../thermal/core/caps';
@@ -993,8 +993,16 @@ function BuildCard({
       <div className="card-head">
         <h2>Parois</h2>
         <div style={{ flex: 1 }} />
-        <button className="btn small" onClick={() => setB(() => BUILD_VIEWBOX)} title="Construction décrite le 30.11.2026">
+        <button className="btn small" onClick={() => setB(() => BUILD_VIEWBOX)} title="Construction décrite le 30.11.2026" data-testid="build-viewbox">
           ↺ Viewbox standard
+        </button>
+        <button
+          className="btn small"
+          onClick={() => setB(() => BUILD_BERNE_A)}
+          title="Rives C 163 × 80 × 4, panneau de toiture 45 et plaque de plancher posés entre les rives (seul l’EPDM couvre l’acier des rives) — mesuré dans le DAE de Berne le 02.12.2026"
+          data-testid="build-permabox"
+        >
+          Permabox (Berne)
         </button>
       </div>
       <div className="card-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14 }}>
@@ -1107,7 +1115,9 @@ function BuildCard({
         <RoofEditor b={b} setB={setB} lib={wlib} U={result?.U.roof} field={result?.fields?.find((f) => f.element === 'roof')} />
         <FloorEditor b={b} setB={setB} lib={wlib} U={result?.U.floor} field={result?.fields?.find((f) => f.element === 'floor')} />
         <div className="hint" style={{ gridColumn: '1 / -1' }}>
-          Rives {b.rim.name}, poteaux {b.post.b} × {b.post.b} × {b.post.t} vides, {b.postJoint.name.toLowerCase()} entre les poteaux de deux box. Source : {b.source.ref}.
+          Rives {b.rim.name}, poteaux {b.post.b} × {b.post.b} × {b.post.t} vides, {b.postJoint.name.toLowerCase()} entre les poteaux de deux box
+          {b.roof.inRim ? ', panneau de toiture posé entre les rives (seule la membrane couvre les rives)' : ''}
+          {b.floor.inRim ? ', plaque de plancher posée entre les rives (revêtement au niveau du haut des rives)' : ''}. Source : {b.source.ref}.
         </div>
       </div>
     </div>

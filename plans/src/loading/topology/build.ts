@@ -212,6 +212,51 @@ function elementKind(n: NodeInfo, c: CatalogueItem | undefined): { kind: Element
   return null;
 }
 
+/**
+ * Portes dessinées en plusieurs objets frères (modèle de Berne : « PE - Entrée principale - dormant G », « … - traverse »,
+ * « … - vantail 1 » ; SketchUp écrit « - » en « ___ » dans le .dae) : les objets de même parent et de même nom avant
+ * le dernier « ___ » forment une seule porte quand l'un d'eux est une porte (catégorie PORTE*, ou DOOR / PORTE /
+ * VANTAIL / DEUR / TÜR dans son nom ou sa définition), sauf si le nom commun parle d'une fenêtre. Une seule ligne de
+ * façade par porte, largeur et hauteur = l'ensemble des pièces ; deux vantaux numérotés ou plus = porte double.
+ */
+const DOOR_WORD = /(^|[^A-Z])(DOOR|PORTE|VANTAIL|DEUR|TUER)([^A-Z]|$)/;
+const WINDOW_WORD = /(^|[^A-Z])(FENETRE|WINDOW|FENSTER|RAAM)/;
+const LEAF_NUMBERED = /(^|[^A-Z])VANTAIL[_ -]?\d/;
+interface DoorAssembly {
+  ids: string[];
+  bbox: number[];
+  porte: NonNullable<FacadeElement['porte']>;
+}
+export function doorAssemblies(items: readonly NodeInfo[]): Map<string, DoorAssembly> {
+  const groups = new Map<string, NodeInfo[]>();
+  for (const n of items) {
+    const i = n.name.lastIndexOf('___');
+    if (i <= 0 || !n.bboxMm) continue;
+    const key = `${n.parentId}|${n.name.slice(0, i)}`;
+    groups.set(key, [...(groups.get(key) ?? []), n]);
+  }
+  const out = new Map<string, DoorAssembly>();
+  for (const [key, ns] of groups) {
+    if (ns.length < 2) continue;
+    const base = key.slice(key.indexOf('|') + 1).toUpperCase();
+    if (WINDOW_WORD.test(base)) continue;
+    const up = (n: NodeInfo) => `${n.name} ${n.definition ?? ''} ${n.sourceName ?? ''}`.toUpperCase();
+    const cat = (n: NodeInfo) => (n.category ?? '').toUpperCase();
+    if (!ns.some((n) => cat(n).startsWith('PORTE') || DOOR_WORD.test(up(n)))) continue;
+    if (ns.some((n) => n.category && !cat(n).startsWith('PORTE'))) continue;
+    const b = ns.map((n) => n.bboxMm!);
+    const bbox = [0, 1, 2].map((k) => Math.min(...b.map((x) => x[k]))).concat([3, 4, 5].map((k) => Math.max(...b.map((x) => x[k]))));
+    const porte = ns.some((n) => cat(n) === 'PORTE-COULISSANTE' || /COULISS|SLID/.test(up(n)))
+      ? 'coulissante'
+      : ns.some((n) => cat(n) === 'PORTE-DOUBLE') || ns.filter((n) => LEAF_NUMBERED.test(n.name.toUpperCase())).length >= 2
+        ? 'double'
+        : 'simple';
+    const a: DoorAssembly = { ids: ns.map((n) => n.id), bbox, porte };
+    for (const n of ns) out.set(n.id, a);
+  }
+  return out;
+}
+
 function bboxCorners(b: readonly number[]): Vec3[] {
   return [
     [b[0], (b[1] + b[4]) / 2, b[2]],
@@ -551,25 +596,38 @@ export function buildTopology(input: BuildInput): Topology {
   const geoById = new Map(geos.map((g) => [g.id, g]));
   const excludedEarly = new Set([...products.mirrorIds, ...products.ignored, ...products.boxParts]);
   const unplaced: string[] = [];
-  for (const n of items) {
-    if (excludedEarly.has(n.id) || !n.bboxMm) continue;
-    const article = products.articleOf.get(n.id);
-    const cat = article ? catalogue.get(article) : undefined;
-    const k = elementKind(n, cat);
-    if (!k) continue;
-    const candidates = n.moduleId && geoById.has(n.moduleId) ? [geoById.get(n.moduleId)!] : geos;
+  const doors = doorAssemblies(items.filter((n) => !excludedEarly.has(n.id)));
+  const place = (n: NodeInfo, candidates: Geo[]) => {
     let placed: ReturnType<typeof placeElement> = null;
     for (const g of candidates) {
       const p = placeElement(g, sidesOfModule(g.id), n, o);
       if (p && (!placed || p.distance < placed.distance)) placed = p;
     }
+    return placed;
+  };
+  for (const item of items) {
+    if (excludedEarly.has(item.id) || !item.bboxMm) continue;
+    const door = doors.get(item.id);
+    if (door && door.ids[0] !== item.id) continue;
+    const n: NodeInfo = door ? { ...item, bboxMm: door.bbox as NodeInfo['bboxMm'] } : item;
+    const article = products.articleOf.get(n.id);
+    const cat = article ? catalogue.get(article) : undefined;
+    const k = door ? { kind: 'porte' as const, porte: door.porte } : elementKind(n, cat);
+    if (!k) continue;
+    const own = n.moduleId ? geoById.get(n.moduleId) : undefined;
+    // rattaché à sa box d'abord ; s'il n'y trouve pas de côté (un grand groupe rattaché par sa position à une seule
+    // box), le côté le plus proche des box du même niveau
+    const b = n.bboxMm!;
+    let placed = place(n, own ? [own] : geos);
+    if (!placed && own && n.assignment !== 'hierarchy') placed = place(n, geos.filter((g) => g !== own && b[4] > g.y[0] && b[1] < g.y[1]));
     if (!placed) {
-      unplaced.push(n.id);
+      unplaced.push(...(door?.ids ?? [n.id]));
       continue;
     }
     const len = placed.end - placed.start;
     placed.side.elements.push({
       nodeId: n.id,
+      ...(door ? { nodeIds: door.ids } : {}),
       article,
       category: n.category,
       kind: k.kind,

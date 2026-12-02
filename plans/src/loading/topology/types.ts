@@ -31,6 +31,8 @@ export type ElementKind = 'vitre' | 'mur' | 'porte';
 
 export interface FacadeElement {
   nodeId: string;
+  /** porte dessinée en plusieurs objets (dormants, traverse, vantaux) : toutes ses pièces, `nodeId` = la première */
+  nodeIds?: string[];
   article?: string;
   category: string | null;
   kind: ElementKind;

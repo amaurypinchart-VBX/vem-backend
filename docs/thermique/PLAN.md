@@ -113,24 +113,39 @@ Exemple (rangée de 14 box + 6 box tournées, comme le cœur de Berne, sans port
 6. Membranes minces (pare-vapeur, pare-pluie) : résistance négligée (prudent).
 7. Seuil « limite » : moins de 5 % de marge sur l'objectif.
 
-## Berne — comparaison au pré-calcul (mêmes matériaux que l'annexe A)
+## Berne — modèle réel et comparaison au pré-calcul (02.12.2026)
 
-Le dossier `docs/thermique/precalcul_berne/` (scripts Python, figure) et le modèle `Permabox_installation_BERN.dae` **ne sont pas encore dans le repo** : les détails Viewbox ont été redessinés d'après les mesures et hypothèses de la spec. Valeurs VEM (maillage par défaut) :
+Le DAE `Permabox_installation_BERN.dae` est arrivé (dans `test-models/`, non versionné ; test `plans/tests/thermal/real-berne.test.ts`, ignoré sans le fichier, `BERNE_LOG=1` pour le détail). Les scripts du pré-calcul (`docs/thermique/precalcul_berne/`) ne sont toujours pas dans le repo.
 
-| Détail | VEM | Pré-calcul | Écart |
+**Enveloppe lue dans le DAE** (identique à l'analyse de la spec § 3.1) : 22 box, emprise 324,9 m², contour 97,64 m, 7 angles sortants, 3 rentrants, 18 jonctions de box en façade (le bout d'une jonction qui tombe dans un angle rentrant n'est plus compté en plus de l'angle), murs 289,8 m², 11 portes extérieures / 16 vantaux / 32,3 m² (spec : « ≈ 32 m² » ; elle disait 12 portes), 77,8 m de pose de portes (pré-calcul 74,7).
+
+Ce qu'il a fallu corriger pour y arriver :
+- **Portes dessinées en pièces** (« PE - Entrée principale - dormant G / dormant D / traverse / vantail 1 », écrit `PE___Entree_principale___vantail_1` dans le .dae) : la topologie (`loading/topology/build.ts` `doorAssemblies`) regroupe les objets frères de même nom avant le dernier « ___ » en **une seule porte** dès que l'un d'eux est une porte (catégorie PORTE*, ou DOOR / PORTE / VANTAIL / DEUR / TÜR dans le nom ou la définition), pas si le nom parle d'une fenêtre ; deux vantaux numérotés = porte double ; `FacadeElement.nodeIds` = toutes les pièces, hauteur = l'ensemble.
+- **Tout le groupe d'aménagement est rattaché à une seule box** (AUTO-09) : un élément rattaché par sa position qui ne tombe sur aucun côté de sa box est placé sur le côté le plus proche des autres box du même niveau.
+- **Portes intérieures** (vestiaires, WC, douches, bureau) : une porte ou un vitrage dont plus de la moitié est contre une autre box n'est pas compté ni dessiné dans les façades.
+
+**Géométrie mesurée dans le DAE** (coupes à travers le modèle) et appliquée à la construction « Permabox (Berne) » (`BUILD_BERNE_A`, bouton dans l'étape Parois) :
+- jonction de box : deux poteaux 100 × 100 × 5 **en contact** (pas de mousse), panneaux QuadCore à 2 et 12 mm des poteaux — l'hypothèse de joint ne change ψ que de 2 % (1,10 – 1,12) ;
+- **toiture** : panneau de 45 **entre les rives, à fleur du haut des rives** (seul l'EPDM couvre l'acier des rives), traverses C 60 × 90 et panneau de 60 descendus d'autant, le panneau de 60 entre dans le canal de la rive ⇒ option `roof.inRim` ;
+- **plancher** : plaque 2 × 18 **entre les rives de plancher**, revêtement au niveau du haut des rives, laine dans le canal ⇒ option `floor.inRim`.
+
+| Détail (matériaux de l'annexe A) | VEM | Pré-calcul | Écart |
 |---|---|---|---|
-| Mur QuadCore 100 par couches | U 0,176 | 0,175 | ✅ < 1 % |
-| Plancher sans solives | U 0,291 | 0,291 | ✅ |
-| Plancher avec solives tube 100 × 50 × 3 / 1 050 | U 0,428 ; fRsi 0,79 | 0,430 ; 0,79 | ✅ |
-| Rive haute, canal rempli d'isolant | ψe 0,275 ; fRsi 0,105 | 0,27 ; 0,10 | ✅ |
-| Rive haute, canal ouvert sur le plénum | ψe 1,196 ; fRsi 0,26 | 1,06 ; 0,23 | +13 % |
-| Jonction de 2 box (2 poteaux 100 × 100 × 5) | ψ 1,124 ; fRsi 0,28 | 0,73 ; 0,48 | +54 % |
-| … + 40 mm PIR extérieur sur les poteaux | ψ 0,743 | 0,21 | ✗ |
-| Rive basse C 163 × 80 | ψe −0,029 ; fRsi 0,91 | 0,06 ; 0,70 | ✗ |
-| Angle sortant | ψe 0,019 | 0,05 | petit en valeur absolue |
-| Toiture 60 + 45 + EPDM sans / avec traverses | U 0,207 / 0,323 | 0,199 / 0,228 | +4 % / +42 % |
+| Mur QuadCore 100 | U 0,176 | 0,175 | ✅ |
+| Plancher avec solives | U 0,428 ; fRsi 0,79 | 0,430 ; 0,79 | ✅ |
+| Rive haute, canal ouvert sur le plénum | ψ 0,999 ; fRsi 0,23 | 1,06 ; 0,23 | ✅ −6 % |
+| Rive haute, canal rempli | ψ 0,27 ; fRsi 0,10 | 0,27 ; 0,10 | ✅ |
+| Rive basse (plaque entre les rives) | ψ 0,044 ; fRsi 0,61 | 0,06 ; 0,70 | ✅ (1 W/K sur l'ouvrage) |
+| Jonction de 2 box (poteaux en contact) | ψ 1,12 ; fRsi 0,28 | 0,73 ; 0,48 | ✗ +54 % |
+| Toiture avec traverses C 60 × 90 / 1 000 | U 0,323 | 0,228 | ✗ +42 % |
+| Jonction de toiture entre box (2 rives sous l'EPDM seul) | ψ 1,10 | non compté | — |
+| Jonction de plancher entre box | ψ 0,60 | non compté | — |
 
-Causes probables (géométrie fine non décrite dans la spec) : contact des peaux acier des panneaux avec les profils (toiture : la peau du panneau de 60 et celle du panneau de 45 touchent l'aile haute des traverses et étalent le flux), panneaux de façade qui touchent ou non les poteaux, ce qu'il y a entre deux poteaux (mousse 11 mm ici), largeur et position de la bande isolante, canal de la rive basse fermé ou non. Une estimation à la main de la jonction (âmes des tubes + Rsi / Rse sur 211 mm) donne ≈ 1,1 W/mK, cohérente avec VEM. **À trancher avec les scripts du pré-calcul** : dès qu'ils sont dans `docs/thermique/precalcul_berne/`, aligner la géométrie des détails (`plans/src/thermal/core/presets.ts`) et durcir le test « Berne » à ± 10 %.
+Bilan sur le modèle réel avec les hypothèses du pré-calcul (portes U 2,0, ψ de pose 0,15) : sur le périmètre que le pré-calcul a calculé, plancher 139,4 / 139,7, murs 52,2 / 49,8, portes 64,7 / 64,0, pose 11,7 / 11,2, rive haute 97,6 / 103,3, rive basse 4,3 / 5,5 W/K = ± 10 % ; restent la toiture (105 / 74) et les jonctions de poteaux (67 / 43). En plus, VEM compte ce que le pré-calcul laissait de côté : **jonctions de toiture 149 W/K**, jonctions de plancher 82 W/K, angles rentrants 7 W/K. Total H 780 W/K, U moyen ≈ 0,80 W/m²K (pré-calcul 491,6 W/K, 0,51).
+
+Pourquoi VEM reste plus haut sur les poteaux et la toiture (vérification à la main) : deux tubes acier 100 × 100 qui traversent tout le mur ne sont limités que par les résistances de surface (Rsi 0,13 et Rse 0,04 sur 200 mm) et l'étalement dans les peaux des panneaux ⇒ ≈ 1,0 – 1,1 W/mK ; une traverse C 90 tous les mètres, dont l'aile haute touche la peau acier du panneau de 45 (seul isolant continu), ajoute ≈ 0,1 – 0,2 W/m²K. Les valeurs du pré-calcul (0,73 et + 0,03) demandent une résistance qui n'est pas dans le dessin (contact, lame d'air…) : à revoir avec ses scripts.
+
+**Bug corrigé au passage** : dans la jonction de toiture, l'isolant entre gîtes dépassait le panneau de 5,5 mm (la moitié du joint) au bord de la coupe ; la lame d'air sous le panneau s'ouvrait sur l'air extérieur et court-circuitait le panneau (ψ 1,41 au lieu de 0,13 pour un panneau posé sur les rives — impossible, le panneau seul laisse passer au plus 0,64). Même correction pour la jonction de plancher. Test « aucune fuite d'air extérieur au bord de la coupe » dans `fv2d.test.ts`.
 
 ## Coupes : où est l'intérieur, où est l'extérieur (01.12.2026)
 
@@ -179,7 +194,7 @@ Ses réponses : plancher **1 ou 2 multiplex** selon les cas, **posés directemen
 
 ## Ce qu'il manque pour la suite
 
-- Les fichiers `docs/thermique/precalcul_berne/` et le modèle de Berne (`test-models/Permabox_installation_BERN.dae`).
+- Les fichiers `docs/thermique/precalcul_berne/` (le modèle de Berne est arrivé le 02.12.2026, dans `test-models/`, non versionné).
 - Les valeurs de référence d'EN ISO 10211 annexe C (cas 1 et 2 en 2D, 3 et 4 en 3D), saisies depuis la norme (jamais de mémoire).
 - Les fiches techniques / DoP des produits réellement achetés (QuadCore exact, panneaux de toiture, portes, Nidaplast).
 - Le texte de l'exigence de Berne et les tableaux MuKEn / ordonnance bernoise / SIA 380/1 avec leur source.
@@ -189,7 +204,8 @@ Ses réponses : plancher **1 ou 2 multiplex** selon les cas, **posés directemen
 - Section et épaisseur des solives de plancher (60 × 80 ou 60 × 100, paroi ?), ce qu'il y a sous le plancher (plinthe ouverte / fermée), section exacte des gîtes de toiture.
 - Le plénum au-dessus du plafond suspendu est-il chauffé ? (la rive haute en dépend).
 - Géométrie de l'angle rentrant (quelle box porte le poteau).
-- Le pré-calcul Python de Berne et le DAE, pour caler les détails.
+- Le pré-calcul Python de Berne, pour trancher les deux écarts restants (jonction de poteaux, toiture avec traverses).
+- **Viewbox standard : le panneau de toiture de 45 passe-t-il par-dessus les rives, ou entre les rives comme sur la Permabox de Berne ?** Même question pour la plaque de plancher. Ça change tout pour la jonction de toiture entre box : ψ ≈ 0,16 W/mK par-dessus, ≈ 1,1 entre les rives (seul l'EPDM couvre l'acier), soit ≈ 140 W/K sur une rangée comme Berne. La construction « Viewbox standard » suppose aujourd'hui « par-dessus ».
 - Valeurs de la norme EN ISO 10211 annexe C (validation).
 
 ## Questions posées le 30.11.2026 (spec § 18)

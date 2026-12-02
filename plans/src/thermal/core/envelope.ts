@@ -5,7 +5,7 @@
 // Une box chauffée contre une box chauffée : pas de perte (spec § 7.1). Pur, plan = (x, z) monde en mm.
 import '../../core/clipperFix';
 import { Clipper, FillRule, Paths64 } from 'clipper2-js';
-import type { Topology } from '../../loading/topology/types';
+import type { FacadeElement, Topology } from '../../loading/topology/types';
 import type { JunctionClass } from './presets';
 
 type P2 = [number, number];
@@ -255,6 +255,54 @@ function corners(loop: P2[], hole: boolean): Array<{ at: P2; kind: 'out' | 'in' 
 /** Un vitrage plus bas que ça (fraction de la hauteur de la box) est une fenêtre dans un mur. */
 export const FULL_GLAZING = 0.85;
 
+/** parties d'un côté de box contre une autre box (mm le long du côté, depuis a) */
+function againstBoxIntervals(
+  side: Pick<Topology['sides'][number], 'a' | 'b' | 'length' | 'junctionIds'>,
+  junctions: ReadonlyMap<string, Pick<Topology['junctions'][number], 'segment'>>,
+): Array<[number, number]> {
+  const L = side.length;
+  const u: P2 = [(side.b[0] - side.a[0]) / (L || 1), (side.b[1] - side.a[1]) / (L || 1)];
+  const along = (p: P2) => (p[0] - side.a[0]) * u[0] + (p[1] - side.a[1]) * u[1];
+  const out: Array<[number, number]> = [];
+  for (const jid of side.junctionIds) {
+    const j = junctions.get(jid);
+    if (!j) continue;
+    const a = along(j.segment[0]);
+    const b = along(j.segment[1]);
+    out.push([Math.max(0, Math.min(a, b)), Math.min(L, Math.max(a, b))]);
+  }
+  return out;
+}
+/** une porte / un vitrage dont plus de la moitié est contre une autre box est intérieur (porte vers la box voisine) */
+function mostlyAgainstBox(start: number, end: number, against: ReadonlyArray<[number, number]>): boolean {
+  const w = end - start;
+  if (w <= 0) return false;
+  let c = 0;
+  for (const [a, b] of against) c += Math.max(0, Math.min(end, b) - Math.max(start, a));
+  return c > 0.5 * w;
+}
+
+/** étendue en hauteur d'un élément de façade : toutes ses pièces (porte en dormants + traverse + vantaux) */
+function elementSpanOf(
+  e: Pick<FacadeElement, 'nodeId' | 'nodeIds'>,
+  elementSpan?: (nodeId: string) => [number, number] | undefined,
+): [number, number] | undefined {
+  const ids = e.nodeIds?.length ? e.nodeIds : [e.nodeId];
+  const sps = ids.map((id) => elementSpan?.(id)).filter((x): x is [number, number] => !!x);
+  return sps.length ? [Math.min(...sps.map((x) => x[0])), Math.max(...sps.map((x) => x[1]))] : undefined;
+}
+/** hauteur d'un élément : celle de sa pièce, ou de l'ensemble de ses pièces */
+function elementHeightOf(
+  e: Pick<FacadeElement, 'nodeId' | 'nodeIds'>,
+  opts: { elementSpan?: (nodeId: string) => [number, number] | undefined; elementHeight?: (nodeId: string) => number | undefined },
+): number | undefined {
+  if ((e.nodeIds?.length ?? 0) > 1) {
+    const sp = elementSpanOf(e, opts.elementSpan);
+    if (sp) return sp[1] - sp[0];
+  }
+  return opts.elementHeight?.(e.nodeId);
+}
+
 /**
  * Découpe d'un côté de box en parties (dessin des façades) : contre une box, puis portes, vitrages / fenêtres, murs,
  * et le reste « ouvert ». Les parties ne se chevauchent pas (porte > fenêtre / vitre > mur > box > ouvert ; un vitrage
@@ -299,13 +347,16 @@ export function facadeParts(
     const eh = opts.elementHeight?.(nodeId);
     return [0, Math.min(h, eh ?? h)];
   };
-  const els = side.elements.map((e) => ({ e, i: clampI(e.start, e.end) })).filter((x) => x.i[1] - x.i[0] > 20);
+  const against = againstBoxIntervals(side, junctions);
+  const els = side.elements
+    .map((e) => ({ e, i: clampI(e.start, e.end) }))
+    .filter((x) => x.i[1] - x.i[0] > 20 && (x.e.kind === 'mur' || !mostlyAgainstBox(x.i[0], x.i[1], against)));
   const walls = els.filter((x) => x.e.kind === 'mur');
   const onWall = (i: [number, number]) => walls.some((w) => Math.min(w.i[1], i[1]) - Math.max(w.i[0], i[0]) > 0.5 * (i[1] - i[0]));
   // portes
   for (const { e, i } of els.filter((x) => x.e.kind === 'porte')) {
-    const sp = opts.elementSpan?.(e.nodeId);
-    const z1 = sp ? Math.min(h, sp[1] - module.y[0]) : Math.min(h, opts.elementHeight?.(e.nodeId) ?? opts.defaultDoorHeight ?? DOOR_H);
+    const sp = elementSpanOf(e, opts.elementSpan);
+    const z1 = sp ? Math.min(h, sp[1] - module.y[0]) : Math.min(h, elementHeightOf(e, opts) ?? opts.defaultDoorHeight ?? DOOR_H);
     put(i[0], i[1], { kind: 'porte', z0: 0, z1, nodeId: e.nodeId });
   }
   // vitrages : toute hauteur, ou fenêtre dans un mur
@@ -385,10 +436,11 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
     openLen.set(s.id, open);
     let openings = 0;
     if (open > 1) {
+      const against = againstBoxIntervals(s, junction);
       for (const e of s.elements) {
-        if (e.kind === 'mur') continue;
+        if (e.kind === 'mur' || mostlyAgainstBox(e.start, e.end, against)) continue;
         const w = Math.max(0, e.end - e.start);
-        const eh = opts.elementHeight?.(e.nodeId);
+        const eh = elementHeightOf(e, opts);
         const hh = Math.min(h, eh ?? opts.defaultDoorHeight ?? DOOR_H);
         const area = (w * hh) / 1e6;
         openings += area;
