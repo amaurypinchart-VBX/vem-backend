@@ -36,6 +36,8 @@ export interface VapourLayer {
   key?: string;
   /** μ ou sd à vérifier (valeur typique / de la norme non relue) */
   suggested?: boolean;
+  /** frein-vapeur hygrovariable : sd selon l'humidité de la couche (T14, voir `core/hygro.ts`) */
+  sdCurve?: Array<{ rh: number; sd: number }>;
 }
 
 export interface GlaserConditions {
@@ -241,11 +243,19 @@ export interface GlaserMonthly {
  * Glaser mois par mois (EN ISO 13788 § 7) : départ au premier mois qui condense après un mois sans condensation ; un
  * plan mouillé reste à psat (la ligne passe par lui) jusqu'à ce que son eau soit évaporée ; accumulation ≥ 0.
  */
-export function glaserMonthly(layers: VapourLayer[], rs: { rsi: number; rse: number }, months: MonthCondition[]): GlaserMonthly {
-  const { list, missing } = interfaces(layers);
+export function glaserMonthly(
+  layers: VapourLayer[],
+  rs: { rsi: number; rse: number },
+  months: MonthCondition[],
+  /** couches du mois (frein-vapeur hygrovariable : sd du mois) ; mêmes couches et épaisseurs, seuls les sd changent */
+  layersOf?: (month: number) => VapourLayer[],
+): GlaserMonthly {
+  const { list: list0, missing } = interfaces(layers);
+  const listOf = (mi: number) => (layersOf ? interfaces(layersOf(mi)).list : list0);
+  const list = list0;
   const empty: GlaserMonthly = { none: true, start: 0, months: [], max: 0, maxPlane: '', maxMonth: 0, dries: true, left: 0, missing };
   if (missing.length || months.length !== 12 || !layers.length) return { ...empty, none: !missing.length && months.length === 12 };
-  const condenses = months.map((m) => glaser(layers, { ...m, ...rs }).planes.length > 0);
+  const condenses = months.map((m, mi) => glaser(layersOf ? layersOf(mi) : layers, { ...m, ...rs }).planes.length > 0);
   if (!condenses.some(Boolean)) return empty;
   let start = condenses.findIndex((c, i) => c && !condenses[(i + 11) % 12]);
   if (start < 0) start = 0;
@@ -259,7 +269,7 @@ export function glaserMonthly(layers: VapourLayer[], rs: { rsi: number; rse: num
   for (let n = 0; n < 12; n++) {
     const mi = (start + n) % 12;
     const m = months[mi];
-    const pts = profile(list, { ...m, ...rs });
+    const pts = profile(listOf(mi), { ...m, ...rs });
     const last = pts.length - 1;
     const pi = m.phiI * psat(m.thetaI);
     const pe = m.phiE * psat(m.thetaE);

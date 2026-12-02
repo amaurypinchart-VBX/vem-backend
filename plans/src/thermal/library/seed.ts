@@ -4,13 +4,15 @@ import type { ThermalSeed } from './merge';
 import { mergeThermal } from './merge';
 import { MATERIALS } from './materials.data';
 import { PRODUCTS } from './products.data';
+import { ACCESSORIES } from './accessories.data';
+import { SYSTEM_CONSTRUCTIONS, SYSTEM_MATERIALS } from './systems.data';
 import { CONSTRUCTIONS } from './constructions';
 import { viewboxPresets } from '../core/presets';
 
 export const THERMAL_SEED: ThermalSeed = {
-  materials: MATERIALS,
-  products: PRODUCTS,
-  constructions: CONSTRUCTIONS,
+  materials: [...MATERIALS, ...SYSTEM_MATERIALS],
+  products: [...PRODUCTS, ...ACCESSORIES],
+  constructions: [...CONSTRUCTIONS, ...SYSTEM_CONSTRUCTIONS],
   details: viewboxPresets(),
 };
 

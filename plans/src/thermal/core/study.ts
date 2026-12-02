@@ -20,6 +20,8 @@ import type { ElementResult, PointElement } from './pointElements';
 import { computeElement, elementCount } from './pointElements';
 import type { Climate, ZoneSetting } from './zones';
 import { DEFAULT_CLIMATE, fRsiMin, zoneConditions } from './zones';
+import type { LayerSheet, MontageRow, MontageSettings, UnderfloorSetting } from './layerSheet';
+import { layerSheet, montageRows } from './layerSheet';
 import type { VapourCheck } from './vapour';
 import { vapourChecks, vapourElements } from './vapour';
 
@@ -115,6 +117,14 @@ export interface ThermalStudySettings {
   stackBand?: number;
   /** sd (m) saisis dans l'étude pour les couches sans μ / sd (pare-vapeur, pare-pluie…), par clé de matériau / produit */
   vapourSd?: Record<string, number>;
+  /** dessous du plancher (T14) : à l'air libre, plinthe fermée avec ouvertures (EN ISO 13370), fermé ; sol humide */
+  underfloor?: UnderfloorSetting;
+  /** mise en œuvre (T14) : plaques, produits choisis pour les joints (Soudal, Würth…) */
+  montage?: MontageSettings;
+  /**
+   * joints du PIR alu de la toiture scotchés (A. Pinchart 01.12.2026 : « oui ») — absent = oui ; false = non confirmé
+   */
+  roofJointsTaped?: boolean;
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
   caps: Partial<Record<JunctionClass, Cap | null>>;
   /**
@@ -311,6 +321,12 @@ export interface StudyResult {
   vapour?: VapourCheck[];
   /** moisissure / condensation de surface en partie courante (au droit des gîtes, solives, montants) */
   fields?: FieldCheck[];
+  /** fiche des couches de chaque paroi (T14) : rôles, pare-vapeur conseillé, séchage, montage */
+  sheets?: LayerSheet[];
+  /** mètres de joints à fermer et produits (T14) */
+  montage?: MontageRow[];
+  /** humidité calculée des box (occupation, ventilation, chauffage) */
+  moisture?: Array<{ id: string; rh: number; G: number; Q: number; alerts: string[] }>;
 }
 
 export const BRIDGE_LABEL: Record<BridgeClass, string> = {
@@ -676,7 +692,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   }
 
   // ─── condensation dans les parois (Glaser) : local le plus humide, conditions de calcul (+ mois par mois) ───
-  const heatedRooms = [...new Set(env.surfaces.map((x) => x.moduleId))].filter((id) => settings.zones[id]?.heated !== false).map((id) => zoneConditions(settings.zones[id]));
+  const heatedRooms = [...new Set(env.surfaces.map((x) => x.moduleId))].filter((id) => settings.zones[id]?.heated !== false).map((id) => zoneConditions(settings.zones[id], settings.climate));
   const vapour = vapourChecks(vapourElements({ construction: wc }, build, lib, settings.vapourSd ?? {}), heatedRooms.length ? heatedRooms : [zoneConditions(undefined)], settings.climate);
   for (const v of vapour) {
     const nm = v.element === 'wall' ? 'les murs' : v.element === 'roof' ? 'la toiture' : 'le plancher';
@@ -684,7 +700,8 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     else if (v.monthly && !v.monthly.none && !v.monthly.dries) toVerify.push(`condensation dans ${nm} qui ne sèche pas en un an (${num(v.monthly.left, 0)} g/m² restent ${v.monthly.maxPlane})`);
     else if (!v.monthly && v.result.planes.length) toVerify.push(`condensation possible dans ${nm} (${v.result.planes[0].name}) aux conditions de calcul, ${num(v.result.perDay, 1)} g/m² par jour : à vérifier mois par mois avec le climat du lieu`);
     // isolant compté étanche par ses parements aluminium : seulement si les joints sont fermés
-    for (const l of v.layers) if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') toVerify.push(`${nm} : « ${l.name} » compté étanche à la vapeur (parements aluminium) — joints entre plaques et le long des gîtes à fermer au ruban aluminium`);
+    if (settings.roofJointsTaped === false)
+      for (const l of v.layers) if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') toVerify.push(`${nm} : « ${l.name} » compté étanche à la vapeur (parements aluminium) — joints entre plaques et le long des gîtes à fermer au ruban aluminium`);
     if (v.result.planes.length) {
       const pl = v.result.planes[0];
       const pt = v.result.points[pl.index];
@@ -697,6 +714,32 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
         result: v.result.perDay,
       });
     }
+  }
+
+  // ─── fiche des couches (T14) : pare-vapeur conseillé, séchage, montage ; humidité calculée des box ───
+  const monthsOk = settings.climate.months?.length === 12 && settings.climate.months.every((m) => Number.isFinite(m?.theta) && Number.isFinite(m?.rh));
+  const sheets = opts.fast
+    ? undefined
+    : vapour.map((v) =>
+        layerSheet(v, {
+          lib,
+          months: monthsOk ? settings.climate.months!.map((m) => ({ thetaI: v.room.theta, phiI: v.room.rh, thetaE: m.theta, phiE: m.rh })) : undefined,
+          ventedCladding: !!wc?.layers.some((l) => (l.role === 'air' && l.air === 'ventilated') || l.role === 'cladding'),
+          underfloor: settings.underfloor,
+          roofJointsTaped: settings.roofJointsTaped !== false,
+          viewbox: build.key === 'viewbox' || build.key.startsWith('viewbox'),
+        }),
+      );
+  const montage = opts.fast ? undefined : montageRows(env, build, settings.montage ?? {}, lib);
+  const moisture = Object.entries(settings.zones)
+    .filter(([, z]) => z?.moisture && z.rh === undefined && z.heated !== false)
+    .map(([id, z]) => {
+      const c = zoneConditions(z, settings.climate);
+      return { id, rh: c.rh, G: c.moisture?.G ?? 0, Q: c.moisture?.Q ?? 0, alerts: c.moisture?.alerts ?? [] };
+    });
+  for (const m of moisture) {
+    if (m.alerts.includes('gas-heater')) toVerify.push(`${m.id} : chauffage à combustion sans évacuation — ${num(m.G, 0)} g d'eau par heure dans la box (humidité ${num(m.rh * 100, 0)} %) ; chauffer à l'électricité ou évacuer les fumées`);
+    else if (m.alerts.includes('saturated') || m.alerts.includes('no-ventilation')) toVerify.push(`${m.id} : humidité calculée ${num(m.rh * 100, 0)} % (saturation) — ventilation insuffisante pour l'occupation saisie`);
   }
 
   // ─── quantités (modèle ou saisies) ───
@@ -717,7 +760,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const heatedIds = [...new Set(env.surfaces.map((x) => x.moduleId))].filter((id) => settings.zones[id]?.heated !== false);
   const climate = settings.climate;
   const zoneCheck = (id: string) => {
-    const z = zoneConditions(settings.zones[id]);
+    const z = zoneConditions(settings.zones[id], settings.climate);
     return { id, ...z, ...fRsiMin(z.theta, z.rh, climate.thetaE, climate.thetaEMould ?? climate.thetaE) };
   };
   const zoneChecks = new Map((heatedIds.length ? heatedIds : ['']).map((id) => [id, zoneCheck(id)]));
@@ -964,6 +1007,9 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     inputKey: studyKey(env, settings),
     vapour,
     ...(fields.length ? { fields } : {}),
+    ...(sheets ? { sheets } : {}),
+    ...(montage ? { montage } : {}),
+    ...(moisture.length ? { moisture } : {}),
     ...(points ? { points, Hpoints } : {}),
     ...(elements ? { elements, Helements } : {}),
     U: { wall: Uwall, roof: Uroof, floor: Ufloor, door: Udoor, doorFrom, glazing: area('glazing') > 0 ? glazingU : undefined },

@@ -68,7 +68,16 @@ export interface ProductLayer {
   name?: string;
 }
 
-export type ProductKind = 'insulation' | 'sandwich' | 'membrane' | 'board' | 'cladding' | 'door' | 'window' | 'thermal-break' | 'other';
+export type ProductKind = 'insulation' | 'sandwich' | 'membrane' | 'board' | 'cladding' | 'door' | 'window' | 'thermal-break' | 'tape' | 'foam' | 'sealant' | 'other';
+
+/**
+ * Résistance à la vapeur variable avec l'humidité (frein-vapeur hygrovariable) : points {humidité relative 0–1, sd m}
+ * de la fiche du produit, humidité croissante (T14).
+ */
+export type SdCurve = Array<{ rh: number; sd: number }>;
+
+/** Rôle d'une membrane / d'un accessoire de mise en œuvre (T14). */
+export type AccessoryRole = 'vapour' | 'hygrovariable' | 'breather' | 'airtight-tape' | 'exterior-tape' | 'alu-tape' | 'foam' | 'sealant' | 'liquid-membrane' | 'joint-tape';
 
 /** Produit de marque (fiche technique / DoP). */
 export interface ThermalProduct {
@@ -91,6 +100,20 @@ export interface ThermalProduct {
   mu?: number;
   /** épaisseur d'air équivalente pour la diffusion (m) — membranes */
   sd?: number;
+  /** frein-vapeur hygrovariable : sd selon l'humidité (fiche) */
+  sdCurve?: SdCurve;
+  /** membranes, rubans, mousses, mastics (T14) : rôle, côté, conditionnement */
+  accessory?: {
+    role: AccessoryRole;
+    side?: 'interior' | 'exterior' | 'both';
+    /** rouleau : longueur (m) et largeur (mm) ; cartouche / aérosol : volume (ml) ; rendement (m par unité) */
+    roll?: number;
+    width?: number;
+    volume?: number;
+    yieldM?: number;
+    /** résistance aux UV (bardage à joints ouverts), texte de la fiche */
+    uv?: string;
+  };
   rho?: number;
   euroclass?: string;
   family?: MaterialFamily;

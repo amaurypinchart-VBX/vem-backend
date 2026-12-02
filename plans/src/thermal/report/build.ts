@@ -35,6 +35,8 @@ import type { GlaserPoint, VapourLayer } from '../core/glaser';
 import type { FacadeRun } from './facades';
 import { FACADE_LABELS, facadeRuns, facadesLayout, facadesSvg } from './facades';
 import { FAMILY_COLOR } from '../core/detail';
+import { KIND_NAMES, LAYERS_REPORT, MONTAGE_ROW_LABELS, sheetText } from './layersI18n';
+import type { SheetItem } from '../core/layerSheet';
 import { STACK_BAND, STACK_GAP, placedBands } from '../core/presets';
 
 
@@ -205,7 +207,7 @@ function worstRoom(modules: string[], s: ThermalStudySettings): { id: string; us
   let best: { id: string; use: string; f: number } | null = null;
   for (const id of modules) {
     if (s.zones[id]?.heated === false) continue;
-    const z = zoneConditions(s.zones[id]);
+    const z = zoneConditions(s.zones[id], s.climate);
     const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
     const v = Math.max(f.fMould, f.fDew);
     if (!best || v > best.f) best = { id, use: z.use, f: v };
@@ -324,7 +326,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   table(
     L.t.roomsCols.map((t, k) => ({ title: t, w: k === 1 ? 2.4 : 1, align: k >= 3 ? ('end' as const) : undefined })),
     inp.modules.map((m) => {
-      const z = zoneConditions(s.zones[m.id]);
+      const z = zoneConditions(s.zones[m.id], s.climate);
       const on = s.zones[m.id]?.heated !== false;
       const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
       return [m.id, L.uses[z.use], on ? L.t.heated : L.t.unheated, N(z.theta, 0), N(z.rh * 100, 0), on ? N(Math.max(f.fMould, f.fDew), 2) : '—'];
@@ -649,12 +651,12 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const vap = r.vapour ?? [];
   if (vap.length) h2('6.1', L.s.surfaceMoisture);
   para(L.t.moistureIntro);
-  const usesHere = [...new Set(heated.map((m) => zoneConditions(s.zones[m.id]).use))];
+  const usesHere = [...new Set(heated.map((m) => zoneConditions(s.zones[m.id], s.climate).use))];
   table(
     L.t.roomsMouldCols.map((t, k) => ({ title: t, w: k === 0 ? 2.2 : 1, align: k ? ('end' as const) : undefined })),
     usesHere.map((u) => {
-      const id = heated.find((m) => zoneConditions(s.zones[m.id]).use === u)!.id;
-      const z = zoneConditions(s.zones[id]);
+      const id = heated.find((m) => zoneConditions(s.zones[m.id], s.climate).use === u)!.id;
+      const z = zoneConditions(s.zones[id], s.climate);
       const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
       return [L.uses[u as keyof typeof L.uses], N(z.theta, 0), N(z.rh * 100, 0), N(thetaSiMould(z.theta, z.rh), 1), N(f.fMould, 2), N(f.fDew, 2)];
     }),
@@ -723,6 +725,47 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     for (const v of vap.filter((x) => x.result.planes.length && !x.result.missing.length))
       blocks.push({ t: 'figure', h: 46, svg: (x, y, w, h) => glaserSvg(v, { x, y, w, h }, { title: L.t.glaserElements[v.element], legend: L.t.glaserLegend, fmt: (n, d) => N(n, d) }) });
     para(L.t.glaserNote, { size: SIZE.small, color: GREY });
+  }
+
+  // ─── 6.3 couches à mettre en œuvre (T14) ───
+  if (r.sheets?.length) {
+    const LR = LAYERS_REPORT[lang];
+    h2(vap.length ? '6.3' : '6.2', LR.title);
+    para(LR.intro);
+    for (const [k, sh] of r.sheets.entries()) {
+      const vl = r.vapour?.[k]?.element === sh.element ? r.vapour[k].layers : undefined;
+      // noms des couches dans la langue du rapport (même ordre que la condensation dans les parois)
+      const names = sh.layers.map((l, i) => (vl?.[i]?.key ? nameOf(wlib, vl[i].key as string, lang) : l.name));
+      const tr = new Map(sh.layers.map((l, i) => [l.name, names[i]]));
+      const loc = (it: SheetItem): SheetItem => (it.p && typeof it.p.layer === 'string' && tr.has(it.p.layer) ? { ...it, p: { ...it.p, layer: tr.get(it.p.layer) as string } } : it);
+      para(`${L.t.glaserElements[sh.element]}`, { bold: true });
+      table(
+        LR.cols.map((t, i) => ({ title: t, w: i === 0 ? 3.4 : i === 1 ? 2.2 : i === 4 ? 1.8 : 0.8, align: i === 2 || i === 3 ? ('end' as const) : undefined })),
+        sh.layers.map((l, i) => [
+          names[i],
+          KIND_NAMES[lang][l.kind],
+          l.t >= 1 ? N(l.t, 0) : '—',
+          l.sd === undefined ? '—' : l.sd >= 1000 ? '∞' : N(l.sd, l.sd < 1 ? 2 : 1),
+          [l.airtight ? LR.airtight : '', l.vapour ? LR.vapour : ''].filter(Boolean).join(', '),
+        ]),
+      );
+      blocks.push({ t: 'bullets', items: sh.items.map((it) => `${sheetText(loc(it), lang)}${it.computed ? '' : ` ${LR.rule}`}`), size: SIZE.small });
+      if (sh.montage.length) {
+        para(LR.montage, { bold: true, size: SIZE.small });
+        blocks.push({ t: 'bullets', items: sh.montage.map((it) => sheetText(loc(it), lang)), size: SIZE.small });
+      }
+    }
+    if (r.montage?.length) {
+      para(LR.quantities, { bold: true });
+      table(
+        LR.qcols.map((t, i) => ({ title: t, w: i === 1 ? 3.2 : i === 0 ? 2.4 : i === 3 ? 2.4 : 0.9, align: i === 2 || i === 4 ? ('end' as const) : undefined })),
+        r.montage.map((row) => {
+          const p = row.product ? wlib.products.get(row.product) : undefined;
+          return [MONTAGE_ROW_LABELS[lang][row.id], lang === 'fr' ? row.detail : '', N(row.m, 1), p ? `${p.brand} — ${p.name}` : '—', row.units !== undefined ? `${row.units} ${LR.units[row.unit ?? 'roll']}` : p ? LR.toComplete : '—'];
+        }),
+      );
+    }
+    para(LR.dryingSource, { size: SIZE.small, color: GREY });
   }
 
   // ─── 7 capots ───

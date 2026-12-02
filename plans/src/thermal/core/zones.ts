@@ -3,6 +3,8 @@
 // rapports normaux, puis on change s'il faut ») : températures des catégories d'ouvrage de SIA 380/1, classes
 // d'humidité intérieure d'EN ISO 13788 annexe A — saisies sans relecture des textes, donc « à confirmer ». Pur.
 import { dewPoint } from './units';
+import type { MoistureResult, ZoneMoisture } from './moisture';
+import { indoorHumidity } from './moisture';
 
 export type UseKey = 'bureau' | 'vestiaire' | 'douche' | 'sport' | 'reunion' | 'couloir' | 'stockage' | 'technique' | 'autre';
 
@@ -39,6 +41,11 @@ export interface ZoneSetting {
   /** valeurs saisies à la place de celles de l'usage */
   theta?: number;
   rh?: number;
+  /**
+   * humidité calculée d'après l'occupation, la ventilation et les sources (T14) : remplace l'humidité de l'usage
+   * quand `rh` n'est pas saisie
+   */
+  moisture?: ZoneMoisture;
 }
 
 export interface Climate {
@@ -87,9 +94,15 @@ export const DEFAULT_CLIMATE: Climate = {
 };
 
 /** Conditions intérieures d'une box (usage + valeurs saisies). */
-export function zoneConditions(z: ZoneSetting | undefined): { theta: number; rh: number; label: string; use: UseKey } {
+export function zoneConditions(z: ZoneSetting | undefined, climate?: Pick<Climate, 'thetaE' | 'thetaEMould' | 'rhE'>): { theta: number; rh: number; label: string; use: UseKey; moisture?: MoistureResult } {
   const u = useOf(z?.use);
-  return { theta: z?.theta ?? u.theta, rh: z?.rh ?? u.rh, label: u.label, use: u.key };
+  const theta = z?.theta ?? u.theta;
+  if (z?.rh === undefined && z?.moisture && climate) {
+    // humidité du mois froid (moisissure) : l'air extérieur le plus sec en eau est aussi le plus froid
+    const m = indoorHumidity(z.moisture, theta, { theta: climate.thetaEMould ?? climate.thetaE, rh: climate.rhE });
+    return { theta, rh: m.rh, label: u.label, use: u.key, moisture: m };
+  }
+  return { theta, rh: z?.rh ?? u.rh, label: u.label, use: u.key };
 }
 
 /** Pression de vapeur saturante (Pa), formule de Magnus (EN ISO 13788 annexe E). */

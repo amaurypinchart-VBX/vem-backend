@@ -9,6 +9,7 @@ import { fRsiMin, zoneConditions } from '../core/zones';
 import { capTextIn, locationLabelIn } from './capPlan';
 import type { Lang } from './i18n';
 import { THERMAL_LABELS } from './i18n';
+import { KIND_NAMES, LAYERS_REPORT, MONTAGE_ROW_LABELS, sheetText } from './layersI18n';
 
 const STYLES: Record<string, XStyle> = {
   title: { bold: true, size: 14 },
@@ -112,11 +113,24 @@ export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: Thermal
     rows: [
       L.t.roomsCols.map(h),
       ...[...new Set(env.surfaces.map((x) => x.moduleId))].sort().map((id) => {
-        const z = zoneConditions(s.zones[id]);
+        const z = zoneConditions(s.zones[id], s.climate);
         const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
         return [c(id), c(L.uses[z.use]), c(s.zones[id]?.heated === false ? L.t.unheated : L.t.heated), c(z.theta), c(r(z.rh * 100, 0)), c(r(Math.max(f.fMould, f.fDew), 2))];
       }),
     ],
   };
-  return writeXlsx([summary, parts, bridges, locations, caps, rooms], STYLES);
+  // couches à mettre en œuvre (T14) : couches, conseils, montage, joints à fermer
+  const LR = LAYERS_REPORT[lang];
+  const layerRows: XCell[][] = [[h(L.t.glaserElements.wall.replace(/./, (x) => x) && LR.cols[0]), h(LR.cols[1]), h(LR.cols[2]), h(LR.cols[3]), h('')]];
+  for (const sh of res.sheets ?? []) {
+    layerRows.push([{ v: L.t.glaserElements[sh.element], s: 'bold' }, c(''), c(''), c(''), c('')]);
+    for (const l of sh.layers) layerRows.push([c(l.name), c(KIND_NAMES[lang][l.kind]), c(l.t >= 1 ? r(l.t, 0) : null), c(l.sd === undefined ? null : l.sd >= 1000 ? 1000 : r(l.sd, 2)), c([l.airtight ? LR.airtight : '', l.vapour ? LR.vapour : ''].filter(Boolean).join(', '))]);
+    for (const it of [...sh.items, ...sh.montage]) layerRows.push([c(`${sheetText(it, lang)}${it.computed ? '' : ` ${LR.rule}`}`), c(''), c(''), c(''), c('')]);
+  }
+  if (res.montage?.length) {
+    layerRows.push([{ v: LR.quantities, s: 'bold' }, c(''), c(''), c(''), c('')]);
+    for (const row of res.montage) layerRows.push([c(MONTAGE_ROW_LABELS[lang][row.id]), c(row.product ?? ''), c(r(row.m, 1)), c(row.units ?? null), c(row.units !== undefined ? LR.units[row.unit ?? 'roll'] : '')]);
+  }
+  const layersSheet: XSheet = { name: LR.sheet, columns: [70, 22, 8, 10, 22], freezeRows: 1, rows: layerRows };
+  return writeXlsx(res.sheets?.length ? [summary, parts, bridges, locations, caps, rooms, layersSheet] : [summary, parts, bridges, locations, caps, rooms], STYLES);
 }

@@ -30,6 +30,7 @@ import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
 import { ClimateSearchLine, VapourCard } from './VapourCard';
 import { ElementsCard } from './ElementsCard';
+import { LayersCard } from './LayersCard';
 import { SideControls, SidesCard } from './SidesCard';
 import { WallTrialCard } from './WallTrialCard';
 import { useWallAi } from './wallAi';
@@ -410,12 +411,15 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
                     <th>Chauffée</th>
                     <th>θi (°C)</th>
                     <th>HR (%)</th>
+                    <th title="Humidité calculée d’après l’occupation, l’air neuf et un chauffage à combustion sans évacuation (EN ISO 13788 annexe A)">Personnes</th>
+                    <th>Air neuf (m³/h par pers.)</th>
+                    <th>Chauffage gaz sans évacuation (kW)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {topology.modules.map((m) => {
                     const z = settings.zones[m.id];
-                    const c = zoneConditions(z);
+                    const c = zoneConditions(z, settings.climate);
                     return (
                       <tr key={m.id}>
                         <td>
@@ -438,8 +442,38 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
                           <input type="number" style={{ width: 60 }} value={c.theta} onChange={(e) => setZone(m.id, { theta: Number(e.target.value) })} />
                         </td>
                         <td>
-                          <input type="number" style={{ width: 60 }} value={Math.round(c.rh * 100)} onChange={(e) => setZone(m.id, { rh: Number(e.target.value) / 100 })} />
+                          <input
+                            type="number"
+                            style={{ width: 60, ...(c.moisture ? { background: '#eff6ff' } : {}) }}
+                            value={Math.round(c.rh * 100)}
+                            title={c.moisture ? 'Calculée (occupation, air neuf) — taper une valeur la remplace' : undefined}
+                            onChange={(e) => setZone(m.id, { rh: Number(e.target.value) / 100 })}
+                            data-testid={`zone-${m.id}-rh`}
+                          />
+                          {c.moisture && (
+                            <span title={c.moisture.record.withValues} style={{ color: c.moisture.alerts.length ? '#b45309' : '#1d4ed8' }}>
+                              {' '}
+                              💧{c.moisture.alerts.includes('saturated') ? ' saturé' : c.moisture.alerts.includes('gas-heater') ? ' gaz' : ''}
+                            </span>
+                          )}
                         </td>
+                        {(['persons', 'perPerson', 'gasKW'] as const).map((k) => (
+                          <td key={k}>
+                            <input
+                              type="number"
+                              min={0}
+                              style={{ width: 56 }}
+                              value={z?.moisture?.[k] ?? ''}
+                              onChange={(e) => {
+                                const v = e.target.value === '' ? undefined : Math.max(0, Number(e.target.value));
+                                const mo = { ...(z?.moisture ?? {}), [k]: v };
+                                const empty = Object.values(mo).every((x) => x === undefined);
+                                setZone(m.id, { moisture: empty ? undefined : mo, rh: undefined });
+                              }}
+                              data-testid={`zone-${m.id}-${k}`}
+                            />
+                          </td>
+                        ))}
                       </tr>
                     );
                   })}
@@ -475,6 +509,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
         <div style={{ display: 'grid', gap: 12 }}>
           <BuildCard settings={settings} set={set} result={result} lib={lib} state={state} env={env} />
           <VapourCard settings={settings} set={set} result={result} search={climateSearch} onSearch={(force) => void searchClimate(settings.climate.place, force)} />
+          <LayersCard settings={settings} set={set} result={result} lib={studyLibrary(settings, lib)} />
           <DoorsCard settings={settings} set={set} result={result} env={env} />
           <BridgesCard settings={settings} set={set} result={result} onDetail={(cls, cap) => openDetail(cls, cap)} />
           <ElementsCard settings={settings} set={set} result={result} lib={lib} />

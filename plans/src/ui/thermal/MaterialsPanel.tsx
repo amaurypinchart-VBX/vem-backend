@@ -6,6 +6,7 @@ import type { MaterialFamily, ProductKind, Source, Status, ThermalMaterial, Ther
 import { libKey } from '../../thermal/library/merge';
 import { FAMILY_COLOR } from '../../thermal/core/detail';
 import { fmtNumber } from '../../thermal/core/units';
+import { parseSdCurve, sdCurveText } from '../../thermal/core/hygro';
 import { downloadText } from '../common';
 import { vem } from '../../api/vem';
 import type { ThermalLibraryState } from './useThermalLibrary';
@@ -28,6 +29,12 @@ const FAMILY_LABEL: Record<MaterialFamily, string> = {
   polymer: 'Polymère',
   other: 'Autre',
 };
+/** Saisie de la courbe sd(humidité) d'un frein-vapeur hygrovariable : texte libre, relu à la sortie du champ. */
+function SdCurveInput({ value, onChange }: { value?: Array<{ rh: number; sd: number }>; onChange: (c: Array<{ rh: number; sd: number }> | undefined) => void }) {
+  const [t, setT] = useState(sdCurveText(value));
+  return <input type="text" value={t} onChange={(e) => setT(e.target.value)} onBlur={() => onChange(parseSdCurve(t))} placeholder="40 % = 10 ; 80 % = 0,3" data-testid="edit-sd-curve" />;
+}
+
 const KIND_LABEL: Record<ProductKind, string> = {
   insulation: 'Isolant',
   sandwich: 'Panneau sandwich',
@@ -37,6 +44,9 @@ const KIND_LABEL: Record<ProductKind, string> = {
   door: 'Porte',
   window: 'Fenêtre / vitrage',
   'thermal-break': 'Rupteur',
+  tape: 'Ruban adhésif',
+  foam: 'Mousse',
+  sealant: 'Mastic / membrane liquide',
   other: 'Autre',
 };
 
@@ -282,6 +292,9 @@ function ItemDetail({ item }: { item: Item }) {
     if (p.layers?.length) rows.push(['Couches', p.layers.map((l) => `${l.name ?? l.role} ${l.thickness ? l.thickness + ' mm' : '(reste)'}`).join(' + ')]);
     if (p.Ud !== undefined) rows.push(['Ud', fmtNumber(p.Ud, 2)]);
     if (p.sd !== undefined) rows.push(['sd', `${fmtNumber(p.sd, 2)} m`]);
+    if (p.sdCurve?.length) rows.push(['sd selon l’humidité', sdCurveText(p.sdCurve)]);
+    if (p.accessory?.roll !== undefined) rows.push(['Rouleau', `${fmtNumber(p.accessory.roll, 0)} m${p.accessory.width ? ` × ${p.accessory.width} mm` : ''}`]);
+    if (p.accessory?.volume !== undefined) rows.push(['Contenance', `${fmtNumber(p.accessory.volume, 0)} ml`]);
     if (p.euroclass) rows.push(['Euroclasse', p.euroclass]);
     if (p.odoo) rows.push(['Odoo', p.odoo]);
   }
@@ -403,6 +416,32 @@ function EditForm({ item, setItem, onSave, onCancel }: { item: Item; setItem: (i
             ρ (kg/m³)
             <input type="text" value={item.p.rho ?? ''} onChange={(e) => setItem({ ...item, p: { ...item.p, rho: num(e.target.value) } })} />
           </label>
+          <label>
+            sd (m) — membranes, rubans
+            <input type="text" value={item.p.sd ?? ''} onChange={(e) => setItem({ ...item, p: { ...item.p, sd: num(e.target.value) } })} data-testid="edit-sd" />
+          </label>
+          <label>
+            sd selon l’humidité (hygrovariable) — « 40 % = 10 ; 80 % = 0,3 »
+            <SdCurveInput value={item.p.sdCurve} onChange={(sdCurve) => setItem({ ...item, p: { ...item.p, sdCurve } })} />
+          </label>
+          {item.p.accessory && (
+            <>
+              <label>
+                Rouleau (m) / largeur (mm)
+                <span className="row">
+                  <input type="text" style={{ width: 70 }} value={item.p.accessory.roll ?? ''} onChange={(e) => setItem({ ...item, p: { ...item.p, accessory: { ...item.p.accessory!, roll: num(e.target.value) } } })} data-testid="edit-roll" />
+                  <input type="text" style={{ width: 70 }} value={item.p.accessory.width ?? ''} onChange={(e) => setItem({ ...item, p: { ...item.p, accessory: { ...item.p.accessory!, width: num(e.target.value) } } })} />
+                </span>
+              </label>
+              <label>
+                Cartouche / aérosol (ml) — rendement (m par unité)
+                <span className="row">
+                  <input type="text" style={{ width: 70 }} value={item.p.accessory.volume ?? ''} onChange={(e) => setItem({ ...item, p: { ...item.p, accessory: { ...item.p.accessory!, volume: num(e.target.value) } } })} />
+                  <input type="text" style={{ width: 70 }} value={item.p.accessory.yieldM ?? ''} onChange={(e) => setItem({ ...item, p: { ...item.p, accessory: { ...item.p.accessory!, yieldM: num(e.target.value) } } })} />
+                </span>
+              </label>
+            </>
+          )}
           <label>
             Ud / Uw (portes, fenêtres, W/m²K)
             <input

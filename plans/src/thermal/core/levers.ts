@@ -105,6 +105,8 @@ export function leverCandidates(env: Envelope, s: ThermalStudySettings, base: St
     const wlib = studyLibrary(s, lib);
     for (const c of wlib.constructions.values()) {
       if (c.element !== 'wall' || c.key === s.wall) continue;
+      // systèmes types des bâtiments saisis (T15) : seuls ceux à ossature se posent dans une box (béton, maçonnerie, CLT non)
+      if (c.key.startsWith('SYS-') && !c.framing) continue;
       // paroi à montants : U équivalent 2D (comme l'étude), y compris acier
       const u = c.framing ? (studyBuild({ ...s, wall: c.key }, lib).wall.d.Ueq ?? computeConstruction(c, wlib).Uc) : computeConstruction(c, wlib).Uc;
       if (u === undefined || base.U.wall === undefined || u >= base.U.wall - 1e-3) continue;
