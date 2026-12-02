@@ -123,6 +123,8 @@ export interface EnvelopeOptions {
 
 const GAP = 60; // écart toléré entre box jointives pour l'union du contour (mm)
 const DOOR_H = 2200;
+/** bout de jonction de box à moins de cette distance d'un angle rentrant = l'angle rentrant (mm) */
+const CORNER_JUNCTION = 150;
 
 const len = (a: P2, b: P2) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const polyArea = (p: P2[]) => Math.abs(p.reduce((s, a, i) => s + a[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * a[1], 0)) / 2;
@@ -475,6 +477,16 @@ export function buildEnvelope(topo: Pick<Topology, 'modules' | 'sides' | 'juncti
         // box qui touchent l'angle (local le plus exigeant pour le contrôle de moisissure)
         const near = atLevel.filter((m) => m.outline.some((q) => len(q, c.at) < 150) || inConvex(c.at, m.outline, -150)).map((m) => m.id);
         bridges.push({ id: `L${L}:${Math.round(c.at[0])},${Math.round(c.at[1])}`, cls: c.kind === 'out' ? 'corner-out' : 'corner-in', length: h / 1000, modules: near, label: `Angle ${c.kind === 'out' ? 'sortant' : 'rentrant'} (${near.join(' / ') || `niveau ${L}`})`, at: c.at });
+        // bout de jonction dans un angle rentrant (modèle de Berne : 18 jonctions + 3 angles rentrants) : les deux
+        // poteaux ne sont pas côte à côte sur une même façade, c'est l'angle rentrant qui compte, pas une jonction en plus
+        if (c.kind === 'in')
+          for (let i = bridges.length - 1; i >= 0; i--) {
+            const bj = bridges[i];
+            if (bj.cls === 'box-junction' && levelOf(bj.modules[0]) === L && len(bj.at, c.at) <= CORNER_JUNCTION) {
+              bridges.splice(i, 1);
+              facadeJunctions--;
+            }
+          }
       }
     }
     // contours pour le dessin
