@@ -270,7 +270,9 @@ export function constructionStack(c: Construction, lib: ThermalLibrary): Stack {
   const flagged = bands.filter((b) => b.calc && ((c.layers[b.index] as GenericLayer).airtight || b.role === 'vapour-barrier'));
   const panels = calc.filter((b) => b.skins?.length);
   const concrete = calc.filter((b) => b.family === 'concrete' && b.t >= 80 && (!main || b.d0 >= main.d0));
-  const airtight = warmOf(flagged) ?? warmOf(panels) ?? warmOf(concrete);
+  // panneau côté chaud de l'isolant (OSB, contreplaqué, plaque de plâtre à joints scotchés) — comme la fiche des couches (T14)
+  const boards = calc.filter((b) => b.family === 'board' && !b.membrane && (!main || b.d0 >= main.d1 - 1e-6));
+  const airtight = warmOf(flagged) ?? warmOf(panels) ?? warmOf(concrete) ?? warmOf(boards);
   if (airtight) airtight.airtight = true;
   const wind = bands.find((b) => b.calc && (b.material === 'PARE-PLUIE' || (b.role === 'membrane' && main !== undefined && b.d1 <= main.d0)));
   return { c, flow, bands, T, Tout: e, framing, main, airtight, wind, structure, missing, notes };

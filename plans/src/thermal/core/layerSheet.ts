@@ -89,6 +89,8 @@ export interface SheetContext {
   roofJointsTaped?: boolean;
   /** paroi Viewbox (panneau sandwich des murs, poteaux tubes) */
   viewbox?: boolean;
+  /** plancher d'un bâtiment saisi : ce qu'il y a dessous (fermeture du dessous seulement à l'air libre) */
+  floorBelow?: 'outside' | 'crawl' | 'ground' | 'unheated';
 }
 
 const isIns = (kinds: SheetKind[]) => (k: number) => kinds[k] === 'insulation';
@@ -181,7 +183,7 @@ export function layerSheet(v: VapourCheck, ctx: SheetContext): LayerSheet {
   }
 
   // ─── plancher : fermeture du dessous ───
-  if (v.element === 'floor') {
+  if (v.element === 'floor' && (ctx.floorBelow ?? 'outside') === 'outside') {
     const uf = ctx.underfloor ?? { mode: 'open' };
     // plus grand sd d'une couche ajoutée sous le plancher qui ne fait pas condenser (calculé)
     const STEPS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 1000];

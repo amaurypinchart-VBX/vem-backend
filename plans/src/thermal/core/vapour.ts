@@ -3,7 +3,7 @@
 // vapeur (μ des matériaux, sd des membranes / produits, peaux acier étanches) ; conditions du local le plus humide ;
 // Glaser aux conditions de calcul, et mois par mois quand le climat mensuel est saisi. Pur.
 import type { ThermalLibrary } from '../library/merge';
-import type { ConstructionLayer } from './types';
+import type { Construction, ConstructionLayer } from './types';
 import type { BuildLayer, ViewboxBuild } from './presets';
 import { layerR } from './presets';
 import { computeConstruction } from './layers';
@@ -106,46 +106,7 @@ export function vapourElements(
 ): Array<{ element: VapourElement; name: string; layers: VapourLayer[]; kinds: SheetKind[]; rsi: number; rse: number }> {
   const out: Array<{ element: VapourElement; name: string; layers: VapourLayer[]; kinds: SheetKind[]; rsi: number; rse: number }> = [];
   const c = wall.construction;
-  if (c) {
-    const r = computeConstruction(c as Parameters<typeof computeConstruction>[0], lib);
-    const kept = r.layers.filter((l) => !l.excluded && !(l.role === 'air' && l.vent === 'ventilated'));
-    const insIdx = kept.map((l) => c.layers[l.index]?.role).lastIndexOf('insulation');
-    const kinds: SheetKind[] = kept.map((l, i) => {
-      const cl = c.layers[l.index];
-      const key = cl?.ref.product ?? cl?.ref.material;
-      const p = key ? lib.products.get(key) : undefined;
-      if (p?.kind === 'sandwich') return 'panel';
-      switch (cl?.role) {
-        case 'insulation':
-          return 'insulation';
-        case 'vapour-barrier':
-          return 'vapour';
-        case 'membrane':
-          return kindOfKey(key, lib) === 'breather' || (insIdx >= 0 && i > insIdx) ? 'breather' : 'vapour';
-        case 'air':
-          return 'air';
-        case 'structure':
-          return 'structure';
-        case 'cladding':
-          return 'cladding';
-        case 'finish':
-          return 'finish';
-        default:
-          return kindOfKey(key, lib);
-      }
-    });
-    const layers: VapourLayer[] = kept
-      .map((l) => {
-        const cl = c.layers[l.index];
-        const key = cl?.ref.product ?? cl?.ref.material;
-        const base: VapourLayer = { name: l.name, d: l.thickness, R: l.R ?? 0 };
-        if (cl?.role === 'air' || cl?.air) return { ...base, sd: l.thickness / 1000 };
-        // sd saisi sur la couche (fiche du produit) : prime, sauf une valeur saisie dans l'étude pour ce matériau
-        if (cl?.sd !== undefined && key && sd[key] === undefined) return { ...base, key, sd: cl.sd };
-        return { ...base, ...vapourOf(key, l.thickness, lib, sd) };
-      });
-    out.push({ element: 'wall', name: c.name, layers, kinds, rsi: r.rsi, rse: r.rse });
-  }
+  if (c) out.push({ element: 'wall', ...constructionVapour(c as Construction, lib, sd) });
   // de l'intérieur vers l'extérieur : plafond sous les gîtes (dernière couche = la plus basse), isolant, panneau, couches en plus, membrane
   const k = (l: BuildLayer) => kindOfKey(l.material, lib);
   const roofL = [...[...(build.roof.below ?? [])].reverse(), build.roof.ins, build.roof.panel, ...(build.roof.above ?? []), ...(build.roof.membrane ? [build.roof.membrane] : [])];
@@ -159,6 +120,52 @@ export function vapourElements(
   function b(l: BuildLayer) {
     return buildLayer(l, lib, sd);
   }
+}
+
+/**
+ * Couches d'une paroi type de la bibliothèque pour la condensation (au droit de l'isolant, sans ce qui est au-delà
+ * d'une lame d'air ventilée), avec leur rôle (fiche des couches) — murs de l'étude Viewbox et toutes les parois d'un
+ * bâtiment saisi (T15).
+ */
+export function constructionVapour(c: Construction, lib: ThermalLibrary, sd: VapourOverrides = {}): { name: string; layers: VapourLayer[]; kinds: SheetKind[]; rsi: number; rse: number } {
+  const r = computeConstruction(c as Parameters<typeof computeConstruction>[0], lib);
+  const kept = r.layers.filter((l) => !l.excluded && !(l.role === 'air' && l.vent === 'ventilated'));
+  const insIdx = kept.map((l) => c.layers[l.index]?.role).lastIndexOf('insulation');
+  const kinds: SheetKind[] = kept.map((l, i) => {
+    const cl = c.layers[l.index];
+    const key = cl?.ref.product ?? cl?.ref.material;
+    const p = key ? lib.products.get(key) : undefined;
+    if (p?.kind === 'sandwich') return 'panel';
+    switch (cl?.role) {
+      case 'insulation':
+        return 'insulation';
+      case 'vapour-barrier':
+        return 'vapour';
+      case 'membrane':
+        return kindOfKey(key, lib) === 'breather' || (insIdx >= 0 && i > insIdx) ? 'breather' : 'vapour';
+      case 'air':
+        return 'air';
+      case 'structure':
+        return 'structure';
+      case 'cladding':
+        return 'cladding';
+      case 'finish':
+        return 'finish';
+      default:
+        return kindOfKey(key, lib);
+    }
+  });
+  const layers: VapourLayer[] = kept
+    .map((l) => {
+      const cl = c.layers[l.index];
+      const key = cl?.ref.product ?? cl?.ref.material;
+      const base: VapourLayer = { name: l.name, d: l.thickness, R: l.R ?? 0 };
+      if (cl?.role === 'air' || cl?.air) return { ...base, sd: l.thickness / 1000 };
+      // sd saisi sur la couche (fiche du produit) : prime, sauf une valeur saisie dans l'étude pour ce matériau
+      if (cl?.sd !== undefined && key && sd[key] === undefined) return { ...base, key, sd: cl.sd };
+      return { ...base, ...vapourOf(key, l.thickness, lib, sd) };
+    });
+  return { name: c.name, layers, kinds, rsi: r.rsi, rse: r.rse };
 }
 
 /** Glaser des trois parois pour les locaux de l'étude (le plus humide) et le climat (calcul + mensuel s'il est saisi). */

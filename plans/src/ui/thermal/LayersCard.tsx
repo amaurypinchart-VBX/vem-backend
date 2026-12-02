@@ -18,7 +18,7 @@ const LEVEL_ICON = { ok: '✔', tip: '💡', warn: '⚠' } as const;
 const LEVEL_COLOR = { ok: '#15803d', tip: '#1d4ed8', warn: '#b45309' } as const;
 const sdTxt = (v: number | undefined) => (v === undefined || !Number.isFinite(v) ? '—' : v >= 1000 ? 'étanche' : fmtNumber(v, v < 1 ? 2 : 1));
 
-function SheetBlock({ sheet }: { sheet: LayerSheet }) {
+export function SheetBlock({ sheet }: { sheet: LayerSheet }) {
   const [open, setOpen] = useState(true);
   return (
     <div style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: 8 }} data-testid={`sheet-${sheet.element}`}>
@@ -177,18 +177,25 @@ export function LayersCard({ settings, set, result, lib }: { settings: ThermalSt
           <select value={uf.mode} onChange={(e) => setUf({ mode: e.target.value as UnderfloorSetting['mode'] })} data-testid="underfloor-mode">
             <option value="open">à l’air libre (plinthe ouverte)</option>
             <option value="skirt">plinthe fermée avec des ouvertures</option>
-            <option value="closed">fermé (plaque / bâche sous les solives)</option>
+            <option value="closed">plinthe fermée sans ouvertures (vide non ventilé)</option>
           </select>
-          {uf.mode === 'skirt' && (
+          {uf.mode !== 'open' && (
             <>
               <label>
-                hauteur sous plancher (mm){' '}
+                hauteur du dessus du plancher au-dessus du sol (mm){' '}
                 <input type="number" style={{ width: 70 }} value={uf.h ?? ''} onChange={(e) => setUf({ h: e.target.value === '' ? undefined : Number(e.target.value) })} data-testid="underfloor-h" />
               </label>
-              <label>
-                ouvertures (m² par m de plinthe){' '}
-                <input type="number" step="0.001" style={{ width: 70 }} value={uf.eps ?? ''} onChange={(e) => setUf({ eps: e.target.value === '' ? undefined : Number(e.target.value) })} data-testid="underfloor-eps" />
+              {uf.mode === 'skirt' && (
+                <label>
+                  ouvertures (m² par m de plinthe){' '}
+                  <input type="number" step="0.001" style={{ width: 70 }} value={uf.eps ?? ''} onChange={(e) => setUf({ eps: e.target.value === '' ? undefined : Number(e.target.value) })} data-testid="underfloor-eps" />
+                </label>
+              )}
+              <label title="Plinthe en tôle ou panneau mince sans isolant : U = 1 / (Rsi + Rse) ≈ 5,9 si rien n’est saisi">
+                U de la plinthe (W/m²K){' '}
+                <input type="number" step="0.01" style={{ width: 60 }} value={uf.skirtU ?? ''} placeholder="5,9" onChange={(e) => setUf({ skirtU: e.target.value === '' ? undefined : Number(e.target.value) })} data-testid="underfloor-skirt-u" />
               </label>
+              <span className="hint">U du plancher calculé en vide sous plancher (EN ISO 13370) — étape 2 « Plancher ».</span>
             </>
           )}
           <label>

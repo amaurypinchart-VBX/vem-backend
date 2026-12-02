@@ -176,3 +176,23 @@ describe('T14 — fiche des couches de l’étude Viewbox', () => {
     expect(ids.some((i) => i === 'vapour-missing' || i.startsWith('vapour-'))).toBe(true);
   });
 });
+
+describe('T14 — dessous du plancher fermé par une plinthe (EN ISO 13370)', () => {
+  it('plinthe fermée : U du plancher plus bas qu’à l’air libre ; sans hauteur saisie : à vérifier, rien ne change', () => {
+    const s0 = defaultSettings();
+    const open = runThermalStudy(env, s0, lib).U.floor!;
+    const s1 = { ...s0, underfloor: { mode: 'closed' as const, h: 400 } };
+    const closed = runThermalStudy(env, s1, lib);
+    expect(closed.U.floor!).toBeLessThan(open);
+    expect(closed.records.some((r) => /Plancher/.test(r.title) && /13370/.test(r.clause ?? ''))).toBe(true);
+    const s2 = { ...s0, underfloor: { mode: 'skirt' as const } };
+    const miss = runThermalStudy(env, s2, lib);
+    expect(miss.U.floor).toBeCloseTo(open, 6);
+    expect(miss.toVerify.some((t) => /hauteur sous plancher/.test(t))).toBe(true);
+    // beaucoup d'ouvertures : le vide est presque l'air extérieur
+    const s3 = { ...s0, underfloor: { mode: 'skirt' as const, h: 400, eps: 0.5 } };
+    const vent = runThermalStudy(env, s3, lib).U.floor!;
+    expect(vent).toBeGreaterThan(closed.U.floor!);
+    expect(vent).toBeLessThanOrEqual(open * 1.05);
+  });
+});

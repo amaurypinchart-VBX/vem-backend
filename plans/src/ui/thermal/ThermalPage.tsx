@@ -148,9 +148,11 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
     (async () => {
       try {
         const studies = await vem.thermalStudies(PROJECT_ID);
-        let st = studies.find((x) => x.modelVersionId === model.id) ?? null;
+        // les études « bâtiment saisi » (T15, sans modèle) ne servent jamais de base à une étude Viewbox
+        const viewboxStudies = studies.filter((x) => (x.settings as { mode?: string } | null)?.mode !== 'generic');
+        let st = viewboxStudies.find((x) => x.modelVersionId === model.id) ?? null;
         if (!st) {
-          const prev = studies[0];
+          const prev = viewboxStudies[0];
           const base = loadSettings(prev?.settings);
           st = await vem.createThermalStudy(PROJECT_ID, { modelVersionId: model.id, settings: { ...base, zones: {}, capsAt: {} } as unknown as Record<string, unknown> });
         }

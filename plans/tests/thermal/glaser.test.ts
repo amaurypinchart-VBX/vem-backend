@@ -189,7 +189,10 @@ describe('étude et rapport', () => {
     // Viewbox : PIR à film aluminium compté étanche ⇒ joints à fermer, pas de condensation
     const base = runThermalStudy(env, defaultSettings(), lib, { fast: true });
     expect(base.vapour?.map((v) => v.element)).toEqual(['wall', 'roof', 'floor']);
-    expect(base.toVerify.some((t) => /la toiture : « PIR 60 mm à film aluminium » compté étanche/.test(t))).toBe(true);
+    // joints du PIR alu scotchés (A. Pinchart 01.12.2026 : « oui ») : plus « à vérifier », sauf si on décoche
+    expect(base.toVerify.some((t) => /la toiture : « PIR 60 mm à film aluminium » compté étanche/.test(t))).toBe(false);
+    const notTaped = runThermalStudy(env, { ...defaultSettings(), roofJointsTaped: false }, lib, { fast: true });
+    expect(notTaped.toVerify.some((t) => /la toiture : « PIR 60 mm à film aluminium » compté étanche/.test(t))).toBe(true);
     expect(base.toVerify.some((t) => /condensation possible/.test(t))).toBe(false);
     expect(base.records.some((x) => x.key === 'thermal.glaser.roof')).toBe(false);
     const s = { ...defaultSettings(), build: GENERIC_PIR_ROOF };

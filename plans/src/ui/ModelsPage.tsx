@@ -14,6 +14,7 @@ import { Inspector } from './Inspector';
 import type { SaveState } from './Inspector';
 import { Workspace } from './Workspace';
 import { QuickGroundPage } from './structure/QuickGroundPage';
+import { GenericThermalPage } from './thermal/GenericThermalPage';
 import { ProgressBar } from './common';
 
 const MODEL_EXTS = ['zip', 'dae', 'glb'];
@@ -45,6 +46,7 @@ export function ModelsPage({ rules }: { rules: ClassificationRules }) {
   const [reload, setReload] = useState<{ busy: boolean; message?: string }>({ busy: false });
   const [dragOver, setDragOver] = useState(false);
   const [quick, setQuick] = useState(false);
+  const [genericThermal, setGenericThermal] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -258,6 +260,7 @@ export function ModelsPage({ rules }: { rules: ClassificationRules }) {
   }
 
   if (quick) return <QuickGroundPage onBack={() => setQuick(false)} />;
+  if (genericThermal) return <GenericThermalPage onBack={() => setGenericThermal(false)} />;
 
   const busy = job !== null;
   return (
@@ -272,6 +275,9 @@ export function ModelsPage({ rules }: { rules: ClassificationRules }) {
           <div className="spacer" />
           <button className="btn small" onClick={() => setQuick(true)} title="Plaques de calage et charges au sol d'une grille de Viewbox, sans modèle 3D">
             🧮 Calage rapide
+          </button>
+          <button className="btn small" onClick={() => setGenericThermal(true)} title="Étude thermique d’un bâtiment quelconque (bois, béton, métal léger…), sans modèle 3D" data-testid="open-generic-thermal">
+            🌡 Thermique — bâtiment saisi
           </button>
           <button className="btn small ghost" onClick={() => void refresh()}>
             ↻ Actualiser

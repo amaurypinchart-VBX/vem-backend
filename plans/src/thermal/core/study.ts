@@ -22,6 +22,8 @@ import type { Climate, ZoneSetting } from './zones';
 import { DEFAULT_CLIMATE, fRsiMin, zoneConditions } from './zones';
 import type { LayerSheet, MontageRow, MontageSettings, UnderfloorSetting } from './layerSheet';
 import { layerSheet, montageRows } from './layerSheet';
+import { suspendedFloor } from './iso13370';
+import { RS } from './surface';
 import type { VapourCheck } from './vapour';
 import { vapourChecks, vapourElements } from './vapour';
 
@@ -680,7 +682,29 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const roofD = runDetail(roofPeriod(build), lookup, opts.cache, !!opts.fast);
   const floorD = runDetail(floorPeriod(build), lookup, opts.cache, !!opts.fast);
   const Uroof = roofD.Ueq;
-  const Ufloor = floorD.Ueq;
+  let Ufloor = floorD.Ueq;
+  // dessous du plancher fermé par une plinthe (T14) : vide sous plancher, EN ISO 13370 « plancher sur vide sanitaire »
+  const uf = settings.underfloor;
+  if (uf && uf.mode !== 'open' && Ufloor !== undefined && env.totals.floor > 0) {
+    const eps = uf.mode === 'closed' ? 0 : uf.eps;
+    if (!uf.h || eps === undefined) toVerify.push('dessous du plancher : hauteur sous plancher et ouvertures de la plinthe à saisir (étape 2) — calculé comme à l’air libre en attendant');
+    else {
+      const sus = suspendedFloor({
+        area: env.totals.floor,
+        perimeter: env.lengths['floor-edge'] ?? 0,
+        wallThickness: 0.1,
+        Rf: Math.max(0, 1 / Ufloor - RS.si.down - RS.se),
+        h: uf.h / 1000,
+        // plinthe : tôle ou panneau mince sans isolant, U = 1 / (Rsi + Rse) si rien n'est saisi
+        Uw: uf.skirtU ?? 1 / (RS.si.horizontal + RS.se),
+        eps,
+      });
+      Ufloor = sus.U;
+      records.push(...sus.records.map((r) => ({ ...r, title: `Plancher — ${r.title}` })));
+      toVerify.push('plancher sur vide fermé par une plinthe : EN ISO 13370 § 9.3 (formules saisies sans relecture du texte), vent 4 m/s, facteur d’abri 0,05 — les jonctions de la rive basse restent comptées à l’air libre (prudent)');
+      if (uf.wetGround && eps === 0) toVerify.push('vide sous plancher fermé sans ouverture au-dessus d’un sol humide : risque de condensation sous le plancher — ventiler la plinthe et poser une bâche au sol');
+    }
+  }
   for (const [d, name] of [
     [roofD, 'Toiture'],
     [floorD, 'Plancher'],
