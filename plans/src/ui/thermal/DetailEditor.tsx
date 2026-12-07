@@ -536,7 +536,7 @@ export function DetailEditor({ lib, draft, setDraft, footer }: EditorProps) {
               const [x0, y1] = toScreen(g.rect.x, g.rect.y);
               const [x1, y0] = toScreen(g.rect.x + g.rect.w, g.rect.y + g.rect.h);
               return (
-                <rect key={`dsp${k}`} x={x0} y={y0} width={Math.max(0.5, x1 - x0)} height={Math.max(0.5, y1 - y0)} fill={g.material ? regionColor(lib, { id: '', material: g.material }) : '#d6c3a5'} fillOpacity={0.55} stroke="#e5e7eb" strokeWidth={0.8} strokeDasharray="4 3" data-testid="detail-display-rect">
+                <rect key={`dsp${k}`} x={x0} y={y0} width={Math.max(0.5, x1 - x0)} height={Math.max(0.5, y1 - y0)} fill={g.material ? regionColor(lib, { id: '', material: g.material }) : '#d6c3a5'} fillOpacity={g.style === 'batten' ? 0.9 : 0.55} stroke={g.style === 'batten' ? '#78350f' : '#e5e7eb'} strokeWidth={0.8} strokeDasharray={g.style === 'batten' ? undefined : '4 3'} data-testid="detail-display-rect">
                   <title>{`${g.name} — dessiné, hors calcul`}</title>
                 </rect>
               );

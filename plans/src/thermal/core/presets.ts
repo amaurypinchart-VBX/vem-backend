@@ -49,6 +49,8 @@ export interface WallDrawLayer {
   membrane?: boolean;
   vapour?: boolean;
   skins?: boolean;
+  /** lattage dans la couche : compté dans son λ (équivalent), dessiné en plus dans la coupe du mur courant */
+  battens?: { material: string; width: number; spacing: number };
 }
 
 /** Montants de la paroi : section (largeur dans le plan de la paroi × profondeur), entraxe, couche, forme. */
@@ -76,6 +78,8 @@ export interface WallDraw {
   layers: WallDrawLayer[];
   /** lame d'air fortement ventilée (mm) : remplacée dans le calcul par une couche de résistance Rsi − Rse */
   vented?: number;
+  /** lattage dans la lame fortement ventilée (porte le bardage) : dessiné, hors calcul comme la lame */
+  ventedBattens?: { material: string; width: number; spacing: number };
   /** couches au-delà de la lame ventilée (bardage) : dessinées, hors calcul */
   outer: WallDrawLayer[];
   framing?: WallDrawFraming;
@@ -582,6 +586,25 @@ function drawnWall(d: WallDraw, shape: WallShape, tag = ''): { regions: DetailRe
   return { regions, display };
 }
 
+/**
+ * Lattes dessinées dans la coupe en plan du mur courant (une contre le montant, puis à l'entraxe du lattage) : celles
+ * d'une couche calculée sont déjà comptées dans son λ équivalent, celles de la lame fortement ventilée sont hors calcul.
+ */
+export function battenDisplay(d: WallDraw, x0: number, x1: number): DetailDisplay[] {
+  const out: DetailDisplay[] = [];
+  const draw = (bt: { material: string; width: number; spacing: number }, d0: number, d1: number, name: string) => {
+    if (!(bt.width > 0) || !(bt.spacing > bt.width) || !(d1 > d0)) return;
+    const k0 = Math.ceil((x0 + bt.width / 2) / bt.spacing);
+    const k1 = Math.floor((x1 - bt.width / 2) / bt.spacing);
+    for (let k = k0; k <= k1; k++) out.push({ name, material: bt.material, rect: { x: k * bt.spacing - bt.width / 2, y: -d1, w: bt.width, h: d1 - d0 }, style: 'batten' });
+  };
+  for (const b of placedBands(d)) {
+    if (b.kind === 'layer' && b.l?.battens) draw(b.l.battens, b.d0, b.d1, `Lattage ${b.l.battens.width} mm tous les ${b.l.battens.spacing} mm (compté dans la couche)`);
+    if (b.kind === 'vented' && d.ventedBattens) draw(d.ventedBattens, b.d0, b.d1, `Lattage ${d.ventedBattens.width} mm tous les ${d.ventedBattens.spacing} mm dans la lame ventilée (hors calcul)`);
+  }
+  return out;
+}
+
 /** Note des détails dessinés avec une paroi type. */
 function drawNote(d: WallDraw): string {
   const f = d.framing;
@@ -595,6 +618,8 @@ function drawNote(d: WallDraw): string {
     f ? `montants ${f.name} tous les ${f.spacing} mm (un contre chaque poteau, coupure à mi-entraxe)` : '',
     d.vented ? `lame d’air fortement ventilée et ${d.outer.map((l) => l.name.toLowerCase()).join(', ') || 'bardage'} dessinés, hors calcul (Rse = Rsi, EN ISO 6946 § 6.9.4)` : '',
     d.layers.some((l) => l.membrane) ? 'membranes minces dessinées, résistance négligée' : '',
+    d.layers.some((l) => l.battens) ? 'lattage compté dans le λ de sa couche (méthode des couches, prudent)' : '',
+    d.ventedBattens ? 'lattage de la lame ventilée hors calcul' : '',
   ]
     .filter(Boolean)
     .join(' ; ');
@@ -697,7 +722,9 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const yl = Math.min(yi - lt(b), -P);
   if (isOut(cap)) regions.push(capRegion([xL - cap.overlap, 0, -xL + cap.overlap, cap.t], cap, 'Capot isolant extérieur'));
   if (isIn(cap)) {
-    if (yi < -P) regions.push(capRegion([xL, yi, -xL, -P], cap, 'Capot isolant (retrait)'));
+    // panneau plus épais que les poteaux, posé entre eux : le retrait derrière les poteaux est rempli ; une paroi
+    // dessinée passe déjà derrière les poteaux (ses couches y sont), le capot va seulement sur sa face intérieure
+    if (yi < -P && !dw) regions.push(capRegion([xL, yi, -xL, -P], cap, 'Capot isolant (retrait)'));
     regions.push(capRegion([xL - cap.overlap, yl - cap.t, -xL + cap.overlap, yl], cap, 'Capot isolant intérieur'));
   }
   return {
@@ -776,7 +803,12 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const il = Math.max(inner + lt(b), P);
   if (isOut(cap))
     regions.push(capRegion([-cap.t, 0, P + cap.overlap, cap.t], cap, 'Capot isolant extérieur'), capRegion([-cap.t, -P - cap.overlap, 0, 0], cap, 'Capot isolant extérieur'));
-  if (isIn(cap))
+  if (isIn(cap) && dw && il > P) {
+    // paroi dessinée plus épaisse que le poteau : elle le couvre déjà par l'intérieur ; le capot est une cornière posée
+    // dans l'angle de la pièce, sur la face intérieure des deux murs (ailes de P + recouvrement depuis l'angle)
+    const leg = P + cap.overlap;
+    regions.push(capRegion([il, -il - cap.t, il + leg, -il], cap, 'Capot isolant intérieur (angle)'), capRegion([il, -il - leg, il + cap.t, -il], cap, 'Capot isolant intérieur (angle)'));
+  } else if (isIn(cap))
     regions.push(capRegion([P, -il - cap.t, P + cap.overlap, -il], cap, 'Capot isolant intérieur'), capRegion([il, -P - cap.overlap, il + cap.t, -P], cap, 'Capot isolant intérieur'), capRegion([P, -P - cap.t, il + cap.t, -P], cap, 'Capot isolant intérieur'));
   const ct = Math.max(isOut(cap) ? cap.t : 0, ext);
   return {
@@ -865,10 +897,18 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
       liningRegion(b, [-P, -inner, 0, -P], 'Doublage (sous le poteau)'),
       liningRegion(b, [-inner, -P, -P, 0], 'Doublage (à côté du poteau)'),
     );
-  if (isIn(cap))
+  const ilIn = Math.max(inner + lt(b), P);
+  if (isIn(cap) && dw && ilIn > P)
+    // paroi dessinée plus épaisse que le poteau : le capot entoure l'angle saillant de la pièce, sur la face
+    // intérieure des deux murs, jusqu'au-delà du poteau (recouvrement)
     regions.push(
-      capRegion([-P - cap.t, -Math.max(inner + lt(b), P) - cap.t, cap.overlap, -P], cap, 'Capot isolant intérieur'),
-      capRegion([-Math.max(inner + lt(b), P) - cap.t, -P - cap.t, -P, cap.overlap], cap, 'Capot isolant intérieur'),
+      capRegion([-ilIn - cap.t, -ilIn - cap.t, cap.overlap, -ilIn], cap, 'Capot isolant intérieur (angle)'),
+      capRegion([-ilIn - cap.t, -ilIn, -ilIn, cap.overlap], cap, 'Capot isolant intérieur (angle)'),
+    );
+  else if (isIn(cap))
+    regions.push(
+      capRegion([-P - cap.t, -ilIn - cap.t, cap.overlap, -P], cap, 'Capot isolant intérieur'),
+      capRegion([-ilIn - cap.t, -P - cap.t, -P, cap.overlap], cap, 'Capot isolant intérieur'),
     );
   if (isOut(cap))
     regions.push(capRegion([-rc, -rc, cap.overlap, cap.t - rc], cap, 'Capot isolant extérieur'), capRegion([-rc, -rc, cap.t - rc, cap.overlap], cap, 'Capot isolant extérieur'));
@@ -1236,6 +1276,7 @@ export function wallPeriod(b: ViewboxBuild = BUILD_VIEWBOX): DetailSpec {
     const sb = studBand(dw);
     const f = dw.framing;
     if (f && sb) regions.push(...studRegions(f, [-f.width / 2, -sb[1], f.width / 2, -sb[0]], 'x', `Montant ${f.name}`));
+    display.push(...battenDisplay(dw, -half, half));
   } else {
     regions.push(...layer([-half, -T, half, -b.wall.recess], 'y', wallLayer(b), b.wall.name));
     if (lt(b)) regions.push(liningRegion(b, [-half, -T - lt(b), half, -T]));

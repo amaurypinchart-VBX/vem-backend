@@ -148,6 +148,8 @@ export interface ThermalStudySettings {
    */
   shapes?: Partial<Record<JunctionClass, DetailRegion[]>>;
   door: DoorSetting;
+  /** hypothèses confirmées dans l'étude (vitrages, portes, pose des portes, vide entre niveaux, plancher sur vide) */
+  confirmed?: Partial<Record<ConfirmId, Confirmation>>;
   /** U des vitrages (Uw, W/m²K) ; absent = simple vitrage 10 mm calculé */
   glazingU?: number;
   zones: Record<string, ZoneSetting>;
@@ -293,8 +295,53 @@ export interface PointResult {
   detail?: Pick<Point3DResult, 'L3D' | 'L2D' | 'U'> & { wallA: number; wallB: number; height: number };
 }
 
+/**
+ * Hypothèses de l'étude qu'une personne peut confirmer (A. Pinchart 07.12.2026 : « je vois nulle part où répondre aux
+ * questions… s'il y a une limite parce que je n'ai pas rempli des informations, que je puisse les remplir ») : une fois
+ * confirmée (par qui, quand, pour quelle valeur), l'hypothèse ne rend plus le verdict « limite » ; elle redevient une
+ * question si la valeur change.
+ */
+export type ConfirmId = 'glazing' | 'door-class' | 'door-pose' | 'stack' | 'underfloor';
+export interface Confirmation {
+  at: string;
+  by?: string;
+  /** valeur confirmée (Uw, U porte, ψ de pose, vide entre niveaux…) */
+  value?: number;
+}
+
+/** Ce qu'on peut faire pour répondre à une question du Bilan. */
+export type QuestionAction =
+  /** matériau / produit « à vérifier » de la bibliothèque : confirmer sur la source, ou saisir la valeur de la fiche */
+  | { kind: 'material'; key: string; product: boolean; lambda?: number; source?: string; note?: string }
+  /** résistance à la vapeur à saisir (fiche du produit) */
+  | { kind: 'sd'; key: string }
+  /** U des portes : saisir l'U de la porte réelle, ou prendre la classe conseillée */
+  | { kind: 'door'; recommended?: number }
+  /** hypothèse à confirmer, avec sa valeur saisissable */
+  | { kind: 'confirm'; id: ConfirmId; value?: number; unit?: string; label?: string }
+  /** joints du PIR alu de la toiture fermés au ruban */
+  | { kind: 'taped' }
+  /** à régler dans une étape */
+  | { kind: 'goto'; step: 'envelope' | 'parts' | 'caps' }
+  | { kind: 'note' };
+
+/** Question du Bilan : ce qui rend le verdict « limite » au mieux, avec de quoi y répondre sur place. */
+export interface StudyQuestion {
+  id: string;
+  text: string;
+  /** où la valeur compte (Murs, Toiture, Plancher…) */
+  where?: string[];
+  action: QuestionAction;
+  /** lignes « à vérifier » auxquelles cette question répond */
+  answers: string[];
+}
+
 export interface StudyResult {
   inputKey: string;
+  /** questions à régler (une par valeur à vérifier, avec l'action pour y répondre) */
+  questions?: StudyQuestion[];
+  /** hypothèses confirmées dans l'étude et appliquées (texte français, pour l'écran ; le rapport le refait par langue) */
+  confirmed?: Array<{ id: ConfirmId; text: string }>;
   /** ponts ponctuels calculés en 3D (option « points3d ») */
   points?: PointResult[];
   /** W/K des ponts ponctuels (déjà dans H) */
@@ -475,7 +522,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides, ...(s.confirmed ? [s.confirmed] : [])]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -594,14 +641,14 @@ export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lo
 }
 
 /** U d'une paroi type de murs (2D d'une période pour une paroi à montants dessinée, sinon 1D) avec sa construction. */
-function wallU(c: Construction, sb: ReturnType<typeof studyBuild>, lib: ThermalLibrary): { U?: number; missing: string[]; toVerify: string[]; record?: CalcRecord } {
+function wallU(c: Construction, sb: ReturnType<typeof studyBuild>, lib: ThermalLibrary): { U?: number; missing: string[]; toVerify: string[]; verifyKeys: string[]; record?: CalcRecord } {
   const dw = sb.build.wall.draw;
   const numerical =
     dw?.framing && c.framing && dw.Ueq !== undefined
       ? { U: dw.Ueq, record: { key: 'thermal.periodU', title: 'U équivalent du mur (calcul 2D d’une période des montants)', clause: 'EN ISO 10211:2017 (calcul numérique) ; EN ISO 6946:2017 § 6.7.1', formula: 'U = L2D / entraxe', withValues: `U = ${num(sb.wall.d.L2D, 4)} / ${num((dw.framing.spacing ?? 0) / 1000, 3)} = ${num(dw.Ueq, 3)} W/m²K`, result: dw.Ueq } }
       : undefined;
   const r = computeConstruction(c, lib, numerical ? { numerical } : {});
-  return { U: r.Uc, missing: r.missing, toVerify: r.toVerify, record: r.records.find((x) => x.key === 'thermal.U') };
+  return { U: r.Uc, missing: r.missing, toVerify: r.toVerify, verifyKeys: r.verifyKeys, record: r.records.find((x) => x.key === 'thermal.U') };
 }
 
 const ELEMENT_CACHE = new Map<string, ReturnType<typeof computeElement>>();
@@ -629,6 +676,29 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const toVerify: string[] = [];
   const warnings: string[] = [...env.warnings];
   const records: CalcRecord[] = [];
+  // questions du Bilan : matériaux à confirmer (clé → où ils comptent, lignes « à vérifier »), autres questions
+  const matQ = new Map<string, { where: Set<string>; answers: Set<string> }>();
+  const askMaterials = (keys: string[] | undefined, where: string, answers: string[]) => {
+    for (const k of keys ?? []) {
+      const q = matQ.get(k) ?? { where: new Set<string>(), answers: new Set<string>() };
+      q.where.add(where);
+      answers.forEach((a) => q.answers.add(a));
+      matQ.set(k, q);
+    }
+  };
+  const questions: StudyQuestion[] = [];
+  const ask = (id: string, text: string, action: QuestionAction, answers: string[] = [text], where?: string[]) => {
+    if (!questions.some((q) => q.id === id)) questions.push({ id, text, action, answers, ...(where ? { where } : {}) });
+  };
+  const confirmed: Array<{ id: ConfirmId; text: string }> = [];
+  const isConfirmed = (id: ConfirmId, value?: number) => {
+    const c = settings.confirmed?.[id];
+    return !!c && (value === undefined || c.value === undefined || Math.abs(c.value - value) < 1e-9);
+  };
+  const confirmedText = (id: ConfirmId, text: string) => {
+    const c = settings.confirmed?.[id];
+    confirmed.push({ id, text: `${text} — confirmé${c?.by ? ` par ${c.by}` : ''}${c?.at ? ` le ${c.at.slice(0, 10).split('-').reverse().join('.')}` : ''}` });
+  };
   const sb = studyBuild(settings, lib, opts.cache);
   const build = sb.build;
   // ─── types de murs : celui de l'étude, et ceux choisis côté par côté ───
@@ -653,6 +723,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     wallTypes.set(key, { name: c.name, U: w.U });
     missing.push(...w.missing.map((m) => `Murs ${c.name} : ${m}`));
     toVerify.push(...w.toVerify);
+    askMaterials(w.verifyKeys, `Murs — ${c.name}`, w.toVerify);
     if (w.record) records.push({ ...w.record, title: `Murs — ${c.name}` });
   }
 
@@ -682,6 +753,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     Uwall = r.Uc;
     missing.push(...r.missing.map((m) => `Murs : ${m}`));
     toVerify.push(...r.toVerify);
+    askMaterials(r.verifyKeys, 'Murs', r.toVerify);
     const rec = r.records.find((x) => x.key === 'thermal.U');
     if (rec) records.push({ ...rec, title: `Murs — ${wc.name}` });
   }
@@ -694,7 +766,11 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const uf = settings.underfloor;
   if (uf && uf.mode !== 'open' && Ufloor !== undefined && env.totals.floor > 0) {
     const eps = uf.mode === 'closed' ? 0 : uf.eps;
-    if (!uf.h || eps === undefined) toVerify.push('dessous du plancher : hauteur sous plancher et ouvertures de la plinthe à saisir (étape 2) — calculé comme à l’air libre en attendant');
+    if (!uf.h || eps === undefined) {
+      const t = 'dessous du plancher : hauteur sous plancher et ouvertures de la plinthe à saisir (étape 2) — calculé comme à l’air libre en attendant';
+      toVerify.push(t);
+      ask('underfloor-input', t, { kind: 'goto', step: 'parts' });
+    }
     else {
       const sus = suspendedFloor({
         area: env.totals.floor,
@@ -708,8 +784,17 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       });
       Ufloor = sus.U;
       records.push(...sus.records.map((r) => ({ ...r, title: `Plancher — ${r.title}` })));
-      toVerify.push('plancher sur vide fermé par une plinthe : EN ISO 13370 § 9.3 (formules saisies sans relecture du texte), vent 4 m/s, facteur d’abri 0,05 — les jonctions de la rive basse restent comptées à l’air libre (prudent)');
-      if (uf.wetGround && eps === 0) toVerify.push('vide sous plancher fermé sans ouverture au-dessus d’un sol humide : risque de condensation sous le plancher — ventiler la plinthe et poser une bâche au sol');
+      const t13370 = 'plancher sur vide fermé par une plinthe : EN ISO 13370 § 9.3 (formules saisies sans relecture du texte), vent 4 m/s, facteur d’abri 0,05 — les jonctions de la rive basse restent comptées à l’air libre (prudent)';
+      if (isConfirmed('underfloor')) confirmedText('underfloor', 'plancher sur vide fermé par une plinthe : EN ISO 13370 § 9.3');
+      else {
+        toVerify.push(t13370);
+        ask('underfloor', t13370, { kind: 'confirm', id: 'underfloor', label: 'Méthode EN ISO 13370 relue et acceptée' });
+      }
+      if (uf.wetGround && eps === 0) {
+        const t = 'vide sous plancher fermé sans ouverture au-dessus d’un sol humide : risque de condensation sous le plancher — ventiler la plinthe et poser une bâche au sol';
+        toVerify.push(t);
+        ask('underfloor-wet', t, { kind: 'goto', step: 'parts' });
+      }
     }
   }
   for (const [d, name] of [
@@ -717,7 +802,10 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     [floorD, 'Plancher'],
   ] as Array<[DetailResult, string]>) {
     missing.push(...d.missing.map((m) => `${name} : ${m}`));
-    if (d.quality === 'suggested') toVerify.push(`${name} (λ à vérifier)`);
+    if (d.quality === 'suggested') {
+      toVerify.push(`${name} (λ à vérifier)`);
+      askMaterials(d.verifyKeys, name, [`${name} (λ à vérifier)`]);
+    }
     const rec = d.records.find((x) => x.key === 'thermal.Ueq');
     if (rec) records.push({ ...rec, title: `${name} — ${rec.title}` });
   }
@@ -727,12 +815,36 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const vapour = vapourChecks(vapourElements({ construction: wc }, build, lib, settings.vapourSd ?? {}), heatedRooms.length ? heatedRooms : [zoneConditions(undefined)], settings.climate);
   for (const v of vapour) {
     const nm = v.element === 'wall' ? 'les murs' : v.element === 'roof' ? 'la toiture' : 'le plancher';
-    if (v.result.missing.length) toVerify.push(`condensation dans ${nm} : ${v.result.missing.join(', ')} à saisir (fiche du produit)`);
-    else if (v.monthly && !v.monthly.none && !v.monthly.dries) toVerify.push(`condensation dans ${nm} qui ne sèche pas en un an (${num(v.monthly.left, 0)} g/m² restent ${v.monthly.maxPlane})`);
-    else if (!v.monthly && v.result.planes.length) toVerify.push(`condensation possible dans ${nm} (${v.result.planes[0].name}) aux conditions de calcul, ${num(v.result.perDay, 1)} g/m² par jour : à vérifier mois par mois avec le climat du lieu`);
+    const whereV = v.element === 'wall' ? 'Murs' : v.element === 'roof' ? 'Toiture' : 'Plancher';
+    if (v.result.missing.length) {
+      const t = `condensation dans ${nm} : ${v.result.missing.join(', ')} à saisir (fiche du produit)`;
+      toVerify.push(t);
+      // une question par couche sans sd (clé de matériau / produit) : le sd se saisit sur place
+      for (const l of v.layers)
+        if (l.sd === undefined && !l.tight && l.key) {
+          const prev = questions.find((q) => q.id === `sd:${l.key}`);
+          if (prev) {
+            prev.answers.push(t);
+            if (!prev.where?.includes(whereV)) prev.where?.push(whereV);
+          } else ask(`sd:${l.key}`, `sd (résistance à la vapeur) de « ${l.name} »`, { kind: 'sd', key: l.key }, [t], [whereV]);
+        }
+    } else if (v.monthly && !v.monthly.none && !v.monthly.dries) {
+      const t = `condensation dans ${nm} qui ne sèche pas en un an (${num(v.monthly.left, 0)} g/m² restent ${v.monthly.maxPlane})`;
+      toVerify.push(t);
+      ask(`glaser-dry:${v.element}`, t, { kind: 'goto', step: 'parts' });
+    } else if (!v.monthly && v.result.planes.length) {
+      const t = `condensation possible dans ${nm} (${v.result.planes[0].name}) aux conditions de calcul, ${num(v.result.perDay, 1)} g/m² par jour : à vérifier mois par mois avec le climat du lieu`;
+      toVerify.push(t);
+      ask(`glaser-month:${v.element}`, t, { kind: 'goto', step: 'envelope' });
+    }
     // isolant compté étanche par ses parements aluminium : seulement si les joints sont fermés
     if (settings.roofJointsTaped === false)
-      for (const l of v.layers) if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') toVerify.push(`${nm} : « ${l.name} » compté étanche à la vapeur (parements aluminium) — joints entre plaques et le long des gîtes à fermer au ruban aluminium`);
+      for (const l of v.layers)
+        if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') {
+          const t = `${nm} : « ${l.name} » compté étanche à la vapeur (parements aluminium) — joints entre plaques et le long des gîtes à fermer au ruban aluminium`;
+          toVerify.push(t);
+          ask(`taped:${v.element}`, t, { kind: 'taped' });
+        }
     if (v.result.planes.length) {
       const pl = v.result.planes[0];
       const pt = v.result.points[pl.index];
@@ -769,8 +881,13 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       return { id, rh: c.rh, G: c.moisture?.G ?? 0, Q: c.moisture?.Q ?? 0, alerts: c.moisture?.alerts ?? [] };
     });
   for (const m of moisture) {
-    if (m.alerts.includes('gas-heater')) toVerify.push(`${m.id} : chauffage à combustion sans évacuation — ${num(m.G, 0)} g d'eau par heure dans la box (humidité ${num(m.rh * 100, 0)} %) ; chauffer à l'électricité ou évacuer les fumées`);
-    else if (m.alerts.includes('saturated') || m.alerts.includes('no-ventilation')) toVerify.push(`${m.id} : humidité calculée ${num(m.rh * 100, 0)} % (saturation) — ventilation insuffisante pour l'occupation saisie`);
+    let t = '';
+    if (m.alerts.includes('gas-heater')) t = `${m.id} : chauffage à combustion sans évacuation — ${num(m.G, 0)} g d'eau par heure dans la box (humidité ${num(m.rh * 100, 0)} %) ; chauffer à l'électricité ou évacuer les fumées`;
+    else if (m.alerts.includes('saturated') || m.alerts.includes('no-ventilation')) t = `${m.id} : humidité calculée ${num(m.rh * 100, 0)} % (saturation) — ventilation insuffisante pour l'occupation saisie`;
+    if (t) {
+      toVerify.push(t);
+      ask(`moisture:${m.id}`, t, { kind: 'goto', step: 'envelope' });
+    }
   }
 
   // ─── quantités (modèle ou saisies) ───
@@ -892,7 +1009,14 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   // simple vitrage 10 mm (EN ISO 6946) tant que l'Uw du produit n'est pas saisi
   const glazingU = settings.glazingU ?? 1 / (0.13 + 0.01 / 1.0 + 0.04);
   const Hglazing = area('glazing') > 0 ? glazingU * bWeighted('glazing') : 0;
-  if (area('glazing') > 0) toVerify.push(settings.glazingU ? `vitrages : Uw ${num(glazingU, 2)} saisi, à confirmer par la fiche` : 'vitrages : U d’un simple vitrage 10 mm calculé, à remplacer par l’Uw du produit');
+  if (area('glazing') > 0) {
+    if (settings.glazingU && isConfirmed('glazing', settings.glazingU)) confirmedText('glazing', `vitrages : Uw ${num(glazingU, 2)} W/m²K (fiche)`);
+    else {
+      const t = settings.glazingU ? `vitrages : Uw ${num(glazingU, 2)} saisi, à confirmer par la fiche` : 'vitrages : U d’un simple vitrage 10 mm calculé, à remplacer par l’Uw du produit';
+      toVerify.push(t);
+      ask('glazing', t, { kind: 'confirm', id: 'glazing', value: settings.glazingU, unit: 'W/m²K', label: 'Uw du vitrage (fiche du produit)' });
+    }
+  }
   const Hbridges = sum(bridges.map((b) => (b.psi ?? NaN) * b.length));
   const HdoorPose = settings.door.psi * Lpose;
   const target = settings.target.value;
@@ -904,8 +1028,12 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const elements = settings.pointElements?.length && !opts.fast ? studyElements(settings.pointElements, build, lookup, env.counts.ground ?? env.counts.modules) : undefined;
   const Helements = elements ? sum(elements.map((e) => e.H ?? 0)) : 0;
   for (const e of elements ?? []) {
-    if (e.missing.length) toVerify.push(`${e.name} : ${e.missing.join(', ')} à saisir — pas compté`);
-    else if (e.quality === 'suggested') toVerify.push(`${e.name} : λ du matériau à vérifier`);
+    const t = e.missing.length ? `${e.name} : ${e.missing.join(', ')} à saisir — pas compté` : e.quality === 'suggested' ? `${e.name} : λ du matériau à vérifier` : '';
+    if (!t) continue;
+    toVerify.push(t);
+    const el = settings.pointElements?.find((x) => x.id === e.id);
+    if (e.quality === 'suggested' && !e.missing.length && el?.material) askMaterials([el.material], e.name, [t]);
+    else ask(`element:${e.id}`, t, { kind: 'goto', step: 'parts' });
   }
   const Hrest = H0 + Hglazing + Hbridges + HdoorPose + Hpoints + Helements;
   const AdoorB = bWeighted('door');
@@ -919,7 +1047,12 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   } else if (settings.door.mode === 'class' && settings.door.U) {
     Udoor = settings.door.U;
     doorFrom = `classe choisie (U ≤ ${num(Udoor, 1)}, à demander au fournisseur)`;
-    toVerify.push('portes : classe de performance à confirmer par la fiche du fournisseur');
+    if (isConfirmed('door-class', Udoor)) confirmedText('door-class', `portes : U ≤ ${num(Udoor, 1)} W/m²K (fournisseur)`);
+    else {
+      const t = 'portes : classe de performance à confirmer par la fiche du fournisseur';
+      toVerify.push(t);
+      ask('door-class', t, { kind: 'confirm', id: 'door-class', value: Udoor, unit: 'W/m²K', label: 'U de la porte (fiche du fournisseur)' });
+    }
   } else {
     Udoor = doorRecommended ?? DOOR_CLASSES[0];
     doorFrom =
@@ -928,9 +1061,20 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
         : (doorNeeded as number) < DOOR_CLASSES[DOOR_CLASSES.length - 1]
           ? 'meilleure classe proposée (ne suffit pas seule)'
           : 'classe conseillée pour atteindre l’objectif';
-    if (Adoor > 0) toVerify.push(`portes : U ≤ ${num(Udoor, 1)} conseillé — à demander au fournisseur`);
+    if (Adoor > 0) {
+      const t = `portes : U ≤ ${num(Udoor, 1)} conseillé — à demander au fournisseur`;
+      toVerify.push(t);
+      ask('door', t, { kind: 'door', recommended: Udoor });
+    }
   }
-  if (Lpose > 0) toVerify.push(`pose des portes : ψ ${num(settings.door.psi, 2)} W/mK supposé (pré-calcul de Berne), à calculer avec le dormant réel`);
+  if (Lpose > 0) {
+    if (isConfirmed('door-pose', settings.door.psi)) confirmedText('door-pose', `pose des portes : ψ ${num(settings.door.psi, 2)} W/mK`);
+    else {
+      const t = `pose des portes : ψ ${num(settings.door.psi, 2)} W/mK supposé (pré-calcul de Berne), à calculer avec le dormant réel`;
+      toVerify.push(t);
+      ask('door-pose', t, { kind: 'confirm', id: 'door-pose', value: settings.door.psi, unit: 'W/mK', label: 'ψ de pose des portes' });
+    }
+  }
   const Hdoor = bWeighted('door') * Udoor;
 
   // ─── bilan ───
@@ -1037,15 +1181,42 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   ];
   if (stack > 0) {
     const band = build.stack?.band;
-    toVerify.push(
-      band
-        ? `jonctions entre niveaux : vide de ${num(build.stack?.gap ?? STACK_GAP, 0)} mm entre la toiture du bas et le plancher du haut, isolé par l’extérieur sur toute la hauteur (PIR ${num(band.t, 0)} mm) — hauteur du vide : hypothèse à confirmer`
-        : `jonctions entre niveaux : vide de ${num(build.stack?.gap ?? STACK_GAP, 0)} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande — hypothèse à confirmer`,
-    );
-  } else if (env.counts.levels > 1 && stackMode(settings) === 'open')
-    toVerify.push('box superposées : vide entre la toiture du bas et le plancher du haut derrière un parement non isolé, compté comme l’air extérieur (prudent) — ou l’isoler par l’extérieur (étape 1)');
+    const gap = build.stack?.gap ?? STACK_GAP;
+    if (isConfirmed('stack', gap)) confirmedText('stack', `jonctions entre niveaux : vide de ${num(gap, 0)} mm`);
+    else {
+      const t = band
+        ? `jonctions entre niveaux : vide de ${num(gap, 0)} mm entre la toiture du bas et le plancher du haut, isolé par l’extérieur sur toute la hauteur (PIR ${num(band.t, 0)} mm) — hauteur du vide : hypothèse à confirmer`
+        : `jonctions entre niveaux : vide de ${num(gap, 0)} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande — hypothèse à confirmer`;
+      toVerify.push(t);
+      ask('stack', t, { kind: 'confirm', id: 'stack', value: gap, unit: 'mm', label: 'Hauteur du vide entre niveaux (mesurée)' });
+    }
+  } else if (env.counts.levels > 1 && stackMode(settings) === 'open') {
+    const t = 'box superposées : vide entre la toiture du bas et le plancher du haut derrière un parement non isolé, compté comme l’air extérieur (prudent) — ou l’isoler par l’extérieur (étape 1)';
+    toVerify.push(t);
+    ask('stack-open', t, { kind: 'goto', step: 'envelope' });
+  }
+  // matériaux à confirmer en premier, puis les autres questions ; toute ligne « à vérifier » sans question = note
+  const matList: StudyQuestion[] = [...matQ].map(([key, q]) => {
+    const m = lib.materials.get(key);
+    const p = m ? undefined : lib.products.get(key);
+    const name = m?.name.fr ?? (p ? `${p.brand ? `${p.brand} ` : ''}${p.name}` : key);
+    const lambda = m?.lambda ?? p?.lambdaDesign ?? p?.lambdaD;
+    const src = m?.source ?? p?.source;
+    return {
+      id: `mat:${key}`,
+      text: `${name}${lambda !== undefined ? ` — λ ${num(lambda, 3)} W/mK` : ''}`,
+      where: [...q.where],
+      action: { kind: 'material', key, product: !m, ...(lambda !== undefined ? { lambda } : {}), ...(src ? { source: src.ref, ...(src.note ? { note: src.note } : {}) } : {}) },
+      answers: [...q.answers],
+    };
+  });
+  const linked = new Set([...matList, ...questions].flatMap((q) => q.answers));
+  const notes: StudyQuestion[] = [...new Set(toVerify)].filter((t) => !linked.has(t)).map((t, i) => ({ id: `note:${i}`, text: t, action: { kind: 'note' }, answers: [t] }));
+  const allQuestions = [...matList, ...questions, ...notes];
   return {
     inputKey: studyKey(env, settings),
+    ...(allQuestions.length ? { questions: allQuestions } : {}),
+    ...(confirmed.length ? { confirmed } : {}),
     vapour,
     ...(fields.length ? { fields } : {}),
     ...(sheets ? { sheets } : {}),

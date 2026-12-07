@@ -30,6 +30,8 @@ export interface LayerResult {
   vent?: 'unventilated' | 'slightly' | 'ventilated';
   /** couche ignorée (au-delà d'une lame d'air fortement ventilée) */
   excluded?: boolean;
+  /** lattage compté dans la couche : fraction de bois, λ du bois, λ de la couche sans lattage */
+  battens?: { key: string; fraction: number; lambda: number; lambdaLayer: number };
 }
 
 export interface ConstructionOptions {
@@ -62,6 +64,8 @@ export interface ConstructionResult {
   quality: 'ok' | 'suggested' | 'incomplete';
   missing: string[];
   toVerify: string[];
+  /** clés des matériaux / produits « à vérifier » de la bibliothèque qui comptent dans le calcul (questions du Bilan) */
+  verifyKeys: string[];
   warnings: string[];
   records: CalcRecord[];
 }
@@ -74,8 +78,38 @@ function thicknessAvailable(p: ThermalProduct, t: number): boolean {
   return t >= th.min - 0.5 && t <= th.max + 0.5 && Math.abs(((t - th.min) / th.step) % 1) < 1e-6;
 }
 
-/** Couche → R. Ne devine rien : un λ absent rend la couche « manquante ». */
+/**
+ * Couche → R. Ne devine rien : un λ absent rend la couche « manquante ». Lattage dans la couche (lame d'air non
+ * ventilée, vide technique, isolant entre lattes) : λ équivalent = f · λ bois + (1 − f) · λ couche, f = largeur /
+ * entraxe — méthode des couches d'EN ISO 6946 § 6.7.2.3 (limite inférieure : prudent) ; dans une lame fortement
+ * ventilée, le lattage est hors calcul comme la lame (§ 6.9.4).
+ */
 export function resolveLayer(l: ConstructionLayer, index: number, lib: ThermalLibrary, flow: FlowDirection): LayerResult {
+  const r = resolveLayerBase(l, index, lib, flow);
+  const b = l.battens;
+  if (!b || r.vent === 'ventilated' || r.R === undefined || !(r.R > 0) || !(b.width > 0) || !(b.spacing > b.width)) return r;
+  const m = lib.materials.get(b.material);
+  const name = `${r.name} + lattage ${num(b.width, 0)} mm tous les ${num(b.spacing, 0)} mm`;
+  if (!m?.lambda) return { ...r, name, R: undefined, how: 'missing', status: 'missing', note: `λ du lattage inconnu (${m?.name.fr ?? b.material})` };
+  const d = l.thickness / 1000;
+  const lambdaLayer = r.lambda ?? d / r.R;
+  const fraction = b.width / b.spacing;
+  const lambda = fraction * m.lambda + (1 - fraction) * lambdaLayer;
+  const status: Status = r.status === 'missing' || m.status === 'missing' ? 'missing' : r.status === 'suggested' || m.status === 'suggested' ? 'suggested' : 'known';
+  return {
+    ...r,
+    name,
+    lambda,
+    R: d / lambda,
+    status,
+    battens: { key: m.key, fraction, lambda: m.lambda, lambdaLayer },
+    note: [r.note, `lattage compté dans la couche : λ = ${num(fraction, 3)} × ${num(m.lambda, 3)} + ${num(1 - fraction, 3)} × ${num(lambdaLayer, 3)} = ${num(lambda, 4)} W/mK (EN ISO 6946 § 6.7.2.3, limite inférieure — prudent)`]
+      .filter(Boolean)
+      .join(' ; '),
+  };
+}
+
+function resolveLayerBase(l: ConstructionLayer, index: number, lib: ThermalLibrary, flow: FlowDirection): LayerResult {
   const d = l.thickness / 1000;
   const base = { index, thickness: l.thickness, role: l.role };
   if (l.role === 'air' || l.air) {
@@ -193,6 +227,17 @@ export function computeConstruction(c: Construction, lib: ThermalLibrary, opts: 
     else if (l.status === 'missing') missing.push(`${l.name} (couche ${l.index + 1})`);
     if (l.note && l.R !== undefined && (l.note.includes('absente') || l.note.includes('hors du domaine'))) warnings.push(`${l.name} : ${l.note}`);
   }
+  // matériaux / produits « à vérifier » réellement utilisés (couches calculées, lattage, ossature)
+  const verifyKeys = new Set<string>();
+  const statusOf = (key: string | undefined) => (key ? (lib.materials.get(key)?.status ?? lib.products.get(key)?.status) : undefined);
+  for (const l of active) {
+    if (l.status !== 'suggested') continue;
+    const ref = c.layers[l.index]?.ref ?? {};
+    const key = ref.product ?? ref.material;
+    if (key && statusOf(key) === 'suggested') verifyKeys.add(key);
+    if (l.battens && statusOf(l.battens.key) === 'suggested') verifyKeys.add(l.battens.key);
+  }
+  if (c.framing && statusOf(c.framing.material) === 'suggested') verifyKeys.add(c.framing.material);
   const thickness = sum(layers.map((l) => l.thickness));
   const result: ConstructionResult = {
     element: c.element,
@@ -206,6 +251,7 @@ export function computeConstruction(c: Construction, lib: ThermalLibrary, opts: 
     quality: 'ok',
     missing,
     toVerify,
+    verifyKeys: [...verifyKeys],
     warnings,
     records,
   };

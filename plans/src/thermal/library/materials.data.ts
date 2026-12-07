@@ -33,6 +33,16 @@ export const MATERIALS: ThermalMaterial[] = [
   m('CONTREPLAQUE-700', 'Contreplaqué 700 kg/m³ (bouleau)', 'Sperrholz 700 kg/m³ (Birke)', 'Plywood 700 kg/m³ (birch)', 'board', 0.17, { rho: 700, cp: 1600, mu: 220 }),
   m('OSB-650', 'Panneau OSB 650 kg/m³', 'OSB-Platte 650 kg/m³', 'OSB 650 kg/m³', 'board', 0.13, { rho: 650, cp: 1700, mu: 50 }),
   m('MDF-600', 'Panneau de fibres MDF 600 kg/m³', 'MDF-Platte 600 kg/m³', 'MDF board 600 kg/m³', 'board', 0.14, { rho: 600, cp: 1700, mu: 12 }),
+  // MDF hydrofuge à parement blanc sur les deux faces, chants fermés (A. Pinchart 07.12.2026 : « le MDF hydro avec un
+  // contreplacage blanc de chaque côté, les chants sont fermés aussi, en 16 mm ») : λ des fiches MDF courantes (0,12 à
+  // 0,15 W/mK selon l'épaisseur, EN 13986), à remplacer par la fiche du panneau acheté ; sd des parements à saisir (la
+  // fiche du fabricant) — les parements mélaminés freinent la vapeur bien plus que le MDF nu, on ne le devine pas.
+  m('MDF-HYDRO-BLANC', 'MDF hydrofuge, parement blanc 2 faces, chants fermés', 'MDF feuchtebeständig, beidseitig weiß beschichtet, Kanten geschlossen', 'Moisture-resistant MDF, white faced both sides, sealed edges', 'board', 0.14, { cp: 1700, color: '#f1f5f9', defaultT: 16 }, {
+    kind: 'user',
+    ref: 'valeur typique des fiches MDF (λ 0,12 à 0,15 W/mK selon l’épaisseur, EN 13986)',
+    date: '2026-12-07',
+    note: 'à remplacer par le λ et le sd de la fiche du panneau (parements blancs et chants fermés : sd à saisir)',
+  }),
   m('PLATRE-900', 'Plaque de plâtre 900 kg/m³', 'Gipskartonplatte 900 kg/m³', 'Gypsum plasterboard 900 kg/m³', 'board', 0.25, { rho: 900, cp: 1000, mu: 10 }),
   m('FIBRE-CIMENT-1400', 'Plaque fibre-ciment (bardage, λ 0,35)', 'Faserzementplatte (Bekleidung, λ 0,35)', 'Fibre cement board (cladding, λ 0.35)', 'board', 0.35, { rho: 1400, cp: 1000, mu: 50 }, TYPICAL),
   // minéraux, verre

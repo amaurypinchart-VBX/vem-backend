@@ -450,9 +450,43 @@ await page.locator('[data-testid^="shapes-draw-"]').first().click();
 await page.getByTestId('shapes-footer').waitFor({ timeout: 60000 });
 check('formes dessinées : bouton « Garder mes formes » (désactivé tant que rien n’est dessiné)', await page.getByTestId('shapes-apply').isDisabled());
 await page.getByTestId('detail-close').click();
+// réisolation par l'intérieur (07.12.2026) : PIR 40 partout, puis retirer
+await page.getByTestId('thermal-step-parts').click();
+await page.getByTestId('inside-caps').waitFor({ timeout: 30000 });
+const firstInside = page.locator('[data-testid^="inside-caps-"][data-testid$="-select"]').first();
+const beforeInside = await firstInside.inputValue();
+await page.getByTestId('inside-caps-40').click();
+await page.waitForTimeout(300);
+check(`réisolation intérieure : PIR 40 partout (${await firstInside.locator('option:checked').textContent()})`, /intérieur|canal/.test(await firstInside.locator('option:checked').textContent()));
+await page.getByTestId('inside-caps').screenshot({ path: SHOTS + 'thermal-inside-caps.png' });
+await page.getByTestId('inside-caps-none').click();
+await page.waitForTimeout(300);
+check('réisolation intérieure : « Retirer »', (await firstInside.inputValue()) === '' || (await firstInside.inputValue()) === beforeInside);
+await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 180000 });
 // bilan
 await page.getByTestId('thermal-step-bilan').click();
 check('bilan : ce qui pèse le plus', (await page.getByTestId('pareto').locator('tr').count()) >= 4);
+// questions à régler : une confirmation avec sa valeur, puis la retirer
+await page.getByTestId('questions-card').waitFor({ timeout: 30000 });
+const nQ0 = await page.getByTestId('questions-card').locator('div[data-testid^="question-"]').count();
+check(`bilan : questions à régler (${nQ0})`, nQ0 > 0);
+const confirmBtn = page.locator('[data-testid^="question-"][data-testid$="-confirm"]').last();
+if (await confirmBtn.count()) {
+  const qid = (await confirmBtn.getAttribute('data-testid')).replace(/^question-/, '').replace(/-confirm$/, '');
+  await confirmBtn.click();
+  await page.waitForTimeout(800);
+  await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 180000 });
+  const gone = (await page.getByTestId(`question-${qid}`).count()) === 0;
+  const isConf = (await page.getByTestId('questions-confirmed').count()) === 1;
+  check(`question « ${qid} » confirmée → retirée des questions (${gone ? 'oui' : 'non'}${isConf ? ', listée comme confirmée' : ''})`, gone || isConf);
+  await page.getByTestId('questions-card').screenshot({ path: SHOTS + 'thermal-questions.png' });
+  const undo = page.locator('[data-testid^="confirmed-"][data-testid$="-undo"]').first();
+  if (await undo.count()) {
+    await undo.click();
+    await page.waitForTimeout(800);
+    await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 180000 });
+  }
+}
 await page.screenshot({ path: SHOTS + 'thermal-study-bilan.png', fullPage: true });
 // solutions
 await page.getByTestId('thermal-step-solutions').click();

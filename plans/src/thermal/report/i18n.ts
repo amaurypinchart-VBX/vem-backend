@@ -65,6 +65,7 @@ export interface ThermalLabels {
     levers: string;
     notVerified: string;
     toVerify: string;
+    confirmed: string;
     missing: string;
     warnings: string;
     annex: string;
@@ -111,11 +112,18 @@ export interface ThermalLabels {
     layerAir: string;
     framingLine: (txt: string) => string;
     wallSectionCaption: (name: string) => string;
+    /** coupe en matériaux d'une période (toiture, plancher) ou d'une jonction */
+    materialCaption: (name: string) => string;
+    roofSectionName: string;
+    floorSectionName: string;
+    battenShort: string;
     wallFraming: (framing: string, spacing: string, u: string) => string;
     wallDrawnNote: string;
     /** pose de la paroi dessinée : out = débord en mm (texte) ou null = à fleur */
     wallPose: (out: string | null, posts: boolean, rims: boolean) => string;
-    displayLegend: { vapour: string; membrane: string; outside: string };
+    displayLegend: { vapour: string; membrane: string; outside: string; batten: string };
+    /** lattage dans une couche (compté) / dans la lame ventilée (hors calcul) */
+    battensIn: (w: string, spacing: string, counted: boolean) => string;
     framingWords: Array<[string, string]>;
     studsIn: (name: string, spacing: string) => string;
     ventedLayer: (t: string) => string;
@@ -149,6 +157,8 @@ export interface ThermalLabels {
     stackNoteBand: (gap: string, band: string) => string;
     stackOpen: string;
     verifyStack: (gap: string) => string;
+    /** hypothèse confirmée dans l'étude (Bilan › Questions) */
+    confirmedLine: (what: 'glazing' | 'door-class' | 'door-pose' | 'stack' | 'underfloor', value: string | undefined, by: string, date: string) => string;
     verifyStackBand: (gap: string, band: string) => string;
     verifyStackOpen: string;
     moistureIntro: string;
@@ -304,6 +314,7 @@ const FR: ThermalLabels = {
     levers: 'Solutions évaluées une à une',
     notVerified: 'Non vérifié et réserves',
     toVerify: 'Données à vérifier',
+    confirmed: 'Hypothèses confirmées',
     missing: 'Données manquantes',
     warnings: 'Remarques',
     annex: 'Annexe — détail des calculs',
@@ -373,6 +384,10 @@ const FR: ThermalLabels = {
     layersCols: ['Couche (int. → ext.)', 'e (mm)', 'λ (W/mK)', 'R (m²K/W)', 'Statut'],
     layerAir: 'lame d’air',
     framingLine: (t) => `Ossature : ${t}.`,
+    materialCaption: (n) => `Coupe en matériaux : ${n}`,
+    roofSectionName: 'toiture courante (une période des solives, coupe verticale)',
+    floorSectionName: 'plancher courant (une période des solives, coupe verticale)',
+    battenShort: 'lattes',
     wallSectionCaption: (n) => `Coupe en plan du mur courant (une période des montants) — ${n}`,
     wallFraming: (f, e, u) => `Montants ${f} tous les ${e} mm dans l’isolant : U équivalent calculé en 2D sur une période = ${u} W/m²K (le même mur sert de flanc aux coupes des ponts thermiques).`,
     wallDrawnNote: 'Les coupes des ponts thermiques (§ 5) sont dessinées avec cette paroi : montants, isolant, membranes, lame d’air ventilée et bardage (ces deux derniers dessinés, hors calcul : Rse = Rsi, EN ISO 6946 § 6.9.4).',
@@ -380,7 +395,8 @@ const FR: ThermalLabels = {
       out === null
         ? 'Pose : à fleur de la box, rien par l’extérieur — les poteaux et les rives ne sont pas couverts dehors, ils sont réisolés par l’intérieur.'
         : `Pose : la paroi dépasse de ${out} mm vers l’extérieur, ${posts ? 'devant les poteaux' : 'entre les poteaux (poteaux non couverts dehors)'}, ${rims ? 'et devant les rives de toiture et de plancher' : 'sans remonter sur la toiture ni descendre sur le plancher (rives réisolées par l’intérieur)'}.`,
-    displayLegend: { vapour: 'pare-vapeur', membrane: 'membrane mince (pare-pluie…)', outside: 'dessiné, hors calcul (bardage)' },
+    displayLegend: { vapour: 'pare-vapeur', membrane: 'membrane mince (pare-pluie…)', outside: 'dessiné, hors calcul (bardage)', batten: 'lattage' },
+    battensIn: (w, e, counted) => `+ lattage ${w} mm tous les ${e} mm${counted ? '' : ' (hors calcul)'}`,
     framingWords: [],
     studsIn: (n, e) => `+ montants ${n} tous les ${e} mm`,
     ventedLayer: (t) => `Lame d’air fortement ventilée ${t} mm (Rse = Rsi)`,
@@ -411,6 +427,8 @@ const FR: ThermalLabels = {
     stackNote: (gap) => `Jonctions entre niveaux : la box du haut est posée sur la box du bas avec un vide de ${gap} mm entre la toiture du bas et le plancher du haut, fermé en façade par une bande ; la toiture du bas et le plancher du haut séparent deux locaux chauffés (pas de perte), le pont thermique est calculé sur la coupe de la jonction.`,
     stackNoteBand: (gap, band) => `Jonctions entre niveaux : la box du haut est posée sur la box du bas avec un vide de ${gap} mm entre la toiture du bas et le plancher du haut, réisolé par l’extérieur sur toute la hauteur (PIR ${band} mm devant les rives et le vide) ; la toiture du bas et le plancher du haut séparent deux locaux chauffés (pas de perte), le pont thermique est calculé sur la coupe de la jonction.`,
     stackOpen: 'Jonctions entre niveaux : vide entre les box superposées derrière un parement non isolé (ou ouvert) ; le parement abrite du vent mais n’isole pas, le vide est compté comme l’air extérieur (prudent) : la toiture du bas et le plancher du haut sont des parois extérieures, avec une rive haute en bas et une rive basse en haut.',
+    confirmedLine: (what, value, by, date) =>
+      `${{ glazing: 'Uw des vitrages', 'door-class': 'U des portes (fournisseur)', 'door-pose': 'ψ de pose des portes', stack: 'vide entre niveaux', underfloor: 'plancher sur vide fermé par une plinthe : méthode EN ISO 13370 § 9.3' }[what]}${value ? ` : ${value}` : ''} — confirmé par ${by} le ${date}`,
     verifyStack: (gap) => `jonctions entre niveaux : vide de ${gap} mm fermé en façade par une bande (hypothèse à confirmer sur l’installation)`,
     verifyStackBand: (gap, band) => `jonctions entre niveaux : vide de ${gap} mm réisolé par l’extérieur (PIR ${band} mm) — hauteur du vide à confirmer sur l’installation`,
     verifyStackOpen: 'box superposées : vide derrière un parement non isolé compté comme l’air extérieur (prudent) — l’isoler par l’extérieur supprime ces pertes',
@@ -576,6 +594,7 @@ const EN: ThermalLabels = {
     levers: 'Solutions assessed one by one',
     notVerified: 'Not checked and reservations',
     toVerify: 'Data to be verified',
+    confirmed: 'Confirmed assumptions',
     missing: 'Missing data',
     warnings: 'Remarks',
     annex: 'Annex — calculation details',
@@ -645,6 +664,10 @@ const EN: ThermalLabels = {
     layersCols: ['Layer (int. → ext.)', 'd (mm)', 'λ (W/mK)', 'R (m²K/W)', 'Status'],
     layerAir: 'air layer',
     framingLine: (t) => `Framing: ${t}.`,
+    materialCaption: (n) => `Section by material: ${n}`,
+    roofSectionName: 'plain roof (one joist period, vertical section)',
+    floorSectionName: 'plain floor (one joist period, vertical section)',
+    battenShort: 'battens',
     wallSectionCaption: (n) => `Horizontal section of the plain wall (one stud period) — ${n}`,
     wallFraming: (f, e, u) => `Studs ${f} every ${e} mm in the insulation: equivalent U calculated in 2D over one period = ${u} W/m²K (the same wall is the flanking element of the thermal bridge sections).`,
     wallDrawnNote: 'The thermal bridge sections (§ 5) are drawn with this wall: studs, insulation, membranes, ventilated air layer and cladding (the last two drawn, not calculated: Rse = Rsi, EN ISO 6946 § 6.9.4).',
@@ -652,7 +675,8 @@ const EN: ThermalLabels = {
       out === null
         ? 'Installation: flush with the box, nothing on the outside — the posts and rims are not covered outside, they are insulated again from the inside.'
         : `Installation: the wall projects ${out} mm outwards, ${posts ? 'in front of the posts' : 'between the posts (posts not covered outside)'}, ${rims ? 'and in front of the roof and floor rims' : 'without running up over the roof or down over the floor (rims insulated from the inside)'}.`,
-    displayLegend: { vapour: 'vapour control layer', membrane: 'thin membrane (breather…)', outside: 'drawn, not calculated (cladding)' },
+    displayLegend: { vapour: 'vapour control layer', membrane: 'thin membrane (breather…)', outside: 'drawn, not calculated (cladding)', batten: 'battens' },
+    battensIn: (w, e, counted) => `+ battens ${w} mm every ${e} mm${counted ? '' : ' (not calculated)'}`,
     framingWords: [['bois', 'timber'], ['acier', 'steel'], ['montant', 'stud']],
     studsIn: (n, e) => `+ studs ${n} every ${e} mm`,
     ventedLayer: (t) => `Well-ventilated air layer ${t} mm (Rse = Rsi)`,
@@ -683,6 +707,8 @@ const EN: ThermalLabels = {
     stackNote: (gap) => `Junctions between levels: the upper box stands on the lower box with a ${gap} mm gap between the lower roof and the upper floor, closed at the façade by a band; the lower roof and the upper floor separate two heated rooms (no loss), the thermal bridge is calculated on the section of the junction.`,
     stackNoteBand: (gap, band) => `Junctions between levels: the upper box stands on the lower box with a ${gap} mm gap between the lower roof and the upper floor, insulated from the outside over the whole height (${band} mm PIR in front of the edge beams and the gap); the lower roof and the upper floor separate two heated rooms (no loss), the thermal bridge is calculated on the section of the junction.`,
     stackOpen: 'Junctions between levels: the gap between the stacked boxes is behind an uninsulated cladding (or open); the cladding shelters from the wind but does not insulate, the gap is counted as outside air (on the safe side): the lower roof and the upper floor are external elements, with a top edge below and a bottom edge above.',
+    confirmedLine: (what, value, by, date) =>
+      `${{ glazing: 'glazing Uw', 'door-class': 'door U (supplier)', 'door-pose': 'door installation ψ', stack: 'gap between levels', underfloor: 'suspended floor closed by a skirt: EN ISO 13370 § 9.3 method' }[what]}${value ? `: ${value}` : ''} — confirmed by ${by} on ${date}`,
     verifyStack: (gap) => `junctions between levels: ${gap} mm gap closed at the façade by a band (assumption to be confirmed on the installation)`,
     verifyStackBand: (gap, band) => `junctions between levels: ${gap} mm gap insulated from the outside (${band} mm PIR) — gap height to be confirmed on the installation`,
     verifyStackOpen: 'stacked boxes: gap behind an uninsulated cladding counted as outside air (on the safe side) — insulating it from the outside removes these losses',
@@ -854,6 +880,7 @@ const DE: ThermalLabels = {
     levers: 'Einzeln bewertete Lösungen',
     notVerified: 'Nicht nachgewiesen und Vorbehalte',
     toVerify: 'Zu prüfende Angaben',
+    confirmed: 'Bestätigte Annahmen',
     missing: 'Fehlende Angaben',
     warnings: 'Hinweise',
     annex: 'Anhang — Rechendetails',
@@ -923,6 +950,10 @@ const DE: ThermalLabels = {
     layersCols: ['Schicht (innen → außen)', 'd (mm)', 'λ (W/mK)', 'R (m²K/W)', 'Status'],
     layerAir: 'Luftschicht',
     framingLine: (t) => `Tragwerk: ${t}.`,
+    materialCaption: (n) => `Schnitt nach Baustoffen: ${n}`,
+    roofSectionName: 'Regeldach (ein Balkenfeld, Vertikalschnitt)',
+    floorSectionName: 'Regelboden (ein Balkenfeld, Vertikalschnitt)',
+    battenShort: 'Latten',
     wallSectionCaption: (n) => `Horizontalschnitt der Regelwand (ein Ständerfeld) — ${n}`,
     wallFraming: (f, e, u) => `Ständer ${f} im Abstand von ${e} mm in der Dämmung: äquivalenter U-Wert, 2D über ein Feld berechnet = ${u} W/m²K (dieselbe Wand ist das flankierende Bauteil der Wärmebrückenschnitte).`,
     wallDrawnNote: 'Die Wärmebrückenschnitte (§ 5) sind mit dieser Wand gezeichnet: Ständer, Dämmung, Bahnen, belüftete Luftschicht und Bekleidung (die beiden letzten gezeichnet, nicht berechnet: Rse = Rsi, EN ISO 6946 § 6.9.4).',
@@ -930,7 +961,8 @@ const DE: ThermalLabels = {
       out === null
         ? 'Einbau: bündig mit der Box, außen nichts — Stützen und Randträger sind außen nicht abgedeckt, sie werden von innen nachgedämmt.'
         : `Einbau: die Wand steht ${out} mm nach außen vor, ${posts ? 'vor den Stützen' : 'zwischen den Stützen (Stützen außen nicht abgedeckt)'}, ${rims ? 'und vor den Randträgern von Dach und Boden' : 'ohne über das Dach oder den Boden zu laufen (Randträger von innen gedämmt)'}.`,
-    displayLegend: { vapour: 'Dampfbremse', membrane: 'dünne Bahn (Unterdeckbahn…)', outside: 'gezeichnet, nicht berechnet (Bekleidung)' },
+    displayLegend: { vapour: 'Dampfbremse', membrane: 'dünne Bahn (Unterdeckbahn…)', outside: 'gezeichnet, nicht berechnet (Bekleidung)', batten: 'Lattung' },
+    battensIn: (w, e, counted) => `+ Lattung ${w} mm, Abstand ${e} mm${counted ? '' : ' (nicht berechnet)'}`,
     framingWords: [['bois', 'Holz'], ['acier', 'Stahl'], ['tube', 'Rohr'], ['montant', 'Ständer']],
     studsIn: (n, e) => `+ Ständer ${n} im Abstand von ${e} mm`,
     ventedLayer: (t) => `Stark belüftete Luftschicht ${t} mm (Rse = Rsi)`,
@@ -961,6 +993,8 @@ const DE: ThermalLabels = {
     stackNote: (gap) => `Stöße zwischen Ebenen: die obere Box steht auf der unteren mit einem Zwischenraum von ${gap} mm zwischen dem unteren Dach und dem oberen Boden, an der Fassade durch ein Band geschlossen; unteres Dach und oberer Boden trennen zwei beheizte Räume (kein Verlust), die Wärmebrücke wird am Schnitt des Stoßes berechnet.`,
     stackNoteBand: (gap, band) => `Stöße zwischen Ebenen: die obere Box steht auf der unteren mit einem Zwischenraum von ${gap} mm zwischen dem unteren Dach und dem oberen Boden, von außen über die ganze Höhe gedämmt (PIR ${band} mm vor den Randträgern und dem Zwischenraum); unteres Dach und oberer Boden trennen zwei beheizte Räume (kein Verlust), die Wärmebrücke wird am Schnitt des Stoßes berechnet.`,
     stackOpen: 'Stöße zwischen Ebenen: der Zwischenraum zwischen den gestapelten Boxen liegt hinter einer ungedämmten Verkleidung (oder ist offen); die Verkleidung schützt vor Wind, dämmt aber nicht, der Zwischenraum zählt als Außenluft (auf der sicheren Seite): unteres Dach und oberer Boden sind Außenbauteile, mit einem oberen Randträger unten und einem unteren Randträger oben.',
+    confirmedLine: (what, value, by, date) =>
+      `${{ glazing: 'Uw der Verglasung', 'door-class': 'U der Türen (Lieferant)', 'door-pose': 'ψ des Türeinbaus', stack: 'Zwischenraum zwischen Ebenen', underfloor: 'Boden über geschlossenem Kriechraum: Verfahren EN ISO 13370 § 9.3' }[what]}${value ? `: ${value}` : ''} — bestätigt von ${by} am ${date}`,
     verifyStack: (gap) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, an der Fassade durch ein Band geschlossen (Annahme, an der Anlage zu bestätigen)`,
     verifyStackBand: (gap, band) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, von außen gedämmt (PIR ${band} mm) — Höhe des Zwischenraums an der Anlage zu bestätigen`,
     verifyStackOpen: 'gestapelte Boxen: Zwischenraum hinter einer ungedämmten Verkleidung als Außenluft gerechnet (auf der sicheren Seite) — eine Außendämmung beseitigt diese Verluste',

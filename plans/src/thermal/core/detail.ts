@@ -54,7 +54,8 @@ export interface DetailDisplay {
   rect?: { x: number; y: number; w: number; h: number };
   /** trait (mm) : membrane mince */
   line?: Array<[number, number]>;
-  style: 'outside' | 'vapour' | 'membrane';
+  /** outside = couche dehors hors calcul (bardage) ; batten = lattes d'un lattage (compté dans le λ de sa couche, ou hors calcul dans une lame ventilée) */
+  style: 'outside' | 'vapour' | 'membrane' | 'batten';
 }
 
 export interface DetailFlank {
@@ -139,6 +140,8 @@ export interface DetailResult {
   warnings: string[];
   missing: string[];
   quality: 'ok' | 'suggested' | 'incomplete';
+  /** clés des matériaux « à vérifier » comptés avec le λ de la bibliothèque (questions du Bilan) */
+  verifyKeys?: string[];
 }
 
 const ROUND = (v: number) => Math.round(v * 10) / 10;
@@ -186,6 +189,7 @@ export interface PreparedDetail {
   cavityCells: number[][];
   missing: string[];
   warnings: string[];
+  verifyKeys: string[];
 }
 
 /** Maillage + matériau de chaque cellule + remplissage de l'air depuis les points intérieur / extérieur. */
@@ -218,6 +222,7 @@ export function prepareDetail(spec: DetailSpec, lookup: MaterialLookup, grid: Pa
   const cy = ys.slice(0, ny).map((v, j) => (v + ys[j + 1]) / 2);
   const cellMat = new Int32Array(nx * ny).fill(-100); // −100 = vide
   const materials: PreparedDetail['materials'] = [];
+  const verifyKeys = new Set<string>();
   const matIndex = new Map<string, number>();
   const idxOf = (r: DetailRegion): number => {
     if (r.material === VOID) return -100;
@@ -227,7 +232,10 @@ export function prepareDetail(spec: DetailSpec, lookup: MaterialLookup, grid: Pa
     const m = lookup(r.material);
     const lambda = r.lambda ?? m?.lambda;
     if (!lambda || !(lambda > 0)) missing.push(`λ de « ${m?.name ?? r.material} »${r.name ? ` (${r.name})` : ''}`);
-    else if (m?.status === 'suggested' && r.lambda === undefined) warnings.push(`λ à vérifier : ${m.name ?? r.material}`);
+    else if (m?.status === 'suggested' && r.lambda === undefined) {
+      warnings.push(`λ à vérifier : ${m.name ?? r.material}`);
+      verifyKeys.add(r.material);
+    }
     k = materials.length;
     materials.push({ key: r.material, lambda: lambda && lambda > 0 ? lambda : 1, name: m?.name ?? r.material, family: m?.family, status: m?.status });
     matIndex.set(id, k);
@@ -303,7 +311,7 @@ export function prepareDetail(spec: DetailSpec, lookup: MaterialLookup, grid: Pa
     }
     cavityCells.push(cells);
   }
-  return { xs, ys, cellMat, materials, cavityCells, missing, warnings };
+  return { xs, ys, cellMat, materials, cavityCells, missing, warnings, verifyKeys: [...verifyKeys] };
 }
 
 /** Sens principal du flux d'après les points : vers l'extérieur. */
@@ -394,6 +402,7 @@ export function computeDetail(spec: DetailSpec, lookup: MaterialLookup, opts: De
     warnings,
     missing,
     quality: 'incomplete',
+    verifyKeys: prep.verifyKeys,
   });
   if (missing.length) return empty();
   if (!cellMat.some((m) => m === -1) || !cellMat.some((m) => m === -2)) {
@@ -458,6 +467,7 @@ export function computeDetail(spec: DetailSpec, lookup: MaterialLookup, opts: De
     warnings,
     missing,
     quality: warnings.some((w) => w.startsWith('λ à vérifier')) ? 'suggested' : 'ok',
+    verifyKeys: prep.verifyKeys,
     fRsiCalc: sol.coldest?.f,
   };
   records.push({

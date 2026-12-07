@@ -1,7 +1,7 @@
 // « 🧱 Composer une paroi » : une recette simple (ossature bois KVH / acier C / sans, isolant entre montants,
 // pare-vapeur, panneaux intérieur et extérieur, pare-pluie, lame d'air ventilée + bardage) → paroi type de la
 // bibliothèque (couches de l'intérieur vers l'extérieur, montants). Les λ viennent de la bibliothèque. Pur.
-import type { Construction, ConstructionLayer } from './types';
+import type { Battens, Construction, ConstructionLayer } from './types';
 
 export type WallSystem = 'timber' | 'steel' | 'none';
 export type InnerBoard = 'none' | 'platre' | 'osb' | 'osb-platre' | 'contreplaque';
@@ -25,7 +25,14 @@ export interface RecipeLayer {
   framed?: boolean;
   /** posée par l'extérieur, tout autour (devant les poteaux et les rives) : les dernières couches côté extérieur */
   outside?: boolean;
+  /** lattage dans la couche (lame d'air, vide technique, isolant entre lattes) : bois tous les `spacing` mm */
+  battens?: Battens;
 }
+
+/** Lattage proposé quand on le coche : bois résineux 40 mm tous les 600 mm. */
+export const DEFAULT_BATTENS: Battens = { material: 'BOIS-RESINEUX-500', width: 40, spacing: 600 };
+/** Genres de couche qui peuvent recevoir un lattage. */
+export const BATTEN_KINDS: ReadonlySet<LayerKind> = new Set(['air', 'vented', 'insulation']);
 
 /** Couches « par l'extérieur » : à partir de la première couche cochée, toutes les suivantes (côté extérieur). */
 export function outsideFrom(layers: RecipeLayer[]): number {
@@ -150,12 +157,14 @@ export function recipeName(r: WallRecipe, insName: (key: string) => string, lang
     const fi = r.system === 'none' ? -1 : framedIndex(L);
     const stud = r.system === 'steel' ? `C ${n(r.stud.width)} × ${n(fi >= 0 ? L[fi].t : r.stud.depth)} × ${n(r.stud.wall ?? 1)}` : `KVH ${n(r.stud.width)} × ${n(fi >= 0 ? L[fi].t : r.stud.depth)}`;
     const AIR = { fr: 'vide technique', en: 'service cavity', de: 'Installationsebene' }[lang];
+    const BAT = { fr: 'lattage', en: 'battens', de: 'Lattung' }[lang];
+    const bat = (l: RecipeLayer) => (l.battens && !l.framed ? ` (${BAT} ${n(l.battens.width)} e = ${n(l.battens.spacing)})` : '');
     const parts = L.map((l) => {
       if (l.kind === 'vapour') return W.vapour;
       if (l.kind === 'breather') return W.breather;
-      if (l.kind === 'air') return `${AIR} ${n(l.t)}`;
-      if (l.kind === 'vented') return `${W.vented} ${n(l.t)}`;
-      return `${(l.material ? insName(l.material) : '').toLowerCase()} ${n(l.t)}`.trim();
+      if (l.kind === 'air') return `${AIR} ${n(l.t)}${bat(l)}`;
+      if (l.kind === 'vented') return `${W.vented} ${n(l.t)}${bat(l)}`;
+      return `${`${(l.material ? insName(l.material) : '').toLowerCase()} ${n(l.t)}`.trim()}${bat(l)}`;
     });
     return `${fi >= 0 ? `${W.framed} ${stud} e = ${r.spacing}` : W.wall} : ${parts.join(', ')}`;
   }
@@ -229,6 +238,13 @@ export function checkLayers(r: WallRecipe): string[] {
   if (v >= 0 && L.slice(v + 1).some((l) => l.kind !== 'cladding')) m.push('après la lame d’air ventilée, seulement le bardage (ce qui est dehors n’isole pas)');
   if (L.filter((l) => l.kind === 'vented').length > 1) m.push('une seule lame d’air ventilée');
   if (r.system !== 'none' && framedIndex(L) < 0) m.push('ossature : marquer l’isolant posé entre les montants');
+  L.forEach((l, i) => {
+    const b = l.battens;
+    if (!b) return;
+    if (!b.material) m.push(`couche ${i + 1} : matériau du lattage`);
+    if (!(b.width > 0)) m.push(`couche ${i + 1} : largeur des lattes`);
+    if (!(b.spacing > b.width)) m.push(`couche ${i + 1} : entraxe du lattage plus grand que la largeur des lattes`);
+  });
   return m;
 }
 
@@ -238,7 +254,7 @@ const ROLE: Record<LayerKind, ConstructionLayer['role']> = { board: 'board', ins
 function layersToConstruction(L: RecipeLayer[]): ConstructionLayer[] {
   const k = outsideFrom(L);
   return L.map((l, i) => {
-    const out = i >= k ? { outside: true } : {};
+    const out = { ...(i >= k ? { outside: true } : {}), ...(l.battens && BATTEN_KINDS.has(l.kind) && !l.framed ? { battens: { ...l.battens } } : {}) };
     if (l.kind === 'air') return { ref: {}, thickness: l.t, role: 'air', air: 'unventilated', ...out };
     if (l.kind === 'vented') return { ref: {}, thickness: l.t, role: 'air', air: 'ventilated', ...out };
     const ref = l.product ? { product: l.material } : { material: l.material };

@@ -29,7 +29,7 @@ import type { PlanModule } from './capPlan';
 import { CAP_LABELS } from './capPlan';
 import type { Lang, ThermalLabels } from './i18n';
 import { THERMAL_LABELS, defaultTextIn, nb, warningIn } from './i18n';
-import { detailFigureHeight, detailSvg, envelopePlanSvg, glaserSvg, layeredSectionSvg, postesBarsSvg } from './figures';
+import { detailFigureHeight, detailSvg, envelopePlanSvg, glaserSvg, layeredSectionSvg, materialFigureHeight, materialSectionSvg, periodWindow, postesBarsSvg } from './figures';
 import type { VapourCheck } from '../core/vapour';
 import type { GlaserPoint, VapourLayer } from '../core/glaser';
 import type { FacadeRun } from './facades';
@@ -265,6 +265,29 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const drawn = withLining(withPose(buildWithWall(s.build, wlib.constructions.get(s.wall), wlib), s.wallPose), s.lining).wall.draw;
   const framingIn = (t: string) => L.t.framingWords.reduce((a, [fr, x]) => a.replace(new RegExp(`(^|\\s)${fr}(\\s|$)`, 'g'), `$1${x}$2`), t);
   const displayLegend = L.t.displayLegend;
+  // coupes en matériaux (toiture, plancher, jonctions) : couleur et nom de chaque matériau dans la langue du rapport
+  const colorOfKey = (key: string) => {
+    const m = wlib.materials.get(key);
+    if (m) return m.color ?? FAMILY_COLOR[m.family];
+    const p = wlib.products.get(key);
+    return p?.color ?? FAMILY_COLOR[p?.family ?? 'other'];
+  };
+  const shortName = (key: string) => nameOf(wlib, key, lang).replace(/\s*\((générique|generisch|generic)[^)]*\)/i, '');
+  const matLabel = (key: string) => (key === 'AIR' ? L.t.layerAir : shortName(key));
+  const displayName = (g: { material?: string; style: string }) =>
+    !g.material ? null : g.style === 'batten' ? `${shortName(g.material)} — ${L.t.battenShort}` : g.style === 'outside' ? `${shortName(g.material)} — ${L.t.notCalculated}` : shortName(g.material);
+  const materialFigure = (spec: DetailSpec, res: DetailResult | undefined, caption: string, period = false) => {
+    const keys = new Set(spec.regions.filter((x) => x.material !== 'VOID').map((x) => x.material));
+    const named = new Set((spec.display ?? []).map((g) => displayName(g)).filter(Boolean));
+    const win = period ? periodWindow(spec) : undefined;
+    blocks.push({
+      t: 'figure',
+      h: materialFigureHeight(spec, 170, keys.size + named.size, win),
+      svg: (x, y, w, h) =>
+        materialSectionSvg(spec, res, { x: x + 4, y, w: w - 8, h }, { colorOf: colorOfKey, label: (k) => matLabel(k), air: L.t.airLabels, display: displayLegend, displayNames: displayName, ...(win ? { window: win } : {}) }),
+      caption,
+    });
+  };
   // paroi composée sans nom saisi : son nom refait dans la langue du rapport
   const wallNameOf = (key: string) => {
     const c = wlib.constructions.get(key);
@@ -413,7 +436,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       L.t.layersCols.map((t, k) => ({ title: t, w: k === 0 ? 3 : 1, align: k && k < 4 ? ('end' as const) : undefined })),
       wr.layers.map((l, k) => {
         const ref = wc.layers[k]?.ref ?? {};
-        const nm = l.role === 'air' ? L.t.layerAir : nameOf(lib, ref, lang) || l.name;
+        const bt = wc.layers[k]?.battens;
+        const nm = `${l.role === 'air' ? L.t.layerAir : nameOf(lib, ref, lang) || l.name}${bt ? ` ${L.t.battensIn(N(bt.width, 0), N(bt.spacing, 0), !l.excluded && l.vent !== 'ventilated')}` : ''}`;
         const st = l.status === 'known' ? L.t.statusKnown : l.status === 'suggested' ? L.t.statusSuggested : L.t.statusMissing;
         if (l.excluded) return [nm, N(l.thickness, l.thickness < 1 ? 1 : 0), '—', '—', { text: L.t.notCalculated, color: GREY }];
         return [nm, N(l.thickness, l.thickness < 1 ? 1 : 0), N(l.lambda, 3), N(l.R, 3), { text: st, color: l.status === 'known' ? VERDICT_COLORS.ok : l.status === 'suggested' ? VERDICT_COLORS.limit : VERDICT_COLORS.fail }];
@@ -438,10 +462,11 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
           const l = drawn.layers[b.index];
           const nm = l.material === 'AIR' ? `${L.t.layerAir} ${N(l.t, 0)} mm` : l.material.startsWith('PIR-022') && b.index === 0 && s.lining?.t ? L.t.lining(s.lining.t).replace(/\.$/, '') : `${short(nameOf(wlib, l.material, lang))}${l.membrane ? '' : ` ${N(l.t, l.t < 1 ? 1 : 0)} mm`}`;
           const studs = drawn.framing?.layer === b.index ? ` ${L.t.studsIn(framingIn(drawn.framing.name), N(drawn.framing.spacing, 0))}` : '';
-          callouts.push({ y: -(b.d0 + b.d1) / 2, text: `${nm}${studs}` });
+          const bat = l.battens ? ` ${L.t.battensIn(N(l.battens.width, 0), N(l.battens.spacing, 0), true)}` : '';
+          callouts.push({ y: -(b.d0 + b.d1) / 2, text: `${nm}${studs}${bat}` });
         }
         const vb = bands.find((x) => x.kind === 'vented');
-        if (vb && drawn.vented) callouts.push({ y: -(vb.d0 + vb.d1) / 2, text: L.t.ventedLayer(N(drawn.vented, 0)) });
+        if (vb && drawn.vented) callouts.push({ y: -(vb.d0 + vb.d1) / 2, text: `${L.t.ventedLayer(N(drawn.vented, 0))}${drawn.ventedBattens ? ` ${L.t.battensIn(N(drawn.ventedBattens.width, 0), N(drawn.ventedBattens.spacing, 0), false)}` : ''}` });
         for (const b of bands.filter((x) => x.index <= -2)) {
           const l = b.l;
           if (l) callouts.push({ y: -(b.d0 + b.d1) / 2, text: `${short(nameOf(wlib, l.material, lang))} ${N(l.t, l.t < 1 ? 2 : 0)} mm — ${L.t.notCalculated}` });
@@ -536,6 +561,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     ),
   );
   if (inp.periods.roof) {
+    materialFigure(inp.periods.roof.spec, inp.periods.roof.res, L.t.materialCaption(L.t.roofSectionName), true);
     para(L.t.periodLine(N(inp.periods.roof.res.Ueq, 3), N(inp.periods.roof.res.periodWidth ?? 0, 0)));
     const rec = periodRecord(L.s.roof, inp.periods.roof);
     record(rec);
@@ -553,6 +579,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     ),
   );
   if (inp.periods.floor) {
+    materialFigure(inp.periods.floor.spec, inp.periods.floor.res, L.t.materialCaption(L.t.floorSectionName), true);
     para(L.t.periodLine(N(inp.periods.floor.res.Ueq, 3), N(inp.periods.floor.res.periodWidth ?? 0, 0)));
     const rec = periodRecord(L.s.floor, inp.periods.floor);
     record(rec);
@@ -601,6 +628,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       if (!d) continue;
       const name = `${L.classes[b.cls]} — ${capTextIn(lang, b.cls, v.cap)}`;
       const theta = d.spec.theta ?? { in: 20, out: -10 };
+      // la coupe en matériaux d'abord (de quoi c'est fait), puis le champ de températures calculé
+      if (v === variants[0]) materialFigure(d.spec, d.res, L.t.materialCaption(name));
       blocks.push({
         t: 'figure',
         h: detailFigureHeight(d.spec, 150),
@@ -907,9 +936,21 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     else if (v.monthly && !v.monthly.none && !v.monthly.dries) verify.add(`${L.t.glaserElements[v.element]} : ${L.t.glaserStatus.notDry(N(v.monthly.left, 0))}`.replace(' : ', lang === 'fr' ? ' : ' : ': '));
     for (const l of v.layers) if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') verify.add(L.t.foilVerify(L.t.glaserElements[v.element], nameOf(lib, l.key, lang)));
   }
+  let sub = 0;
   if (verify.size) {
-    h2('10.1', L.s.toVerify);
+    h2(`10.${++sub}`, L.s.toVerify);
     blocks.push({ t: 'bullets', items: [...verify], size: SIZE.small });
+  }
+  // hypothèses confirmées dans l'étude (Bilan › Questions à régler) : qui, quand, quelle valeur
+  const conf = (r.confirmed ?? []).map(({ id }) => {
+    const c = inp.settings.confirmed?.[id];
+    const date = c?.at ? (lang === 'en' ? c.at.slice(0, 10) : c.at.slice(0, 10).split('-').reverse().join('.')) : '';
+    const unit = id === 'stack' ? ' mm' : id === 'door-pose' ? ' W/mK' : ' W/m²K';
+    return L.t.confirmedLine(id, c?.value !== undefined ? `${N(c.value, id === 'stack' ? 0 : 2)}${unit}` : undefined, c?.by ?? '—', date);
+  });
+  if (conf.length) {
+    h2(`10.${++sub}`, L.s.confirmed);
+    blocks.push({ t: 'bullets', items: conf, size: SIZE.small });
   }
   const missing: string[] = [];
   if (lang === 'fr') missing.push(...r.missing);
@@ -920,11 +961,11 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     for (const b of r.bridges) if (b.missing.length) missing.push(L.t.missingDetail(L.classes[b.cls]));
   }
   if (missing.length) {
-    h2(verify.size ? '10.2' : '10.1', L.s.missing);
+    h2(`10.${++sub}`, L.s.missing);
     blocks.push({ t: 'bullets', items: [...new Set(missing)], size: SIZE.small, color: VERDICT_COLORS.incomplete });
   }
   if (env.warnings.length) {
-    h2(`10.${(verify.size ? 1 : 0) + (missing.length ? 1 : 0) + 1}`, L.s.warnings);
+    h2(`10.${++sub}`, L.s.warnings);
     blocks.push({ t: 'bullets', items: env.warnings.map((w) => warningIn(lang, w)), size: SIZE.small, color: GREY });
   }
   blocks.push({ t: 'callout', verdict: 'incomplete', title: L.watermark, lines: [L.t.reserve] });

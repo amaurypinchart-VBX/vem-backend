@@ -27,19 +27,23 @@ export function wallDrawOf(c: Construction, lib: ThermalLibrary): WallDraw {
   const outer: WallDrawLayer[] = [];
   const indexMap = new Map<number, number>();
   let vented: number | undefined;
+  let ventedBattens: WallDraw['ventedBattens'];
   c.layers.forEach((l, i) => {
     const r = resolveLayer(l, i, lib, 'horizontal');
     const key = l.ref.material ?? l.ref.product ?? 'AIR';
     if (r.vent === 'ventilated' && vented === undefined) {
       vented = l.thickness;
+      if (l.battens) ventedBattens = { ...l.battens };
       return;
     }
     const base = refName(lib, l.ref);
     let d: WallDrawLayer;
-    if (r.how === 'air') d = { t: l.thickness, lambda: r.lambda, material: 'AIR', name: `${r.name} ${mm(l.thickness)} mm` };
+    if (r.how === 'air') d = { t: l.thickness, lambda: r.lambda, material: 'AIR', name: `${r.name.replace(/ \+ lattage.*$/, '')} ${mm(l.thickness)} mm` };
     else if (r.how === 'neglected') d = { t: l.thickness, material: key, name: base, membrane: true, vapour: l.role === 'vapour-barrier' };
     else if (r.how === 'declared-U' || r.how === 'sandwich-layers') d = { t: l.thickness, lambda: r.R !== undefined ? l.thickness / 1000 / r.R : undefined, material: key, name: `${base} ${mm(l.thickness)} mm` };
     else d = { t: l.thickness, lambda: r.lambda, material: key, name: `${base} ${mm(l.thickness)} mm` };
+    // lattage compté dans le λ de la couche (λ équivalent) : dessiné en plus dans la coupe du mur courant
+    if (l.battens && r.battens) d = { ...d, name: `${d.name} + lattage ${mm(l.battens.width)} mm tous les ${mm(l.battens.spacing)} mm`, battens: { ...l.battens } };
     if (vented !== undefined) outer.push(d);
     else {
       indexMap.set(i, layers.length);
@@ -70,7 +74,7 @@ export function wallDrawOf(c: Construction, lib: ThermalLibrary): WallDraw {
     if (r.how !== 'neglected') outT += l.thickness;
   });
   const pose = outT > 0 ? { out: outT, overPosts: true, overRims: true, fromLayers: true } : undefined;
-  return { key: c.key, name: c.name, layers, ...(vented ? { vented } : {}), outer, ...(framing ? { framing } : {}), ...(pose ? { pose } : {}) };
+  return { key: c.key, name: c.name, layers, ...(vented ? { vented } : {}), ...(vented && ventedBattens ? { ventedBattens } : {}), outer, ...(framing ? { framing } : {}), ...(pose ? { pose } : {}) };
 }
 
 /** Panneau sandwich seul posé dans l'ossature (comme le panneau Viewbox) : épaisseur, λ de l'âme, produit. */

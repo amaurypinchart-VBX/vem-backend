@@ -110,6 +110,27 @@ export function setClassCap(s: ThermalStudySettings, cls: JunctionClass, cap: Ca
   return { ...s, caps: { ...s.caps, [cls]: cap }, capsAt };
 }
 
+/**
+ * Réisolation par l'intérieur (A. Pinchart 07.12.2026 : « tout via l'intérieur, à fleur ; à tous les coins intérieurs
+ * on revient avec un PIR de 60 mm, de 40 mm dans les coins — il faut que je puisse le dire ») : capot intérieur du type
+ * d'épaisseur `t` (PIR, ou « Mes capots » de cette épaisseur) ; un type qui n'a pas de capot intérieur de cette
+ * épaisseur (rive basse, jonctions de toiture / plancher) reçoit son canal rempli ; `t` null = retirer les capots
+ * intérieurs. Les types absents de l'installation ne changent pas ; les réglages endroit par endroit du type sont retirés.
+ */
+export function insideCapsEverywhere(s: ThermalStudySettings, classes: JunctionClass[], t: number | null): ThermalStudySettings {
+  let out = s;
+  for (const cls of classes) {
+    const inside = [...CAP_VARIANTS[cls], ...customCapsFor(cls, s)].filter((c) => c.side === 'inside');
+    if (t === null) {
+      if (!s.caps[cls] || s.caps[cls]?.side === 'inside') out = setClassCap(out, cls, null);
+      continue;
+    }
+    const pick = inside.find((c) => c.t === t && !c.id) ?? inside.find((c) => c.t === t) ?? inside.find((c) => c.t === 0);
+    if (pick) out = setClassCap(out, cls, pick);
+  }
+  return out;
+}
+
 /** Retire tous les capots (types et endroits). */
 export const clearCaps = (s: ThermalStudySettings): ThermalStudySettings => ({ ...s, caps: {}, capsAt: {} });
 

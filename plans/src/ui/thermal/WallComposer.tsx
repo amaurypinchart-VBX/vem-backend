@@ -14,7 +14,7 @@ import type { ViewboxBuild } from '../../thermal/core/presets';
 import { BUILD_VIEWBOX, wallBands, wallPeriod } from '../../thermal/core/presets';
 import { buildWithWall } from '../../thermal/core/wallDraw';
 import type { LayerKind, RecipeLayer, WallRecipe } from '../../thermal/core/wallRecipe';
-import { DEFAULT_RECIPE, LAYER_DEFAULT_MATERIAL, LAYER_DEFAULT_T, SPACINGS, STEEL_STUDS, TIMBER_STUDS, checkLayers, framedIndex, outsideFrom, toLayered, wallFromRecipe } from '../../thermal/core/wallRecipe';
+import { BATTEN_KINDS, DEFAULT_BATTENS, DEFAULT_RECIPE, LAYER_DEFAULT_MATERIAL, LAYER_DEFAULT_T, SPACINGS, STEEL_STUDS, TIMBER_STUDS, checkLayers, framedIndex, outsideFrom, toLayered, wallFromRecipe } from '../../thermal/core/wallRecipe';
 import type { WallAdvice } from '../../thermal/core/wallAdvice';
 import { computeConstruction } from '../../thermal/core/layers';
 import { fmtNumber } from '../../thermal/core/units';
@@ -48,7 +48,7 @@ export function wallLegend(b: ViewboxBuild, lib: ThermalLibrary): Array<{ name: 
     color: colorOf(lib, l.material),
     dashed: l.membrane ? (l.vapour ? 'vapour' : 'membrane') : undefined,
   }));
-  if (d.vented) rows.push({ name: `Lame d’air fortement ventilée ${d.vented} mm (Rse = Rsi)`, color: '#cbd5e1' });
+  if (d.vented) rows.push({ name: `Lame d’air fortement ventilée ${d.vented} mm (Rse = Rsi)${d.ventedBattens ? ` + lattage ${d.ventedBattens.width} mm tous les ${d.ventedBattens.spacing} mm (hors calcul)` : ''}`, color: '#cbd5e1' });
   for (const l of d.outer) rows.push({ name: `${l.name} — dessiné, hors calcul`, color: colorOf(lib, l.material), dashed: 'outside' });
   return rows;
 }
@@ -96,7 +96,18 @@ export function WallSection({ spec, lib, legend, height = 170, testid = 'wall-se
         })}
         {(spec.display ?? []).map((g, k) =>
           g.rect ? (
-            <rect key={k} x={X(g.rect.x)} y={Y(g.rect.y + g.rect.h)} width={g.rect.w * s} height={Math.max(1, g.rect.h * s)} fill={colorOf(lib, g.material)} fillOpacity={0.6} stroke="#e5e7eb" strokeDasharray="4 3">
+            <rect
+              key={k}
+              x={X(g.rect.x)}
+              y={Y(g.rect.y + g.rect.h)}
+              width={g.rect.w * s}
+              height={Math.max(1, g.rect.h * s)}
+              fill={colorOf(lib, g.material)}
+              fillOpacity={g.style === 'batten' ? 0.95 : 0.6}
+              stroke={g.style === 'batten' ? '#78350f' : '#e5e7eb'}
+              strokeDasharray={g.style === 'batten' ? undefined : '4 3'}
+              data-testid={g.style === 'batten' ? `${testid}-batten` : undefined}
+            >
               <title>{g.name}</title>
             </rect>
           ) : g.line ? (
@@ -149,6 +160,15 @@ function optionsFor(lib: ThermalLibrary, kind: LayerKind): Array<{ key: string; 
       ? [...lib.products.values()].filter((p) => (kind === 'insulation' ? p.family === 'insulation' || p.kind === 'insulation' || p.kind === 'sandwich' : p.kind === 'board') && (p.lambdaD || p.lambdaDesign || p.declaredU?.length)).map((p) => ({ key: p.key, name: `${p.brand ? `${p.brand} ` : ''}${p.name}`, product: true, status: p.status }))
       : [];
   return [...mats, ...prods];
+}
+
+/** Matériau / produit sans μ ni sd dans la bibliothèque (ni étanche) : le sd vient de la fiche du produit. */
+function needsSd(lib: ThermalLibrary, key: string | undefined): boolean {
+  if (!key) return false;
+  const m = lib.materials.get(key);
+  if (m) return m.mu === undefined && !m.vapourTight && m.family !== 'air' && m.family !== 'membrane';
+  const p = lib.products.get(key);
+  return !!p && p.mu === undefined && p.sd === undefined && !p.sdCurve?.length && p.kind !== 'sandwich';
 }
 
 const KIND_LABEL: Record<LayerKind, string> = { board: 'Panneau / plaque', insulation: 'Isolant', vapour: 'Pare-vapeur', breather: 'Pare-pluie', air: 'Vide (lame d’air non ventilée)', vented: 'Lame d’air ventilée', cladding: 'Bardage (dehors)' };
@@ -378,7 +398,9 @@ export function WallComposerDialog({
                             value={l.material ?? ''}
                             onChange={(e) => {
                               const o = opts.find((x) => x.key === e.target.value);
-                              setLayer(i, { material: e.target.value, product: !!o?.product });
+                              // épaisseur courante du matériau (MDF hydro 16 mm…), pas pour l'isolant entre montants
+                              const dt = o?.product ? undefined : lib.materials.get(e.target.value)?.defaultT;
+                              setLayer(i, { material: e.target.value, product: !!o?.product, ...(dt && i !== fi ? { t: dt } : {}) });
                             }}
                             style={{ maxWidth: 240 }}
                             data-testid={i === fi ? 'wc-insulation' : `wc-layer-${i}-material`}
@@ -395,6 +417,36 @@ export function WallComposerDialog({
                         )}
                         {l.kind === 'air' && <span className="hint">vide technique (peut être isolé)</span>}
                         {l.kind === 'vented' && <span className="hint">ce qui est dehors n’isole pas</span>}
+                        {BATTEN_KINDS.has(l.kind) && i !== fi && (
+                          <div style={{ marginTop: 2 }} data-testid={`wc-layer-${i}-battens-row`}>
+                            <label className="hint" title={l.kind === 'vented' ? 'Lattes qui portent le bardage : dessinées, hors calcul comme la lame ventilée (EN ISO 6946 § 6.9.4)' : 'Lattes dans la couche : comptées dans son λ (méthode des couches, prudent)'}>
+                              <input
+                                type="checkbox"
+                                checked={!!l.battens}
+                                onChange={(e) => setLayer(i, { battens: e.target.checked ? { ...DEFAULT_BATTENS } : undefined })}
+                                data-testid={`wc-layer-${i}-battens`}
+                              />{' '}
+                              lattage
+                            </label>
+                            {l.battens && (
+                              <span className="hint">
+                                {' '}
+                                lattes {numIn(l.battens.width, (v) => setLayer(i, { battens: { ...(l.battens ?? DEFAULT_BATTENS), width: v } }), `wc-layer-${i}-batten-w`, 50)} mm tous les{' '}
+                                {numIn(l.battens.spacing, (v) => setLayer(i, { battens: { ...(l.battens ?? DEFAULT_BATTENS), spacing: v } }), `wc-layer-${i}-batten-s`, 58)} mm{' '}
+                                <select value={l.battens.material} onChange={(e) => setLayer(i, { battens: { ...(l.battens ?? DEFAULT_BATTENS), material: e.target.value } })} style={{ maxWidth: 150 }} data-testid={`wc-layer-${i}-batten-m`}>
+                                  {[...lib.materials.values()]
+                                    .filter((m) => (m.family === 'timber' || m.family === 'board' || m.family === 'steel' || m.family === 'aluminium') && m.lambda)
+                                    .map((m) => (
+                                      <option key={m.key} value={m.key}>
+                                        {m.name.fr}
+                                      </option>
+                                    ))}
+                                </select>
+                                {l.kind === 'vented' ? ' — hors calcul' : ' — compté'}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         {mem ? (
@@ -404,6 +456,23 @@ export function WallComposerDialog({
                         ) : (
                           <>
                             {numIn(l.t, (v) => (i === fi ? setDepth(v) : setLayer(i, { t: v })), `wc-layer-${i}-t`, 62)} mm
+                            {(l.kind === 'board' || (l.material && needsSd(lib, l.material))) && (
+                              <span className="hint" title="Résistance à la vapeur de la fiche du produit (sert au calcul de condensation) ; vide = μ de la bibliothèque">
+                                {' '}
+                                sd{' '}
+                                <input
+                                  type="number"
+                                  step={0.01}
+                                  min={0}
+                                  style={{ width: 54 }}
+                                  value={l.sd ?? ''}
+                                  placeholder={needsSd(lib, l.material) ? 'fiche' : 'μ'}
+                                  onChange={(e) => setLayer(i, { sd: e.target.value === '' ? undefined : Number(e.target.value) })}
+                                  data-testid={`wc-layer-${i}-sd`}
+                                />{' '}
+                                m
+                              </span>
+                            )}
                           </>
                         )}
                       </td>
@@ -471,7 +540,8 @@ export function WallComposerDialog({
             </div>
             <div className="hint" style={{ marginTop: 8 }}>
               Couches de l’intérieur vers l’extérieur ; chaque épaisseur au choix. La paroi est posée dans le plan de l’ossature Viewbox, au nu extérieur des poteaux ; plus épaisse que les poteaux, elle passe derrière eux. Le sd des
-              membranes vient de la fiche du produit (sert au calcul de condensation). Lame d’air ventilée et bardage sont dessinés mais pas calculés (Rse = Rsi, EN ISO 6946 § 6.9.4).
+              membranes et des panneaux à parement (MDF blanc…) vient de la fiche du produit (sert au calcul de condensation). Lame d’air ventilée et bardage sont dessinés mais pas calculés (Rse = Rsi, EN ISO 6946 § 6.9.4).
+              Lattage : dans un vide technique ou un isolant, il est compté dans le λ de la couche (méthode des couches, prudent) ; dans la lame ventilée, il est dessiné seulement.
             </div>
           </div>
           <div>

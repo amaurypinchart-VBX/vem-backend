@@ -4,6 +4,7 @@
 // thermique avec son ψ calculé en 2D, son contrôle de moisissure et son capot éventuel) · 3 Bilan (U moyen vs
 // objectif, ce qui pèse le plus, porte nécessaire) · 4 Solutions (verrous, prix, leviers classés par importance ou par
 // prix, plan pour atteindre l'objectif, « Appliquer »). Calculs dans un Worker ; enregistrement automatique (2 s).
+import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LoadedScene } from '../../scene/loadedScene';
 import type { ModelVersion } from '../../api/vem';
@@ -26,6 +27,8 @@ import { BUILD_BERNE_A, BUILD_VIEWBOX, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP
 import type { AutoCapsResult } from '../../thermal/core/caps';
 import type { MouldRescue } from '../../thermal/core/levers';
 import { capAllowed, capKeyOf, capText, capVariants, setClassCap } from '../../thermal/core/caps';
+import { InsideCapsBlock } from './InsideCapsCard';
+import { QuestionsCard } from './QuestionsCard';
 import type { CapLang, PlanModule } from '../../thermal/report/capPlan';
 import { CapsCard } from './CapsCard';
 import { ClimateSearchLine, VapourCard } from './VapourCard';
@@ -547,7 +550,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
       )}
       {step === 'caps' && <MyCapsCard settings={settings} set={set} lib={studyLibrary(settings, lib)} result={result} onDetail={(cls, cap) => openDetail(cls, cap)} />}
 
-      {step === 'bilan' && result && <BilanCard r={result} settings={settings} set={set} env={env} />}
+      {step === 'bilan' && result && <BilanCard r={result} settings={settings} set={set} env={env} questions={<QuestionsCard result={result} settings={settings} set={set} state={state} onGo={setStep} />} />}
 
       {step === 'solutions' && result && (
         <SolutionsCard
@@ -675,7 +678,10 @@ function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; b
             )}
             {r.toVerify.length > 0 && (
               <div className="hint" style={{ marginTop: 6 }}>
-                {r.toVerify.length} valeur{r.toVerify.length > 1 ? 's' : ''} à vérifier (rendent le verdict « limite » au mieux) — liste à l’étape 4 Bilan.
+                {r.toVerify.length} valeur{r.toVerify.length > 1 ? 's' : ''} à vérifier (rendent le verdict « limite » au mieux).{' '}
+                <button className="btn small" onClick={() => onGo('bilan')} data-testid="thermal-why-questions">
+                  Répondre aux questions
+                </button>
               </div>
             )}
             {!r.missing.length && r.verdict === 'ok' && <div>Objectif atteint, rien ne manque.</div>}
@@ -1077,13 +1083,14 @@ function BuildCard({
               )}
               <div className="hint">
                 {!pose
-                  ? 'Le mur reste dans l’épaisseur de la box : les poteaux et les rives ne sont pas couverts par l’extérieur, ils se réisolent par l’intérieur (capots intérieurs, étape 3).'
+                  ? 'Le mur reste dans l’épaisseur de la box : les poteaux et les rives ne sont pas couverts par l’extérieur, ils se réisolent par l’intérieur (« Réisolation par l’intérieur » ci-dessous, ou endroit par endroit à l’étape 3).'
                   : `Le mur sort de ${pose.out} mm ${pose.overPosts ? 'et couvre les poteaux' : 'entre les poteaux (les poteaux restent à nu dehors)'}, ${pose.overRims ? 'et couvre les rives' : 'sans remonter sur la toiture ni descendre sur le plancher (rives réisolées par l’intérieur)'}.`}
               </div>
               </>
               )}
             </div>
           )}
+          <InsideCapsBlock settings={settings} set={set} env={env} result={result} />
           {drawn && (
             <div style={{ marginTop: 8 }}>
               <WallSection spec={drawn.wall.spec} lib={wlib} legend={wallLegend(drawn.build, wlib)} height={150} />
@@ -1326,7 +1333,7 @@ function BridgesCard({
   );
 }
 
-function BilanCard({ r, settings, set, env }: { r: StudyResult; settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; env: Envelope }) {
+function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; settings: ThermalStudySettings; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; env: Envelope; questions?: ReactNode }) {
   const max = Math.max(...r.postes.map((p) => p.H ?? 0), 1);
   const bridgesH = r.postes.filter((p) => p.kind === 'bridge').reduce((s, p) => s + (p.H ?? 0), 0);
   void env;
@@ -1375,9 +1382,14 @@ function BilanCard({ r, settings, set, env }: { r: StudyResult; settings: Therma
             </div>
           </div>
           {r.missing.length > 0 && <div className="warning blocking" style={{ marginTop: 8 }}>⛔ Il manque : {r.missing.join(' ; ')}</div>}
-          {r.toVerify.length > 0 && <div className="warning" style={{ marginTop: 8 }}>🟠 À vérifier (verdict au mieux « limite ») : {r.toVerify.join(' ; ')}</div>}
+          {r.toVerify.length > 0 && (
+            <div className="warning" style={{ marginTop: 8 }} data-testid="bilan-to-verify">
+              🟠 {r.questions?.filter((q) => q.action.kind !== 'note').length || r.toVerify.length} question{(r.questions?.filter((q) => q.action.kind !== 'note').length || r.toVerify.length) > 1 ? 's' : ''} à régler (verdict au mieux « limite ») : réponds dans « Questions à régler » juste en dessous.
+            </div>
+          )}
         </div>
       </div>
+      {questions}
       <div className="card">
         <div className="card-head">
           <h2>Ce qui pèse le plus</h2>

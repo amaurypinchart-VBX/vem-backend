@@ -56,8 +56,22 @@ export interface ThermalMaterial {
   euroclass?: string;
   /** couleur d'affichage (détails 2D) ; défaut = couleur de la famille */
   color?: string;
+  /** épaisseur courante (mm), proposée quand on choisit ce matériau dans « Composer une paroi » */
+  defaultT?: number;
   source: Source;
   status: Status;
+}
+
+/**
+ * Lattage dans une couche (lame d'air, vide technique, isolant entre lattes) : lattes de `width` mm (dans le plan de la
+ * paroi) tous les `spacing` mm, sur toute l'épaisseur de la couche (A. Pinchart 07.12.2026 : « dans la lame d'air il y
+ * a un bois, un lattage tous les X »). Dans une couche calculée : compté par la méthode des couches (λ équivalent,
+ * limite inférieure d'EN ISO 6946, prudent) ; dans une lame fortement ventilée : dessiné, hors calcul.
+ */
+export interface Battens {
+  material: string;
+  width: number;
+  spacing: number;
 }
 
 export interface ProductLayer {
@@ -144,6 +158,8 @@ export interface ConstructionLayer {
   ignoreDeclaredU?: boolean;
   /** résistance à la vapeur de cette couche (m), saisie depuis la fiche du produit (prime sur μ de la bibliothèque) */
   sd?: number;
+  /** lattage dans la couche (lame d'air, vide technique, isolant entre lattes) */
+  battens?: Battens;
   /**
    * couche posée par l'extérieur, tout autour de la box (lattage, bardage…) : passe devant les poteaux et les rives —
    * seulement les dernières couches côté extérieur (A. Pinchart 01.12.2026)

@@ -1,7 +1,7 @@
 // Figures du rapport thermique (SVG en mm, dans un cadre x, y, w, h de la page) : coupe d'un détail 2D avec son champ
 // de températures (bandes de couleur fusionnées par ligne de cellules, contours des matériaux, point le plus froid,
 // échelle), plan de l'installation (box par usage, murs extérieurs), barres des postes de H_T. Pur.
-import type { DetailRegion, DetailResult, DetailSpec } from '../core/detail';
+import type { DetailDisplay, DetailRegion, DetailResult, DetailSpec } from '../core/detail';
 import type { Envelope, FacadePartKind } from '../core/envelope';
 import { FACADE_COLORS, facadeRuns, facadeStrips } from './facades';
 import type { ZoneSetting } from '../core/zones';
@@ -74,6 +74,8 @@ export interface DisplayLegend {
   vapour: string;
   membrane: string;
   outside: string;
+  /** lattes d'un lattage (absent : pas de légende pour elles) */
+  batten?: string;
 }
 
 const DISPLAY_STYLE = {
@@ -87,7 +89,8 @@ function displaySvg(spec: DetailSpec, X: (x: number) => number, Y: (y: number) =
   for (const g of spec.display ?? []) {
     if (g.rect) {
       const { x, y, w, h } = g.rect;
-      out.push(`<rect x="${r2(X(x))}" y="${r2(Y(y + h))}" width="${r2(w * s)}" height="${r2(h * s)}" fill="#e9dcc4" fill-opacity="0.9" stroke="#6b7280" stroke-width="0.15" stroke-dasharray="0.8 0.5"/>`);
+      if (g.style === 'batten') out.push(`<rect x="${r2(X(x))}" y="${r2(Y(y + h))}" width="${r2(w * s)}" height="${r2(h * s)}" fill="${BATTEN_FILL}" stroke="#78350f" stroke-width="0.15"/>`);
+      else out.push(`<rect x="${r2(X(x))}" y="${r2(Y(y + h))}" width="${r2(w * s)}" height="${r2(h * s)}" fill="#e9dcc4" fill-opacity="0.9" stroke="#6b7280" stroke-width="0.15" stroke-dasharray="0.8 0.5"/>`);
     } else if (g.line?.length) {
       const st = DISPLAY_STYLE[g.style === 'vapour' ? 'vapour' : 'membrane'];
       out.push(`<polyline points="${g.line.map((p) => `${r2(X(p[0]))},${r2(Y(p[1]))}`).join(' ')}" fill="none" stroke="${st.stroke}" stroke-width="${st.width}" stroke-dasharray="${st.dash}"/>`);
@@ -96,21 +99,25 @@ function displaySvg(spec: DetailSpec, X: (x: number) => number, Y: (y: number) =
   return out.join('');
 }
 
+/** Couleur des lattes dessinées (bois). */
+const BATTEN_FILL = '#c8a165';
+
 /** Légende des éléments dessinés (une ligne), seulement les styles présents. */
 function displayLegendSvg(spec: DetailSpec, x: number, y: number, w: number, L: DisplayLegend): string {
-  const styles = new Set((spec.display ?? []).map((g) => (g.rect ? 'outside' : g.style)));
-  const items = (['vapour', 'membrane', 'outside'] as const).filter((k) => styles.has(k));
+  const styles = new Set((spec.display ?? []).map((g) => (g.rect ? (g.style === 'batten' ? 'batten' : 'outside') : g.style)));
+  const items = (['vapour', 'membrane', 'outside', 'batten'] as const).filter((k) => styles.has(k) && (k !== 'batten' || L.batten));
   if (!items.length) return '';
   const out: string[] = [];
   const step = w / items.length;
   items.forEach((k, i) => {
     const x0 = x + i * step;
     if (k === 'outside') out.push(`<rect x="${r2(x0)}" y="${r2(y - 1.6)}" width="5" height="2" fill="#e9dcc4" stroke="#6b7280" stroke-width="0.15" stroke-dasharray="0.8 0.5"/>`);
+    else if (k === 'batten') out.push(`<rect x="${r2(x0)}" y="${r2(y - 1.6)}" width="5" height="2" fill="${BATTEN_FILL}" stroke="#78350f" stroke-width="0.15"/>`);
     else {
       const st = DISPLAY_STYLE[k];
       out.push(`<line x1="${r2(x0)}" y1="${r2(y - 0.6)}" x2="${r2(x0 + 5)}" y2="${r2(y - 0.6)}" stroke="${st.stroke}" stroke-width="${st.width}" stroke-dasharray="${st.dash}"/>`);
     }
-    out.push(txt(x0 + 6.2, y, L[k], 2.0, { color: '#374151' }));
+    out.push(txt(x0 + 6.2, y, L[k] ?? '', 2.0, { color: '#374151' }));
   });
   return out.join('');
 }
@@ -276,6 +283,243 @@ export function layeredSectionSvg(spec: DetailSpec, box: { x: number; y: number;
     out.push(txt(tx, p.ty + 0.75, p.text, size));
   }
   return out.join('');
+}
+
+/** Région visible tout en haut (la dernière dessinée l'emporte) au point (x, y) du dessin. */
+function topRegionAt(spec: DetailSpec, x: number, y: number): DetailRegion | undefined {
+  for (let k = spec.regions.length - 1; k >= 0; k--) {
+    const r = spec.regions[k];
+    if (r.rect) {
+      const b = regionBox(r);
+      if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) return r;
+    } else if (r.poly?.length) {
+      let inside = false;
+      const P = r.poly;
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+        const [xi, yi] = P[i];
+        const [xj, yj] = P[j];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-12) + xi) inside = !inside;
+      }
+      if (inside) return r;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Point où montrer un matériau dans la fenêtre : dans chacune de ses régions, la grille de points visibles (la région
+ * du dessus est bien ce matériau), le plus loin des bords de la région ; la meilleure région l'emporte. Rien si le
+ * matériau est entièrement caché ou hors de la fenêtre.
+ */
+function materialAnchor(spec: DetailSpec, key: string, win: [number, number, number, number]): [number, number] | null {
+  let best: { p: [number, number]; score: number } | null = null;
+  for (const r of spec.regions) {
+    if (r.material !== key) continue;
+    const b = regionBox(r);
+    const x0 = Math.max(b[0], win[0]);
+    const y0 = Math.max(b[1], win[1]);
+    const x1 = Math.min(b[2], win[2]);
+    const y1 = Math.min(b[3], win[3]);
+    if (x1 <= x0 || y1 <= y0) continue;
+    const N = 9;
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) pts.push([x0 + ((i + 0.5) * (x1 - x0)) / N, y0 + ((j + 0.5) * (y1 - y0)) / N]);
+    // parois minces (tube, tôle) : points tout près des bords de la région aussi
+    const dx = Math.min(0.5, (x1 - x0) / 4);
+    const dy = Math.min(0.5, (y1 - y0) / 4);
+    for (let i = 0; i < N; i++) {
+      const fx = x0 + ((i + 0.5) * (x1 - x0)) / N;
+      const fy = y0 + ((i + 0.5) * (y1 - y0)) / N;
+      pts.push([fx, y0 + dy], [fx, y1 - dy], [x0 + dx, fy], [x1 - dx, fy]);
+    }
+    for (const [x, y] of pts) {
+      if (topRegionAt(spec, x, y)?.material !== key) continue;
+      // éloignement des bords visibles (épaisseur utile) ; un peu plus pour le centre de la fenêtre
+      const score = Math.min(x - x0, x1 - x, y - y0, y1 - y) - 1e-3 * Math.hypot(x - (win[0] + win[2]) / 2, y - (win[1] + win[3]) / 2);
+      if (!best || score > best.score) best = { p: [x, y], score };
+    }
+  }
+  return best?.p ?? null;
+}
+
+/** Texte d'un matériau dans la légende d'une coupe (nom, λ…), ou rien pour ne pas le légender. */
+export type MaterialLabel = (key: string, lambda?: number) => string | null;
+
+/**
+ * Coupe d'une jonction ou d'une période (toiture, plancher) en matériaux (A. Pinchart 07.12.2026 : « plus de plans de
+ * coupe des différents planchers, sols… qu'on puisse voir quel matériau a quoi, comme pour l'ossature des murs ») :
+ * chaque région dans la couleur de son matériau, l'air intérieur / extérieur teinté, membranes / bardage / lattes ; un
+ * repère numéroté par matériau relié à sa légende à droite (du haut vers le bas), INTÉRIEUR / EXTÉRIEUR dans l'air.
+ */
+export function materialSectionSvg(
+  spec: DetailSpec,
+  res: DetailResult | undefined,
+  box: { x: number; y: number; w: number; h: number },
+  o: { colorOf: (key: string) => string; label: MaterialLabel; air?: { inside: string; outside: string }; display?: DisplayLegend; displayNames?: (d: DetailDisplay) => string | null; window?: [number, number, number, number] },
+): string {
+  const [wx0, wy0, wx1, wy1] = o.window ?? detailWindow(spec);
+  const hasDisplay = !!(spec.display?.length && o.display);
+  const legendH = hasDisplay ? 5 : 0;
+  const dW = box.w * 0.52;
+  // 4 mm au-dessus et en dessous pour INTÉRIEUR / EXTÉRIEUR écrits hors du dessin
+  const s = Math.min(dW / Math.max(1, wx1 - wx0), (box.h - legendH - 9) / Math.max(1, wy1 - wy0));
+  const dw = (wx1 - wx0) * s;
+  const dh = (wy1 - wy0) * s;
+  const ox = box.x;
+  const oy = box.y + 4 + Math.max(0, (box.h - legendH - 9 - dh) / 2);
+  const X = (x: number) => ox + (x - wx0) * s;
+  const Y = (y: number) => oy + dh - (y - wy0) * s;
+  const id = `thmclip${++clipSeq}`;
+  const out: string[] = [`<defs><clipPath id="${id}"><rect x="${r2(ox)}" y="${r2(oy)}" width="${r2(dw)}" height="${r2(dh)}"/></clipPath></defs>`, `<g clip-path="url(#${id})">`];
+  out.push(`<rect x="${r2(ox)}" y="${r2(oy)}" width="${r2(dw)}" height="${r2(dh)}" fill="#ffffff"/>`);
+  for (const r of spec.regions) {
+    const fill = r.material === 'VOID' ? '#ffffff' : r.material === 'AIR' ? '#dbeafe' : o.colorOf(r.material);
+    const stroke = r.material === 'VOID' ? 'none' : '#1f2937';
+    if (r.rect) {
+      const b = regionBox(r);
+      if (b[2] < wx0 || b[0] > wx1 || b[3] < wy0 || b[1] > wy1) continue;
+      out.push(`<rect x="${r2(X(b[0]))}" y="${r2(Y(b[3]))}" width="${r2((b[2] - b[0]) * s)}" height="${r2((b[3] - b[1]) * s)}" fill="${fill}" stroke="${stroke}" stroke-width="0.12"/>`);
+    } else if (r.poly?.length) out.push(`<polygon points="${r.poly.map((p) => `${r2(X(p[0]))},${r2(Y(p[1]))}`).join(' ')}" fill="${fill}" stroke="${stroke}" stroke-width="0.12"/>`);
+  }
+  // air intérieur / extérieur teinté (cellules d'air du calcul reliées aux points intérieur / extérieur)
+  if (res?.cellMat) {
+    const { xs, ys } = res.grid;
+    const nx = xs.length - 1;
+    for (let j = 0; j < ys.length - 1; j++) {
+      if (ys[j + 1] < wy0 || ys[j] > wy1) continue;
+      let i = 0;
+      while (i < nx) {
+        const m = res.cellMat[j * nx + i];
+        if (m !== -1 && m !== -2) {
+          i++;
+          continue;
+        }
+        let k = i;
+        while (k + 1 < nx && res.cellMat[j * nx + k + 1] === m) k++;
+        const x0 = Math.max(wx0, xs[i]);
+        const x1 = Math.min(wx1, xs[k + 1]);
+        const y0 = Math.max(wy0, ys[j]);
+        const y1 = Math.min(wy1, ys[j + 1]);
+        if (x1 > x0 && y1 > y0) out.push(`<rect x="${r2(X(x0))}" y="${r2(Y(y1))}" width="${r2((x1 - x0) * s + 0.05)}" height="${r2((y1 - y0) * s + 0.05)}" fill="${m === -1 ? AIR_STYLE.in.fill : AIR_STYLE.out.fill}"/>`);
+        i = k + 1;
+      }
+    }
+  }
+  out.push(displaySvg(spec, X, Y, s));
+  const placedAir = new Set<'in' | 'out'>();
+  if (o.air && res?.cellMat) {
+    const blocked = (spec.display ?? []).filter((g) => g.rect).map((g) => [g.rect!.x, g.rect!.y, g.rect!.x + g.rect!.w, g.rect!.y + g.rect!.h] as [number, number, number, number]);
+    // un seul INTÉRIEUR (deux s'il y a deux locaux chauffés : jonction entre niveaux), un seul EXTÉRIEUR
+    const maxIn = spec.seeds.inMore?.length ? 2 : 1;
+    const count = { in: 0, out: 0 };
+    for (const sp of airSpots(res, [wx0, wy0, wx1, wy1], blocked)) {
+      if (count[sp.kind] >= (sp.kind === 'in' ? maxIn : 1)) continue;
+      const label = sp.kind === 'in' ? o.air.inside : o.air.outside;
+      const [x0, y0, x1, y1] = sp.rect;
+      const fit = fitLabel((x1 - x0) * s, (y1 - y0) * s, textWidth(label, 1, true), 3.2, 1.6);
+      if (!fit) continue;
+      count[sp.kind]++;
+      placedAir.add(sp.kind);
+      const cx = X((x0 + x1) / 2);
+      const cy = Y((y0 + y1) / 2);
+      out.push(`<text x="${r2(cx)}" y="${r2(cy + fit.size * 0.36)}" font-family="${FONT}" font-size="${r2(fit.size)}" font-weight="700" fill="${AIR_STYLE[sp.kind].text}" text-anchor="middle" letter-spacing="0.2"${fit.rotate ? ` transform="rotate(-90 ${r2(cx)} ${r2(cy)})"` : ''}>${esc(label)}</text>`);
+    }
+  }
+  out.push('</g>');
+  out.push(`<rect x="${r2(ox)}" y="${r2(oy)}" width="${r2(dw)}" height="${r2(dh)}" fill="none" stroke="#9ca3af" stroke-width="0.2"/>`);
+  // air trop mince pour y écrire (toiture, plancher) : INTÉRIEUR / EXTÉRIEUR au-dessus ou en dessous du dessin
+  if (o.air) {
+    const cy = (wy0 + wy1) / 2;
+    for (const kind of ['out', 'in'] as const) {
+      if (placedAir.has(kind)) continue;
+      const seed = kind === 'in' ? spec.seeds.in : spec.seeds.out;
+      if (!seed || Math.abs(seed[1] - cy) < (wy1 - wy0) * 0.25) continue;
+      const above = seed[1] > cy;
+      const label = (kind === 'in' ? o.air.inside : o.air.outside).toLocaleUpperCase();
+      out.push(txt(ox, above ? oy - 1.2 : oy + dh + 3.2, label, 2.4, { color: AIR_STYLE[kind].text, bold: true }));
+    }
+  }
+  // repères : un par matériau visible (dans l'ordre du dessin), légende à droite triée de haut en bas
+  const seen = new Map<string, number | undefined>();
+  for (const r of spec.regions) if (r.material !== 'VOID' && !seen.has(r.material)) seen.set(r.material, r.lambda);
+  const rows: Array<{ ax: number; ay: number; text: string }> = [];
+  for (const [key, lambda] of seen) {
+    const text = o.label(key, lambda);
+    if (!text) continue;
+    const p = materialAnchor(spec, key, [wx0, wy0, wx1, wy1]);
+    if (!p) continue;
+    rows.push({ ax: X(p[0]), ay: Y(p[1]), text });
+  }
+  // éléments dessinés hors calcul (membranes, bardage, lattes) : repérés aussi quand ils ont un nom
+  for (const g of spec.display ?? []) {
+    const text = o.displayNames?.(g);
+    if (!text || rows.some((r) => r.text === text)) continue;
+    let p: [number, number] | null = null;
+    if (g.rect) p = [g.rect.x + g.rect.w / 2, g.rect.y + g.rect.h / 2];
+    else if (g.line?.length) {
+      const a = g.line[Math.floor((g.line.length - 1) / 2)];
+      const b = g.line[Math.min(g.line.length - 1, Math.floor((g.line.length - 1) / 2) + 1)];
+      p = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    }
+    if (!p || p[0] < wx0 || p[0] > wx1 || p[1] < wy0 || p[1] > wy1) continue;
+    rows.push({ ax: X(p[0]), ay: Y(p[1]), text });
+  }
+  rows.sort((a, b) => a.ay - b.ay || a.ax - b.ax);
+  const gap = 3.4;
+  const tx = ox + dw + 14;
+  const top = box.y + 1.5;
+  let prev = top - gap;
+  const placed = rows.map((r) => {
+    const ty = Math.max(r.ay, prev + gap);
+    prev = ty;
+    return { ...r, ty };
+  });
+  const bottom = box.y + box.h - legendH - 1;
+  const over = placed.length ? placed[placed.length - 1].ty - bottom : 0;
+  if (over > 0) {
+    for (const p of placed) p.ty -= over;
+    for (let i = 0; i < placed.length; i++) placed[i].ty = Math.max(placed[i].ty, top + i * gap);
+  }
+  placed.forEach((p, i) => {
+    out.push(`<polyline points="${r2(p.ax)},${r2(p.ay)} ${r2(ox + dw + 6)},${r2(p.ay)} ${r2(tx - 4.5)},${r2(p.ty)}" fill="none" stroke="#6b7280" stroke-width="0.15"/>`);
+    out.push(`<circle cx="${r2(p.ax)}" cy="${r2(p.ay)}" r="0.45" fill="#111827"/>`);
+    out.push(`<circle cx="${r2(tx - 2.4)}" cy="${r2(p.ty)}" r="1.5" fill="#ffffff" stroke="#374151" stroke-width="0.18"/>`);
+    out.push(txt(tx - 2.4, p.ty + 0.7, String(i + 1), 1.8, { anchor: 'middle', bold: true }));
+    const maxW = box.x + box.w - tx;
+    const size = Math.max(1.4, Math.min(2.1, (2.1 * maxW) / Math.max(1, textWidth(p.text, 2.1))));
+    out.push(txt(tx, p.ty + 0.75, p.text, size));
+  });
+  if (hasDisplay && o.display) out.push(displayLegendSvg(spec, box.x + 2, box.y + box.h - 1.2, Math.min(box.w - 4, 150), o.display));
+  return out.join('');
+}
+
+/** Hauteur d'une coupe en matériaux pour une largeur donnée (dessin sur 52 % de la largeur, légende à droite). */
+export function materialFigureHeight(spec: DetailSpec, w: number, materials: number, win?: [number, number, number, number]): number {
+  const [x0, y0, x1, y1] = win ?? detailWindow(spec);
+  const h = (w * 0.52 * (y1 - y0)) / Math.max(1, x1 - x0);
+  return Math.min(90, Math.max(30, h + 11, materials * 3.4 + 6)) + (spec.display?.length ? 5 : 0);
+}
+
+/**
+ * Fenêtre d'une période (toiture, plancher : 1 m de large pour 10 cm d'épaisseur) recadrée autour de la solive, pour
+ * que les couches se lisent : largeur ≈ 3 fois l'épaisseur (300 mm au moins), centrée sur la pièce étroite et haute
+ * la plus proche du milieu.
+ */
+export function periodWindow(spec: DetailSpec): [number, number, number, number] {
+  const w = detailWindow(spec);
+  const W = w[2] - w[0];
+  const H = w[3] - w[1];
+  const want = Math.max(300, H * 3);
+  if (W <= want * 1.15) return w;
+  const mid = (w[0] + w[2]) / 2;
+  const joists = spec.regions
+    .filter((r) => r.material !== 'VOID')
+    .map(regionBox)
+    .filter((b) => b[2] - b[0] < 0.4 * W && b[3] - b[1] > 0.3 * H)
+    .sort((a, b) => Math.abs((a[0] + a[2]) / 2 - mid) - Math.abs((b[0] + b[2]) / 2 - mid));
+  const cx = joists.length ? (joists[0][0] + joists[0][2]) / 2 : mid;
+  const x0 = Math.min(Math.max(cx - want / 2, w[0]), w[2] - want);
+  return [x0, w[1], x0 + want, w[3]];
 }
 
 /** Hauteur de figure d'une coupe pour une largeur donnée (proportions de sa fenêtre, bornées). */
