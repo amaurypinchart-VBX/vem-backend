@@ -16,7 +16,7 @@ import { buildEnvelope } from '../../thermal/core/envelope';
 import type { FacadePartKind } from '../../thermal/core/envelope';
 import { FACADE_COLORS, FACADE_LABELS, facadeRuns, facadeStrips, facadesSvg } from '../../thermal/report/facades';
 import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study';
-import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, envelopeStackGap, junctionSpec, stackMode, studyBuild, studyLibrary } from '../../thermal/core/study';
+import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, envelopeStackGap, junctionSpec, neighbourText, stackMode, studyBuild, studyLibrary } from '../../thermal/core/study';
 import type { Construction } from '../../thermal/core/types';
 import { WallComposerDialog, WallSection, recipeOf, wallLegend } from './WallComposer';
 import type { ThermalLibraryState } from './useThermalLibrary';
@@ -1395,9 +1395,13 @@ function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; setti
           </div>
           {r.areaAdiabatic !== undefined && (
             <div className="hint" style={{ marginTop: 6 }} data-testid="bilan-adiabatic">
-              U moyen = H_T / {fmtNumber(r.area, 1)} m² de parois qui perdent (b &gt; 0). {fmtNumber(r.areaAdiabatic, 1)} m² contre un bâtiment chauffé (b = 0) ne perdent rien et
-              ne comptent pas dans la surface ; rapporté à toutes les surfaces ({fmtNumber(r.areaAll ?? 0, 1)} m²), on aurait {n2(r.UmeanAll, 3)} W/m²K — pour information seulement,
-              cette convention flatte le résultat. À confirmer : contact réel avec ce bâtiment, pas de vide ventilé entre les deux, chauffé en permanence.
+              U moyen = H_T / {fmtNumber(r.area, 1)} m² de parois qui perdent (b &gt; 0, hors mitoyen). {fmtNumber(r.areaAdiabatic, 1)} m² contre{' '}
+              {settings.heatedNeighbour ? `le bâtiment voisin (${neighbourText(settings.heatedNeighbour)})` : 'un bâtiment chauffé'} ne comptent pas dans la surface
+              {r.bAdiabatic && r.bAdiabatic.max > 0
+                ? ` ; leur perte est comptée dans H_T avec b = ${fmtNumber(r.bAdiabatic.mean, 2)} (température du bâtiment voisin)`
+                : ' et ne perdent rien (b = 0)'}
+              ; rapporté à toutes les surfaces ({fmtNumber(r.areaAll ?? 0, 1)} m²), on aurait {n2(r.UmeanAll, 3)} W/m²K — pour information seulement, cette convention flatte le résultat.
+              {settings.heatedNeighbour ? '' : ' Situation réelle (lame d’air, bâtiment voisin moins chauffé) : « Décrire la situation réelle » dans les questions, ou étape 1 › Murs façade par façade.'}
             </div>
           )}
           {r.missing.length > 0 && <div className="warning blocking" style={{ marginTop: 8 }}>⛔ Il manque : {r.missing.join(' ; ')}</div>}
@@ -1423,7 +1427,7 @@ function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; setti
                     {p.note && <div className="hint">{p.note}</div>}
                   </td>
                   <td style={{ width: '18%' }} className="hint">
-                    {p.unit === 'pt' ? `${fmtNumber(p.qty, 0)} points × χ moyen ${n2(p.value, 3)} W/K` : p.info ? `${fmtNumber(p.qty, 1)} m² — b = 0` : `${fmtNumber(p.qty, 1)} ${p.kind === 'surface' ? 'm²' : 'm'} × ${p.kind === 'surface' ? 'U' : 'ψ'} ${n2(p.value, 3)}`}
+                    {p.unit === 'pt' ? `${fmtNumber(p.qty, 0)} points × χ moyen ${n2(p.value, 3)} W/K` : p.info ? `${fmtNumber(p.qty, 1)} m² — b = ${fmtNumber(r.bAdiabatic?.mean ?? 0, 2)}` : `${fmtNumber(p.qty, 1)} ${p.kind === 'surface' ? 'm²' : 'm'} × ${p.kind === 'surface' ? 'U' : 'ψ'} ${n2(p.value, 3)}`}
                   </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

@@ -8,7 +8,7 @@ import { buildTopology } from '../../src/loading/topology/build';
 import { SEED_CATALOGUE } from '../../src/loading/library/catalogue';
 import { buildEnvelope } from '../../src/thermal/core/envelope';
 import type { DetailCache } from '../../src/thermal/core/study';
-import { defaultSettings, locationSides, runThermalStudy, sideB } from '../../src/thermal/core/study';
+import { defaultSettings, locationSides, neighbourB, runThermalStudy, sideB } from '../../src/thermal/core/study';
 import { wallsEverywhere } from '../../src/thermal/core/levers';
 import { facadeRuns } from '../../src/thermal/report/facades';
 import { seedLibrary } from '../../src/thermal/library/seed';
@@ -85,6 +85,45 @@ describe('façade par façade', () => {
     // sans côté b = 0 : rien de tout ça
     expect(base.areaAdiabatic).toBeUndefined();
     expect(base.questions?.some((x) => x.id === 'adiabatic')).toBe(false);
+  }, 300000);
+
+  it('bâtiment voisin décrit : b = (θi − θvoisin) / (θi − θe) ; lame ouverte = dehors', () => {
+    // A. Pinchart 08.12.2026 : hall de sport chauffé « à une température légère », 5 à 10 cm d'air entre les deux
+    expect(neighbourB(undefined, 22, -8)).toBe(0);
+    expect(neighbourB({ gap: 'closed', theta: 18 }, 22, -8)).toBeCloseTo(4 / 30, 9);
+    expect(neighbourB({ gap: 'contact', theta: 22 }, 20, -8)).toBe(0);
+    expect(neighbourB({ gap: 'closed' }, 22, -8)).toBe(0);
+    expect(neighbourB({ gap: 'open', theta: 18 }, 22, -8)).toBe(1);
+    const s = { sides: { 'VBX-01:+x': { exposure: 'heated' as const } }, heatedNeighbour: { gap: 'closed' as const, theta: 18 }, zones: { 'VBX-01': { use: 'vestiaire' as const, heated: true } } };
+    expect(sideB(s, 'VBX-01:+x')).toBeCloseTo((22 - 18) / (22 + 8), 9);
+    expect(sideB({ ...s, zones: {} }, 'VBX-01:+x')).toBeCloseTo((20 - 18) / (20 + 8), 9);
+  });
+
+  it('lame d’air fermée, voisin plus froid : perte comptée sur sa ligne, toujours hors de la surface de référence ; lame ouverte = dehors', () => {
+    const long = runs.find((r) => r.sides.length === 2)!;
+    const sides = Object.fromEntries(long.sides.map((id) => [id, { exposure: 'heated' as const }]));
+    const b0 = runThermalStudy(env, { ...defaultSettings(), sides }, lib, { cache, fast: true });
+    const r = runThermalStudy(env, { ...defaultSettings(), sides, heatedNeighbour: { label: 'hall de sport', gap: 'closed', gapMm: 75, theta: 18 } }, lib, { cache, fast: true });
+    const b = (20 - 18) / (20 + 8);
+    expect(r.bAdiabatic?.mean).toBeCloseTo(b, 9);
+    expect(r.area).toBeCloseTo(b0.area, 6);
+    expect(r.areaAdiabatic as number).toBeCloseTo(b0.areaAdiabatic as number, 6);
+    const A0 = env.surfaces.filter((x) => x.element === 'wall' && long.sides.includes(x.sideId ?? '')).reduce((n, x) => n + x.area, 0);
+    const p = r.postes.find((x) => x.key === 'adiabatic')!;
+    expect(p.H as number).toBeCloseTo((r.U.wall as number) * b * A0, 6);
+    expect(r.postes.find((x) => x.key === 'wall')?.H as number).toBeCloseTo(b0.postes.find((x) => x.key === 'wall')?.H as number, 6);
+    expect(r.postes.reduce((n, x) => n + (x.H ?? 0), 0)).toBeCloseTo(r.H as number, 6);
+    expect(r.H as number).toBeGreaterThan(b0.H as number);
+    expect(r.H as number).toBeLessThan(base.H as number);
+    const q = r.questions?.find((x) => x.id === 'adiabatic');
+    expect(q?.text).toContain('hall de sport');
+    expect(q?.text).toContain('lame d’air fermée de 75 mm');
+    // lame d'air ouverte : la façade compte comme dehors
+    const o = runThermalStudy(env, { ...defaultSettings(), sides, heatedNeighbour: { gap: 'open', gapMm: 75, theta: 18 } }, lib, { cache, fast: true });
+    expect(o.H as number).toBeCloseTo(base.H as number, 6);
+    expect(o.area).toBeCloseTo(base.area, 6);
+    expect(o.areaAdiabatic).toBeUndefined();
+    expect(o.questions?.some((x) => x.id === 'adiabatic')).toBe(false);
   }, 300000);
 
   it('un autre mur sur une façade : U × A par type, ponts de ce côté avec ce mur ; « partout » remet le mur de l’étude', () => {

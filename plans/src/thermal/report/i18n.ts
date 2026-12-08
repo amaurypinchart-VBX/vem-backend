@@ -84,7 +84,7 @@ export interface ThermalLabels {
     area: string;
     areaAdiabatic: string;
     UmeanAll: string;
-    adiabaticRow: string;
+    adiabaticRow: (b: string) => string;
     pointsQty: (n: string) => string;
     bridgesShare: string;
     doorNeeded: string;
@@ -230,6 +230,12 @@ export interface ThermalLabels {
     otherWallsCols: string[];
     sideHeated: (letter: string) => string;
     sideUnheated: (letter: string, b: string) => string;
+    /** bâtiment voisin décrit : nom, température tenue (absent = comme la box), lame d'air et largeur (mm) */
+    neighbourDesc: (label: string | undefined, theta: string | undefined, gap: 'contact' | 'closed' | 'open', mm: string | undefined) => string;
+    sideNeighbour: (letter: string, desc: string, b: string) => string;
+    sideNeighbourOpen: (letter: string, desc: string) => string;
+    /** « 0,07 à 0,13 » */
+    range: (a: string, b: string) => string;
     elementsTitle: string;
     elementsIntro: string;
     elementsCols: string[];
@@ -246,6 +252,7 @@ export interface ThermalLabels {
     verifyDoorClass: (u: string) => string;
     verifyDoorPsi: (psi: string) => string;
     verifyAdiabatic: (area: string) => string;
+    verifyNeighbour: (area: string, desc: string, b: string) => string;
     verifyOpenFacade: (area: string) => string;
     missingWall: string;
     missingDetail: (cls: string) => string;
@@ -352,9 +359,9 @@ const FR: ThermalLabels = {
     Req: 'R équivalent = 1 / U moyen (Rsi + Rse compris)',
     HT: 'H_T (coefficient de transmission)',
     area: 'Surface de référence A (parois déperditives, b > 0, dimensions extérieures)',
-    areaAdiabatic: 'Surfaces contre un bâtiment chauffé (b = 0), hors de A',
-    UmeanAll: 'H_T / toutes les surfaces (b = 0 comprises), pour information',
-    adiabaticRow: 'Contre un bâtiment chauffé (b = 0) — hors de A',
+    areaAdiabatic: 'Surfaces contre un bâtiment chauffé (mitoyen), hors de A',
+    UmeanAll: 'H_T / toutes les surfaces (mitoyen compris), pour information',
+    adiabaticRow: (b) => `Contre un bâtiment chauffé (mitoyen, b = ${b}) — hors de A`,
     pointsQty: (n) => `${n} points`,
     bridgesShare: 'Part des ponts thermiques dans H_T',
     doorNeeded: 'U des portes nécessaire pour atteindre l’objectif (le reste inchangé)',
@@ -462,7 +469,7 @@ const FR: ThermalLabels = {
     stackNoteBand: (gap, band) => `Jonctions entre niveaux : la box du haut est posée sur la box du bas avec un vide de ${gap} mm entre la toiture du bas et le plancher du haut, réisolé par l’extérieur sur toute la hauteur (PIR ${band} mm devant les rives et le vide) ; la toiture du bas et le plancher du haut séparent deux locaux chauffés (pas de perte), le pont thermique est calculé sur la coupe de la jonction.`,
     stackOpen: 'Jonctions entre niveaux : vide entre les box superposées derrière un parement non isolé (ou ouvert) ; le parement abrite du vent mais n’isole pas, le vide est compté comme l’air extérieur (prudent) : la toiture du bas et le plancher du haut sont des parois extérieures, avec une rive haute en bas et une rive basse en haut.',
     confirmedLine: (what, value, by, date) =>
-      `${{ glazing: 'Uw des vitrages', 'door-class': 'U des portes (fournisseur)', 'door-pose': 'ψ de pose des portes', stack: 'vide entre niveaux', underfloor: 'plancher sur vide fermé par une plinthe : méthode EN ISO 13370 § 9.3', adiabatic: 'façade contre un bâtiment chauffé (b = 0, hors surface de référence)', 'open-facade': 'façades sans élément dans le modèle, fermées par le mur de l’étude' }[what]}${value ? ` : ${value}` : ''} — confirmé par ${by} le ${date}`,
+      `${{ glazing: 'Uw des vitrages', 'door-class': 'U des portes (fournisseur)', 'door-pose': 'ψ de pose des portes', stack: 'vide entre niveaux', underfloor: 'plancher sur vide fermé par une plinthe : méthode EN ISO 13370 § 9.3', adiabatic: 'façade contre un bâtiment chauffé (mitoyen, hors surface de référence)', 'open-facade': 'façades sans élément dans le modèle, fermées par le mur de l’étude' }[what]}${value ? ` : ${value}` : ''} — confirmé par ${by} le ${date}`,
     verifyStack: (gap) => `jonctions entre niveaux : vide de ${gap} mm fermé en façade par une bande (hypothèse à confirmer sur l’installation)`,
     verifyStackBand: (gap, band) => `jonctions entre niveaux : vide de ${gap} mm réisolé par l’extérieur (PIR ${band} mm) — hauteur du vide à confirmer sur l’installation`,
     verifyStackOpen: 'box superposées : vide derrière un parement non isolé compté comme l’air extérieur (prudent) — l’isoler par l’extérieur supprime ces pertes',
@@ -526,6 +533,11 @@ const FR: ThermalLabels = {
     otherWallsCols: ['Mur', 'U (W/m²K)', 'Surface (m²)', 'H (W/K)'],
     sideHeated: (l) => `Façade ${l} : contre un bâtiment chauffé et isolé — mur, portes, vitrages et ponts thermiques de cette façade non comptés (b = 0).`,
     sideUnheated: (l, b) => `Façade ${l} : contre un local non chauffé — pertes × b = ${b} (EN ISO 13789).`,
+    neighbourDesc: (label, t, gap, mm) =>
+      `${label || 'bâtiment chauffé'}${t ? `, ${t} °C au plus bas` : ', chauffé comme la box'}, ${gap === 'contact' ? 'en contact' : `lame d’air ${gap === 'closed' ? 'fermée' : 'ouverte'}${mm ? ` de ${mm} mm` : ''}`}`,
+    sideNeighbour: (l, d, b) => `Façade ${l} : contre ${d} — mitoyen, hors de la surface de référence ; pertes × b = ${b}, b = (θi − θvoisin) / (θi − θe) (EN ISO 13789), résistance de la lame d’air négligée.`,
+    sideNeighbourOpen: (l, d) => `Façade ${l} : contre ${d} — lame d’air ventilée comptée comme dehors (b = 1, EN ISO 6946).`,
+    range: (a, b) => `${a} à ${b}`,
     elementsTitle: 'Pieds et traversées (calcul 3D)',
     elementsIntro: 'Éléments saisis dans l’étude : pieds sous la rive basse (réception de pied plat 130 × 15 de la bibliothèque structure, pied à la distance de la façade du gabarit Viewbox) et traversées d’un mur, de la toiture ou du plancher (gaine, tuyau, fixation…), avec la géométrie saisie. χ = flux avec l’élément − flux sans, sur le même modèle 3D (la partie courante ou la rive basse sur 1,2 m) ; un rond est pris comme un carré de même section.',
     elementsCols: ['Élément', 'Où', 'Nombre', 'χ (W/K)', 'H (W/K)'],
@@ -545,6 +557,7 @@ const FR: ThermalLabels = {
     verifyDoorClass: (u) => `Portes : U ≤ ${u} W/m²K à demander au fournisseur`,
     verifyDoorPsi: (p) => `Pose des portes : ψ ${p} W/mK supposé, à calculer avec le dormant réel`,
     verifyAdiabatic: (a) => `${a} m² de façade contre un bâtiment chauffé (b = 0) : aucune perte comptée et hors de la surface de référence — contact réel, absence de vide ventilé ou de local non chauffé, chauffage permanent du bâtiment voisin à confirmer`,
+    verifyNeighbour: (a, d, b) => `${a} m² de façade contre ${d} (b = ${b}, hors de la surface de référence) — lame d’air fermée et température tenue dans le bâtiment voisin pendant toute la saison de chauffe à confirmer sur place`,
     verifyOpenFacade: (a) => `${a} m² de façade sans élément dans le modèle, comptés fermés par le mur de l’étude — à confirmer (portes, vitrages ou ouvertures non dessinés ?)`,
     missingWall: 'Paroi type des murs absente de la bibliothèque',
     missingDetail: (c) => `${c} : détail incomplet`,
@@ -651,9 +664,9 @@ const EN: ThermalLabels = {
     Req: 'Equivalent R = 1 / mean U (Rsi + Rse included)',
     HT: 'H_T (transmission coefficient)',
     area: 'Reference area A (heat-losing elements, b > 0, external dimensions)',
-    areaAdiabatic: 'Areas against a heated building (b = 0), not in A',
-    UmeanAll: 'H_T / all areas (b = 0 included), for information',
-    adiabaticRow: 'Against a heated building (b = 0) — not in A',
+    areaAdiabatic: 'Areas against a heated building (party wall), not in A',
+    UmeanAll: 'H_T / all areas (party wall included), for information',
+    adiabaticRow: (b) => `Against a heated building (party wall, b = ${b}) — not in A`,
     pointsQty: (n) => `${n} points`,
     bridgesShare: 'Share of thermal bridges in H_T',
     doorNeeded: 'Door U needed to reach the target (everything else unchanged)',
@@ -761,7 +774,7 @@ const EN: ThermalLabels = {
     stackNoteBand: (gap, band) => `Junctions between levels: the upper box stands on the lower box with a ${gap} mm gap between the lower roof and the upper floor, insulated from the outside over the whole height (${band} mm PIR in front of the edge beams and the gap); the lower roof and the upper floor separate two heated rooms (no loss), the thermal bridge is calculated on the section of the junction.`,
     stackOpen: 'Junctions between levels: the gap between the stacked boxes is behind an uninsulated cladding (or open); the cladding shelters from the wind but does not insulate, the gap is counted as outside air (on the safe side): the lower roof and the upper floor are external elements, with a top edge below and a bottom edge above.',
     confirmedLine: (what, value, by, date) =>
-      `${{ glazing: 'glazing Uw', 'door-class': 'door U (supplier)', 'door-pose': 'door installation ψ', stack: 'gap between levels', underfloor: 'suspended floor closed by a skirt: EN ISO 13370 § 9.3 method', adiabatic: 'façade against a heated building (b = 0, outside the reference area)', 'open-facade': 'façade parts with nothing in the model, closed by the study wall' }[what]}${value ? `: ${value}` : ''} — confirmed by ${by} on ${date}`,
+      `${{ glazing: 'glazing Uw', 'door-class': 'door U (supplier)', 'door-pose': 'door installation ψ', stack: 'gap between levels', underfloor: 'suspended floor closed by a skirt: EN ISO 13370 § 9.3 method', adiabatic: 'façade against a heated building (party wall, outside the reference area)', 'open-facade': 'façade parts with nothing in the model, closed by the study wall' }[what]}${value ? `: ${value}` : ''} — confirmed by ${by} on ${date}`,
     verifyStack: (gap) => `junctions between levels: ${gap} mm gap closed at the façade by a band (assumption to be confirmed on the installation)`,
     verifyStackBand: (gap, band) => `junctions between levels: ${gap} mm gap insulated from the outside (${band} mm PIR) — gap height to be confirmed on the installation`,
     verifyStackOpen: 'stacked boxes: gap behind an uninsulated cladding counted as outside air (on the safe side) — insulating it from the outside removes these losses',
@@ -825,6 +838,11 @@ const EN: ThermalLabels = {
     otherWallsCols: ['Wall', 'U (W/m²K)', 'Area (m²)', 'H (W/K)'],
     sideHeated: (l) => `Façade ${l}: against a heated and insulated building — wall, doors, glazing and thermal bridges of this façade not counted (b = 0).`,
     sideUnheated: (l, b) => `Façade ${l}: against an unheated room — losses × b = ${b} (EN ISO 13789).`,
+    neighbourDesc: (label, t, gap, mm) =>
+      `${label || 'heated building'}${t ? `, at least ${t} °C` : ', heated like the box'}, ${gap === 'contact' ? 'in contact' : `${gap === 'closed' ? 'closed' : 'open'} air gap${mm ? ` of ${mm} mm` : ''}`}`,
+    sideNeighbour: (l, d, b) => `Façade ${l}: against ${d} — party wall, outside the reference area; losses × b = ${b}, b = (θi − θneighbour) / (θi − θe) (EN ISO 13789), air gap resistance neglected.`,
+    sideNeighbourOpen: (l, d) => `Façade ${l}: against ${d} — ventilated air gap counted as outside (b = 1, EN ISO 6946).`,
+    range: (a, b) => `${a} to ${b}`,
     elementsTitle: 'Feet and penetrations (3D calculation)',
     elementsIntro: 'Elements entered in the study: feet under the bottom rim (foot reception as the 130 × 15 flat of the structure library, foot at the Viewbox template distance from the façade) and penetrations of a wall, the roof or the floor (duct, pipe, fixing…), with the geometry entered. χ = heat flow with the element − without it, on the same 3D model (the plain part or the bottom rim over 1.2 m); a round section is taken as a square of the same area.',
     elementsCols: ['Element', 'Where', 'Number', 'χ (W/K)', 'H (W/K)'],
@@ -844,6 +862,7 @@ const EN: ThermalLabels = {
     verifyDoorClass: (u) => `Doors: U ≤ ${u} W/m²K to be requested from the supplier`,
     verifyDoorPsi: (p) => `Door installation: ψ ${p} W/mK assumed, to be calculated with the actual frame`,
     verifyAdiabatic: (a) => `${a} m² of façade against a heated building (b = 0): no loss counted and outside the reference area — actual contact, no ventilated gap or unheated room in between, neighbouring building permanently heated: to be confirmed`,
+    verifyNeighbour: (a, d, b) => `${a} m² of façade against ${d} (b = ${b}, outside the reference area) — closed air gap and temperature kept in the neighbouring building throughout the heating season: to be confirmed on site`,
     verifyOpenFacade: (a) => `${a} m² of façade with no element in the model, counted as closed by the study wall — to be confirmed (doors, glazing or openings not drawn?)`,
     missingWall: 'Wall type missing from the library',
     missingDetail: (c) => `${c}: incomplete detail`,
@@ -956,9 +975,9 @@ const DE: ThermalLabels = {
     Req: 'Äquivalentes R = 1 / mittlerer U-Wert (mit Rsi + Rse)',
     HT: 'H_T (Transmissionswärmeverlustkoeffizient)',
     area: 'Bezugsfläche A (wärmeabgebende Bauteile, b > 0, Außenmaße)',
-    areaAdiabatic: 'Flächen gegen ein beheiztes Gebäude (b = 0), nicht in A',
-    UmeanAll: 'H_T / alle Flächen (b = 0 eingeschlossen), zur Information',
-    adiabaticRow: 'Gegen ein beheiztes Gebäude (b = 0) — nicht in A',
+    areaAdiabatic: 'Flächen gegen ein beheiztes Gebäude (angrenzend), nicht in A',
+    UmeanAll: 'H_T / alle Flächen (angrenzende eingeschlossen), zur Information',
+    adiabaticRow: (b) => `Gegen ein beheiztes Gebäude (angrenzend, b = ${b}) — nicht in A`,
     pointsQty: (n) => `${n} Punkte`,
     bridgesShare: 'Anteil der Wärmebrücken an H_T',
     doorNeeded: 'Erforderlicher U-Wert der Türen für das Ziel (alles andere unverändert)',
@@ -1066,7 +1085,7 @@ const DE: ThermalLabels = {
     stackNoteBand: (gap, band) => `Stöße zwischen Ebenen: die obere Box steht auf der unteren mit einem Zwischenraum von ${gap} mm zwischen dem unteren Dach und dem oberen Boden, von außen über die ganze Höhe gedämmt (PIR ${band} mm vor den Randträgern und dem Zwischenraum); unteres Dach und oberer Boden trennen zwei beheizte Räume (kein Verlust), die Wärmebrücke wird am Schnitt des Stoßes berechnet.`,
     stackOpen: 'Stöße zwischen Ebenen: der Zwischenraum zwischen den gestapelten Boxen liegt hinter einer ungedämmten Verkleidung (oder ist offen); die Verkleidung schützt vor Wind, dämmt aber nicht, der Zwischenraum zählt als Außenluft (auf der sicheren Seite): unteres Dach und oberer Boden sind Außenbauteile, mit einem oberen Randträger unten und einem unteren Randträger oben.',
     confirmedLine: (what, value, by, date) =>
-      `${{ glazing: 'Uw der Verglasung', 'door-class': 'U der Türen (Lieferant)', 'door-pose': 'ψ des Türeinbaus', stack: 'Zwischenraum zwischen Ebenen', underfloor: 'Boden über geschlossenem Kriechraum: Verfahren EN ISO 13370 § 9.3', adiabatic: 'Fassade an einem beheizten Gebäude (b = 0, außerhalb der Bezugsfläche)', 'open-facade': 'Fassadenteile ohne Element im Modell, mit der Wand der Studie geschlossen' }[what]}${value ? `: ${value}` : ''} — bestätigt von ${by} am ${date}`,
+      `${{ glazing: 'Uw der Verglasung', 'door-class': 'U der Türen (Lieferant)', 'door-pose': 'ψ des Türeinbaus', stack: 'Zwischenraum zwischen Ebenen', underfloor: 'Boden über geschlossenem Kriechraum: Verfahren EN ISO 13370 § 9.3', adiabatic: 'Fassade an einem beheizten Gebäude (angrenzend, außerhalb der Bezugsfläche)', 'open-facade': 'Fassadenteile ohne Element im Modell, mit der Wand der Studie geschlossen' }[what]}${value ? `: ${value}` : ''} — bestätigt von ${by} am ${date}`,
     verifyStack: (gap) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, an der Fassade durch ein Band geschlossen (Annahme, an der Anlage zu bestätigen)`,
     verifyStackBand: (gap, band) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, von außen gedämmt (PIR ${band} mm) — Höhe des Zwischenraums an der Anlage zu bestätigen`,
     verifyStackOpen: 'gestapelte Boxen: Zwischenraum hinter einer ungedämmten Verkleidung als Außenluft gerechnet (auf der sicheren Seite) — eine Außendämmung beseitigt diese Verluste',
@@ -1130,6 +1149,11 @@ const DE: ThermalLabels = {
     otherWallsCols: ['Wand', 'U (W/m²K)', 'Fläche (m²)', 'H (W/K)'],
     sideHeated: (l) => `Fassade ${l}: an ein beheiztes, gedämmtes Gebäude angrenzend — Wand, Türen, Verglasungen und Wärmebrücken dieser Fassade nicht gerechnet (b = 0).`,
     sideUnheated: (l, b) => `Fassade ${l}: an einen unbeheizten Raum angrenzend — Verluste × b = ${b} (EN ISO 13789).`,
+    neighbourDesc: (label, t, gap, mm) =>
+      `${label || 'beheiztes Gebäude'}${t ? `, mindestens ${t} °C` : ', wie die Box beheizt'}, ${gap === 'contact' ? 'mit Kontakt' : `${gap === 'closed' ? 'geschlossener' : 'offener'} Luftspalt${mm ? ` von ${mm} mm` : ''}`}`,
+    sideNeighbour: (l, d, b) => `Fassade ${l}: an ${d} angrenzend — außerhalb der Bezugsfläche; Verluste × b = ${b}, b = (θi − θNachbar) / (θi − θe) (EN ISO 13789), Widerstand des Luftspalts vernachlässigt.`,
+    sideNeighbourOpen: (l, d) => `Fassade ${l}: an ${d} — belüfteter Luftspalt, als außen gerechnet (b = 1, EN ISO 6946).`,
+    range: (a, b) => `${a} bis ${b}`,
     elementsTitle: 'Füße und Durchdringungen (3D-Berechnung)',
     elementsIntro: 'In der Studie erfasste Elemente: Füße unter dem unteren Randträger (Fußaufnahme als Flachstahl 130 × 15 der Tragwerksbibliothek, Fuß im Abstand der Viewbox-Vorlage von der Fassade) und Durchdringungen einer Wand, des Daches oder des Bodens (Leitung, Rohr, Befestigung…), mit der eingegebenen Geometrie. χ = Wärmestrom mit dem Element − ohne, am selben 3D-Modell (Regelbereich oder unterer Randträger auf 1,2 m); ein runder Querschnitt wird als flächengleiches Quadrat gerechnet.',
     elementsCols: ['Element', 'Ort', 'Anzahl', 'χ (W/K)', 'H (W/K)'],
@@ -1149,6 +1173,7 @@ const DE: ThermalLabels = {
     verifyDoorClass: (u) => `Türen: U ≤ ${u} W/m²K beim Lieferanten anzufragen`,
     verifyDoorPsi: (p) => `Türeinbau: ψ ${p} W/mK angenommen, mit der tatsächlichen Zarge zu berechnen`,
     verifyAdiabatic: (a) => `${a} m² Fassade an einem beheizten Gebäude (b = 0): kein Verlust gerechnet und außerhalb der Bezugsfläche — tatsächlicher Kontakt, kein belüfteter Zwischenraum oder unbeheizter Raum dazwischen, Nachbargebäude dauernd beheizt: zu bestätigen`,
+    verifyNeighbour: (a, d, b) => `${a} m² Fassade an ${d} (b = ${b}, außerhalb der Bezugsfläche) — geschlossener Luftspalt und gehaltene Temperatur im Nachbargebäude während der ganzen Heizperiode vor Ort zu bestätigen`,
     verifyOpenFacade: (a) => `${a} m² Fassade ohne Element im Modell, als mit der Wand der Studie geschlossen gerechnet — zu bestätigen (Türen, Verglasungen oder Öffnungen nicht gezeichnet?)`,
     missingWall: 'Wandtyp fehlt in der Bibliothek',
     missingDetail: (c) => `${c}: Detail unvollständig`,

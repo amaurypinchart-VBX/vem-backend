@@ -115,6 +115,18 @@ describe('rapport thermique', () => {
       }
     }
   });
+  it('bâtiment chauffé voisin décrit : b dans le bilan, la façade et les réserves (fr / en / de)', () => {
+    const f = env.facades.find((x) => x.moduleId === 'VBX-01')!;
+    const s2: ThermalStudySettings = { ...settings, sides: { [f.id]: { exposure: 'heated' } }, heatedNeighbour: { label: 'Sporthalle', gap: 'closed', gapMm: 75, theta: 18 } };
+    const r2 = runThermalStudy(env, s2, lib, { cache, fast: true });
+    expect(r2.bAdiabatic?.mean).toBeCloseTo(2 / 28, 9);
+    const txt = (lang: 'fr' | 'en' | 'de') => buildThermalReport({ ...input(lang, 'compact', false), settings: s2, result: r2 }).pages.map((p) => textOf(p.svg)).join(' ').replace(/\s+/g, ' ');
+    const fr = txt('fr');
+    expect(fr).toContain('mitoyen, b = 0,07');
+    expect(fr).toContain('lame d’air fermée de 75 mm');
+    expect(txt('en')).toContain('party wall, b = 0.07');
+    expect(txt('de')).toContain('angrenzend, b = 0,07');
+  });
   it('version détaillée : annexe B (formules, endroits, sources)', () => {
     const out = buildThermalReport(input('fr', 'detailed', false));
     expect(out.annexPages).toBeGreaterThan(0);

@@ -57,11 +57,58 @@ export interface SideSetting {
 /** b par défaut d'un côté contre un local non chauffé (comme une box non chauffée voisine). */
 export const B_UNHEATED_SIDE = 0.5;
 
-/** Facteur b d'un côté (1 dehors, 0 contre un bâtiment chauffé). */
-export function sideB(s: Pick<ThermalStudySettings, 'sides'>, sideId: string | undefined): number {
+/**
+ * Bâtiment chauffé voisin tel qu'il est sur place (A. Pinchart 08.12.2026 : « il y aura un écart de 5 ou 10 cm, de l'air
+ * entre les deux ; c'est un hall sportif chauffé à une température légère ») — vaut pour tous les côtés « heated ».
+ * Absent = contact, chauffé comme la box ⇒ b = 0.
+ */
+export interface HeatedNeighbour {
+  /** ce que c'est (« hall de sport »), repris dans le bilan et le rapport */
+  label?: string;
+  /** entre la box et le bâtiment : contact ; lame d'air fermée (en tête, en pied, aux extrémités) ; lame d'air ouverte */
+  gap: 'contact' | 'closed' | 'open';
+  /** largeur de la lame d'air (mm), pour le rapport */
+  gapMm?: number;
+  /** température la plus basse tenue dans le bâtiment voisin pendant la saison de chauffe, réduit de nuit compris (°C) ; absent = comme la box */
+  theta?: number;
+}
+
+/**
+ * b d'un côté contre le bâtiment chauffé voisin : lame d'air ouverte ⇒ dehors (EN ISO 6946 : lame fortement ventilée,
+ * b = 1) ; contact ou lame fermée ⇒ b = (θi − θvoisin) / (θi − θe) (EN ISO 13789), 0 si le voisin est au moins aussi chaud.
+ */
+export function neighbourB(n: HeatedNeighbour | undefined, thetaI: number, thetaE: number): number {
+  if (!n) return 0;
+  if (n.gap === 'open') return 1;
+  if (n.theta === undefined || !(thetaI - thetaE > 0)) return 0;
+  return Math.min(1, Math.max(0, (thetaI - n.theta) / (thetaI - thetaE)));
+}
+
+type SideCtx = Pick<ThermalStudySettings, 'sides'> & Partial<Pick<ThermalStudySettings, 'heatedNeighbour' | 'zones' | 'climate'>>;
+
+/** Facteur b d'un côté (1 dehors ; contre un bâtiment chauffé : 0, ou selon sa température et la lame d'air). */
+export function sideB(s: SideCtx, sideId: string | undefined): number {
   const x = sideId ? s.sides?.[sideId] : undefined;
   if (!x?.exposure) return 1;
-  return x.exposure === 'heated' ? 0 : Math.min(1, Math.max(0, x.b ?? B_UNHEATED_SIDE));
+  if (x.exposure === 'heated') {
+    if (!s.heatedNeighbour) return 0;
+    const k = (sideId as string).lastIndexOf(':');
+    const moduleId = k > 0 ? (sideId as string).slice(0, k) : (sideId as string);
+    const climate = s.climate ?? DEFAULT_CLIMATE;
+    return neighbourB(s.heatedNeighbour, zoneConditions(s.zones?.[moduleId], climate).theta, climate.thetaE);
+  }
+  return Math.min(1, Math.max(0, x.b ?? B_UNHEATED_SIDE));
+}
+
+/** Côté mitoyen d'un bâtiment chauffé (contact ou lame d'air fermée) : hors de la surface de référence, même si b > 0. */
+export function sidePartyWall(s: SideCtx, sideId: string | undefined): boolean {
+  return !!sideId && s.sides?.[sideId]?.exposure === 'heated' && s.heatedNeighbour?.gap !== 'open';
+}
+
+/** Le bâtiment voisin en clair (bilan, questions). */
+export function neighbourText(n: HeatedNeighbour): string {
+  const mm = n.gapMm ? ` de ${num(n.gapMm, 0)} mm` : '';
+  return `${n.label?.trim() || 'bâtiment chauffé'}${n.theta !== undefined ? `, ${num(n.theta, 0)} °C au plus bas` : ', chauffé comme la box'}, ${n.gap === 'contact' ? 'en contact' : n.gap === 'closed' ? `lame d’air fermée${mm}` : `lame d’air ouverte${mm}`}`;
 }
 
 /** Type de mur d'un côté. */
@@ -101,6 +148,8 @@ export interface ThermalStudySettings {
    * « unheated » = contre un local non chauffé ⇒ b saisi, 0,5 par défaut)
    */
   sides?: Record<string, SideSetting>;
+  /** bâtiment chauffé voisin (côtés « heated ») : lame d'air, température ; absent = contact, b = 0 */
+  heatedNeighbour?: HeatedNeighbour;
   /** doublage intérieur des murs (isolant ajouté sur toute la face intérieure, poteaux compris) */
   lining?: Lining;
   /**
@@ -374,8 +423,10 @@ export interface StudyResult {
   area: number;
   /** toutes les surfaces de l'enveloppe du modèle, contre bâtiment chauffé comprises (information) */
   areaAll?: number;
-  /** surfaces contre un bâtiment chauffé (b = 0), hors de la surface de référence */
+  /** surfaces contre un bâtiment chauffé (mitoyen), hors de la surface de référence */
   areaAdiabatic?: number;
+  /** b de ces surfaces (0 sans description du voisin ; sinon selon sa température), plus petit / plus grand / moyen */
+  bAdiabatic?: { min: number; max: number; mean: number };
   /** m² de façade sans élément dans le modèle (« ouvert »), comptés fermés par le mur de l'étude */
   openFacadeArea?: number;
   /** H_T / toutes les surfaces (information, convention flatteuse quand il y a des parois b = 0) */
@@ -547,7 +598,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides, ...(s.confirmed ? [s.confirmed] : [])]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides, ...(s.confirmed ? [s.confirmed] : []), ...(s.heatedNeighbour ? [{ neighbour: s.heatedNeighbour }] : [])]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -928,16 +979,19 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   // ─── quantités (modèle ou saisies) ───
   const area = (e: EnvelopeElement) => settings.overrides.areas?.[e] ?? env.totals[e];
   const length = (c: BridgeClass) => settings.overrides.lengths?.[c] ?? env.lengths[c] ?? 0;
-  const bWeighted = (e: EnvelopeElement) => {
-    // parois vers une box non chauffée : b < 1 ; côté contre un bâtiment chauffé : b = 0 ; contre un local non chauffé : b saisi
+  // côté mitoyen d'un bâtiment chauffé (contact ou lame d'air fermée) : hors de la surface de référence ; sa perte (b > 0
+  // selon la température du voisin) va sur sa ligne du bilan, pas sur celle des murs / portes / vitrages (`own`)
+  const party = (x: { sideId?: string }) => sidePartyWall(settings, x.sideId);
+  const bWeighted = (e: EnvelopeElement, own = false) => {
+    // parois vers une box non chauffée : b < 1 ; côté contre un bâtiment chauffé : b = 0 ou selon sa température ; contre un local non chauffé : b saisi
     if (settings.overrides.areas?.[e] !== undefined) return area(e);
-    return sum(env.surfaces.filter((s) => s.element === e).map((s) => s.area * (s.b ?? 1) * sideB(settings, s.sideId)));
+    return sum(env.surfaces.filter((s) => s.element === e && !(own && party(s))).map((s) => s.area * (s.b ?? 1) * sideB(settings, s.sideId)));
   };
   // murs d'un autre type choisi côté par côté : leur aire (pondérée par b) sort du type de l'étude
-  const wallAreaOf = (key: string) => (settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key).map((x) => x.area * (x.b ?? 1) * sideB(settings, x.sideId))));
-  // surface déperditive (b > 0) des murs d'un type
+  const wallAreaOf = (key: string, own = false) => (settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key && !(own && party(x))).map((x) => x.area * (x.b ?? 1) * sideB(settings, x.sideId))));
+  // surface déperditive (b > 0, hors mitoyen) des murs d'un type
   const wallLossyOf = (key: string) =>
-    settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key && (x.b ?? 1) * sideB(settings, x.sideId) > 0).map((x) => x.area));
+    settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key && (x.b ?? 1) * sideB(settings, x.sideId) > 0 && !party(x)).map((x) => x.area));
   const Hwalls = (Uwall ?? NaN) * wallAreaOf(settings.wall) + sum([...wallTypes].map(([k, t]) => (t.U ?? NaN) * wallAreaOf(k)));
   const ELEMS: EnvelopeElement[] = ['wall', 'roof', 'floor', 'door', 'glazing'];
   const AtotAll = ELEMS.reduce((s, e) => s + area(e), 0);
@@ -946,21 +1000,31 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     if (settings.overrides.areas?.[e] !== undefined) return area(e);
     const list = env.surfaces.filter((x) => x.element === e);
     if (!list.length) return area(e);
-    return sum(list.filter((x) => (x.b ?? 1) * sideB(settings, x.sideId) > 0).map((x) => x.area));
+    return sum(list.filter((x) => (x.b ?? 1) * sideB(settings, x.sideId) > 0 && !party(x)).map((x) => x.area));
   };
   const Atot = ELEMS.reduce((s, e) => s + areaLossy(e), 0);
   const Aadiabatic = Math.max(0, AtotAll - Atot);
+  // surfaces mitoyennes et leur b (0, ou (θi − θvoisin) / (θi − θe) quand le voisin est décrit)
+  const partyS = env.surfaces.filter((x) => party(x) && settings.overrides.areas?.[x.element] === undefined);
+  const partyBs = partyS.map((x) => (x.b ?? 1) * sideB(settings, x.sideId));
+  const partyA = sum(partyS.map((x) => x.area));
+  const bAdiabatic = partyA > 0 ? { min: Math.min(...partyBs), max: Math.max(...partyBs), mean: sum(partyS.map((x, k) => x.area * partyBs[k])) / partyA } : { min: 0, max: 0, mean: 0 };
+  const bTxt = (b: { min: number; max: number; mean: number }) => (b.max - b.min < 0.005 ? num(b.mean, 2) : `${num(b.min, 2)} à ${num(b.max, 2)}`);
+  const nb = settings.heatedNeighbour;
   // audit Bern 08.12.2026 : une façade contre un bâtiment chauffé (b = 0) sort de la surface de référence et ne perd
   // rien — hypothèse forte, à confirmer ; des parties de façade sans rien dans le modèle (« ouvert ») sont comptées
   // fermées par le mur de l'étude, ce qui doit se dire
   const r2 = (v: number) => Math.round(v * 100) / 100;
   if (Aadiabatic > 0.005) {
     const v = r2(Aadiabatic);
-    if (isConfirmed('adiabatic', v)) confirmedText('adiabatic', `façade contre un bâtiment chauffé (b = 0) : ${num(v, 1)} m²`);
+    // A. Pinchart 08.12.2026 : le voisin réel (lame d'air, hall chauffé « à une température légère ») se décrit et recalcule b
+    if (isConfirmed('adiabatic', v)) confirmedText('adiabatic', nb ? `façade contre ${neighbourText(nb)} (mitoyen, b = ${bTxt(bAdiabatic)}, hors surface de référence) : ${num(v, 1)} m²` : `façade contre un bâtiment chauffé (b = 0) : ${num(v, 1)} m²`);
     else {
-      const t = `${num(v, 1)} m² de façade contre un bâtiment chauffé (b = 0) : aucune perte comptée et hors de la surface de référence — à confirmer : contact réel, pas de vide ventilé ni de local non chauffé entre les deux, bâtiment chauffé en permanence (sinon b > 0)`;
+      const t = nb
+        ? `${num(v, 1)} m² de façade contre ${neighbourText(nb)} : b = ${bTxt(bAdiabatic)}, perte comptée, hors de la surface de référence (mitoyen) — à confirmer sur place : ${nb.gap === 'closed' ? 'lame d’air fermée en tête, en pied et aux extrémités, ' : nb.gap === 'contact' ? 'contact réel, ' : ''}température tenue dans le bâtiment voisin pendant toute la saison de chauffe`
+        : `${num(v, 1)} m² de façade contre un bâtiment chauffé (b = 0) : aucune perte comptée et hors de la surface de référence — à confirmer : contact réel, pas de vide ventilé ni de local non chauffé entre les deux, bâtiment chauffé en permanence ; sinon décrire la situation réelle (lame d’air, température du bâtiment voisin)`;
       toVerify.push(t);
-      ask('adiabatic', t, { kind: 'confirm', id: 'adiabatic', value: v, unit: 'm²', label: 'Contre un bâtiment chauffé : confirmé', fixed: true });
+      ask('adiabatic', t, { kind: 'confirm', id: 'adiabatic', value: v, unit: 'm²', label: nb ? 'Situation confirmée' : 'Contre un bâtiment chauffé : confirmé', fixed: true });
     }
   }
   const openFacade =
@@ -1162,7 +1226,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const pushS = (key: EnvelopeElement, U: number | undefined, status: Poste['status'], note?: string) => {
     const A = areaLossy(key);
     if (!(A > 0)) return;
-    const Ab = bWeighted(key);
+    const Ab = bWeighted(key, true);
     postes.push({ key, label: ELEMENT_LABEL[key], kind: 'surface', qty: A, value: U, H: U !== undefined ? U * Ab : undefined, status, note: [note, bNote(A, Ab)].filter(Boolean).join(' ; ') || undefined });
   };
   pushS('floor', Ufloor, floorD.quality === 'ok' ? 'ok' : floorD.quality === 'suggested' ? 'suggested' : 'missing', 'avec les solives acier (calcul 2D)');
@@ -1171,14 +1235,30 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const pushWall = (key: string, U: number | undefined, name: string | undefined) => {
     const A = wallLossyOf(key);
     if (!(A > 0)) return;
-    const Ab = wallAreaOf(key);
+    const Ab = wallAreaOf(key, true);
     postes.push({ key: key === settings.wall ? 'wall' : `wall:${key}`, label: key === settings.wall ? ELEMENT_LABEL.wall : `Murs — ${name ?? key}`, kind: 'surface', qty: A, value: U, H: U !== undefined ? U * Ab : undefined, status: U === undefined ? 'missing' : 'suggested', note: [name, bNote(A, Ab)].filter(Boolean).join(' ; ') || undefined });
   };
   pushWall(settings.wall, Uwall, wc?.name);
   for (const [k, t] of wallTypes) pushWall(k, t.U, t.name);
-  // parois contre un bâtiment chauffé : aucune perte, hors de la surface de référence — montrées pour que le total se relise
-  if (Aadiabatic > 0.005)
-    postes.push({ key: 'adiabatic', label: 'Contre un bâtiment chauffé (b = 0) — hors surface de référence', kind: 'surface', qty: Aadiabatic, H: 0, status: 'suggested', info: true, note: 'aucune perte comptée ; à confirmer : contact réel, pas de vide ventilé entre les deux, bâtiment chauffé en permanence' });
+  // parois contre un bâtiment chauffé : hors de la surface de référence ; perte U · b · A (0 sans description du voisin)
+  if (Aadiabatic > 0.005) {
+    const Uparty = (x: (typeof partyS)[number]) => {
+      const k = sideWall(settings, x.sideId);
+      return x.element === 'wall' ? (k === settings.wall ? Uwall : wallTypes.get(k)?.U) : x.element === 'door' ? Udoor : x.element === 'glazing' ? glazingU : undefined;
+    };
+    const Hparty = sum(partyS.map((x, k) => (partyBs[k] > 0 ? (Uparty(x) ?? NaN) * x.area * partyBs[k] : 0)));
+    const lossy = bAdiabatic.max > 0;
+    postes.push({
+      key: 'adiabatic',
+      label: lossy ? `Contre ${nb?.label?.trim() || 'le bâtiment chauffé voisin'} (mitoyen, b = ${bTxt(bAdiabatic)}) — hors surface de référence` : 'Contre un bâtiment chauffé (b = 0) — hors surface de référence',
+      kind: 'surface',
+      qty: Aadiabatic,
+      H: lossy ? (Number.isFinite(Hparty) ? Hparty : undefined) : 0,
+      status: 'suggested',
+      info: true,
+      note: nb ? `${neighbourText(nb)} ; perte U · b · A comptée dans H_T, surface hors du U moyen` : 'aucune perte comptée ; à confirmer : contact réel, pas de vide ventilé entre les deux, bâtiment chauffé en permanence',
+    });
+  }
   pushS('door', Udoor, 'suggested', doorFrom);
   pushS('glazing', glazingU, 'suggested', settings.glazingU ? 'Uw saisi' : 'simple vitrage 10 mm (à remplacer)');
   for (const b of bridges) {
@@ -1257,7 +1337,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       title: 'U moyen de l’enveloppe (ponts thermiques compris)',
       clause: 'EN ISO 13789:2017',
       formula: 'U = H_T / A (A = parois déperditives, b > 0)',
-      withValues: `U = ${num(H, 1)} / ${num(Atot, 1)} = ${num(Umean as number, 3)} W/m²K ≤ ${num(target, 2)} ?${Aadiabatic > 0.005 ? ` — ${num(Aadiabatic, 1)} m² contre un bâtiment chauffé (b = 0) hors de A ; rapporté à toutes les surfaces (${num(AtotAll, 1)} m²) : ${num(H / AtotAll, 3)} W/m²K, pour information` : ''}`,
+      withValues: `U = ${num(H, 1)} / ${num(Atot, 1)} = ${num(Umean as number, 3)} W/m²K ≤ ${num(target, 2)} ?${Aadiabatic > 0.005 ? ` — ${num(Aadiabatic, 1)} m² contre un bâtiment chauffé (mitoyen, b = ${bTxt(bAdiabatic)}) hors de A ; rapporté à toutes les surfaces (${num(AtotAll, 1)} m²) : ${num(H / AtotAll, 3)} W/m²K, pour information` : ''}`,
       result: Umean,
       limit: target,
       eta,
@@ -1323,7 +1403,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     locations: locResults,
     area: Atot,
     ...(openFacade > 0.05 ? { openFacadeArea: openFacade } : {}),
-    ...(Aadiabatic > 0.005 ? { areaAll: AtotAll, areaAdiabatic: Aadiabatic, ...(Number.isFinite(H) && AtotAll > 0 ? { UmeanAll: H / AtotAll } : {}) } : {}),
+    ...(Aadiabatic > 0.005 ? { areaAll: AtotAll, areaAdiabatic: Aadiabatic, bAdiabatic, ...(Number.isFinite(H) && AtotAll > 0 ? { UmeanAll: H / AtotAll } : {}) } : {}),
     H: Number.isFinite(H) ? H : undefined,
     Umean: Umean !== undefined && Number.isFinite(Umean) ? Umean : undefined,
     Hsurfaces: Number.isFinite(Hsurfaces) ? Hsurfaces : undefined,
