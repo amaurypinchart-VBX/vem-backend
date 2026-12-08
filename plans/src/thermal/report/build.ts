@@ -15,7 +15,7 @@ import type { Envelope, EnvelopeElement } from '../core/envelope';
 import type { Cap, JunctionClass } from '../core/presets';
 import type { DetailResult, DetailSpec } from '../core/detail';
 import type { LocationResult, StudyResult, ThermalStudySettings } from '../core/study';
-import { DOOR_CLASSES, stackMode, studyLibrary, wallConstruction, withLining, withPose } from '../core/study';
+import { DOOR_CLASSES, sideB, stackMode, studyLibrary, wallConstruction, withLining, withPose } from '../core/study';
 import { buildWithWall } from '../core/wallDraw';
 import type { WallRecipe } from '../core/wallRecipe';
 import { recipeName } from '../core/wallRecipe';
@@ -302,8 +302,12 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const heated = inp.modules.filter((m) => s.zones[m.id]?.heated !== false);
   const levels = [...new Set(inp.modules.map((m) => m.level))].length;
   const bridgesH = r.postes.filter((p) => p.kind === 'bridge').reduce((a, p) => a + (p.H ?? 0), 0);
+  // bâtiment chauffé voisin décrit (lame d'air, température) : b des façades mitoyennes
+  const nbS = s.heatedNeighbour;
+  const nbDesc = nbS ? L.t.neighbourDesc(nbS.label, nbS.theta !== undefined ? N(nbS.theta, 0) : undefined, nbS.gap, nbS.gapMm ? N(nbS.gapMm, 0) : undefined) : '';
+  const bRange = (b?: { min: number; max: number; mean: number }) => (!b ? N(0, 0) : b.max - b.min < 0.005 ? N(b.mean, 2) : L.t.range(N(b.min, 2), N(b.max, 2)));
   const posteLabel = (key: string, kind: 'surface' | 'bridge'): string => {
-    if (key === 'adiabatic') return L.t.adiabaticRow;
+    if (key === 'adiabatic') return L.t.adiabaticRow(bRange(r.bAdiabatic));
     if (kind === 'surface' && key.startsWith('wall:')) return `${elementLabel('wall')} — ${wallNameOf(key.slice(5))}`;
     if (kind === 'surface') return elementLabel(key as EnvelopeElement);
     if (key === 'points3d') return L.t.pointsTitle;
@@ -538,6 +542,10 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     const ex = run.sides.map((id) => s.sides?.[id]?.exposure).find(Boolean);
     if (!ex) return [];
     const b = s.sides?.[run.sides[0]]?.b;
+    if (ex === 'heated' && nbS) {
+      const bs = run.sides.map((id) => sideB(s, id));
+      return [nbS.gap === 'open' ? L.t.sideNeighbourOpen(run.letter, nbDesc) : L.t.sideNeighbour(run.letter, nbDesc, bRange({ min: Math.min(...bs), max: Math.max(...bs), mean: bs[0] }))];
+    }
     return [ex === 'heated' ? L.t.sideHeated(run.letter) : L.t.sideUnheated(run.letter, N(b ?? 0.5, 2))];
   });
   if (exposed.length) blocks.push({ t: 'bullets', items: exposed, size: SIZE.small });
@@ -974,7 +982,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   if (stackL > 0) verify.add(stackBandMm ? L.t.verifyStackBand(stackGapMm, stackBandMm) : L.t.verifyStack(stackGapMm));
   else if (stackOpenNote) verify.add(L.t.verifyStackOpen);
   const confirmedIds = new Set((r.confirmed ?? []).map((c) => c.id));
-  if (r.areaAdiabatic && !confirmedIds.has('adiabatic')) verify.add(L.t.verifyAdiabatic(N(r.areaAdiabatic, 1)));
+  if (r.areaAdiabatic && !confirmedIds.has('adiabatic')) verify.add(nbS ? L.t.verifyNeighbour(N(r.areaAdiabatic, 1), nbDesc, bRange(r.bAdiabatic)) : L.t.verifyAdiabatic(N(r.areaAdiabatic, 1)));
   if (r.openFacadeArea && !confirmedIds.has('open-facade')) verify.add(L.t.verifyOpenFacade(N(r.openFacadeArea, 1)));
   for (const v of r.vapour ?? []) {
     if (v.result.missing.length) continue;

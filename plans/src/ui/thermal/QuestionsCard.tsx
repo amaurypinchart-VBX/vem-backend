@@ -6,6 +6,8 @@
 import { shortNote, verifiedNote } from '../../thermal/library/sourceNote';
 import { useState } from 'react';
 import type { ConfirmId, StudyQuestion, StudyResult, ThermalStudySettings } from '../../thermal/core/study';
+import { neighbourText } from '../../thermal/core/study';
+import { NeighbourForm } from './SidesCard';
 import type { Source } from '../../thermal/core/types';
 import { fmtNumber } from '../../thermal/core/units';
 import { STACK_GAP } from '../../thermal/core/presets';
@@ -19,7 +21,7 @@ const CONFIRM_LABEL: Record<ConfirmId, string> = {
   'door-pose': 'ψ de pose des portes',
   stack: 'Vide entre niveaux',
   underfloor: 'Plancher sur vide (EN ISO 13370)',
-  adiabatic: 'Façade contre un bâtiment chauffé (b = 0)',
+  adiabatic: 'Façade contre un bâtiment chauffé (mitoyen)',
   'open-facade': 'Façades sans élément dans le modèle, fermées par le mur',
 };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -61,7 +63,8 @@ export function QuestionsCard({ result, settings, set, state, onGo }: { result: 
                 return (
                   <li key={id} data-testid={`confirmed-${id}`}>
                     {CONFIRM_LABEL[id]}
-                    {c?.value !== undefined ? ` : ${fmtNumber(c.value, id === 'stack' ? 0 : 2)}${CONFIRM_UNIT[id]}` : ''} — {c?.by ?? '?'}, {c?.at ? c.at.slice(0, 10).split('-').reverse().join('.') : ''}{' '}
+                    {c?.value !== undefined ? ` : ${fmtNumber(c.value, id === 'stack' ? 0 : 2)}${CONFIRM_UNIT[id]}` : ''}
+                    {id === 'adiabatic' && settings.heatedNeighbour ? ` (${neighbourText(settings.heatedNeighbour)})` : ''} — {c?.by ?? '?'}, {c?.at ? c.at.slice(0, 10).split('-').reverse().join('.') : ''}{' '}
                     <button
                       className="btn small"
                       onClick={() =>
@@ -105,6 +108,7 @@ function Question({ q, settings, set, state, who, onGo }: { q: StudyQuestion; se
         {a.kind === 'sd' && <SdAnswer k={a.key} settings={settings} set={set} id={q.id} />}
         {a.kind === 'door' && <DoorAnswer recommended={a.recommended} set={set} id={q.id} />}
         {a.kind === 'confirm' && <ConfirmAnswer a={a} settings={settings} set={set} who={who} id={q.id} />}
+        {a.kind === 'confirm' && a.id === 'adiabatic' && <NeighbourAnswer area={a.value} settings={settings} set={set} who={who} id={q.id} />}
         {a.kind === 'taped' && (
           <button className="btn small" onClick={() => set((s) => ({ ...s, roofJointsTaped: true }))} data-testid={`question-${q.id}-yes`}>
             ✔ Oui, les joints seront fermés au ruban aluminium
@@ -116,6 +120,39 @@ function Question({ q, settings, set, state, who, onGo }: { q: StudyQuestion; se
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Façade contre un bâtiment chauffé (A. Pinchart 08.12.2026 : « pouvoir expliquer ce que c'est… et qu'après ça
+ * recalcule ») : décrire le voisin réel (lame d'air, température tenue) ; enregistré, b recalculé et la situation confirmée.
+ */
+function NeighbourAnswer({ area, settings, set, who, id }: { area?: number; settings: ThermalStudySettings; set: Setter; who: string; id: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ marginTop: 4 }}>
+      <button className="btn small" onClick={() => setOpen((o) => !o)} data-testid={`question-${id}-describe`}>
+        ✎ {settings.heatedNeighbour ? 'Modifier la situation réelle' : 'Décrire la situation réelle (lame d’air, température du bâtiment voisin)'}
+      </button>
+      {open && (
+        <div style={{ marginTop: 4 }}>
+          <NeighbourForm
+            settings={settings}
+            saveLabel="✔ Enregistrer et confirmer"
+            testid={`question-${id}-neighbour`}
+            onSave={(n) => {
+              set((s) => ({
+                ...s,
+                heatedNeighbour: n,
+                // lame d'air ouverte : la façade compte comme dehors, plus rien à confirmer
+                ...(n.gap !== 'open' ? { confirmed: { ...(s.confirmed ?? {}), adiabatic: { at: new Date().toISOString(), by: who, ...(area !== undefined ? { value: area } : {}) } } } : {}),
+              }));
+              setOpen(false);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
