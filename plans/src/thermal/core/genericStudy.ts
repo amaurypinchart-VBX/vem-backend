@@ -13,7 +13,7 @@ import type { CalcRecord, Verdict } from './records';
 import { num, thermalVerdict } from './records';
 import type { Construction } from './types';
 import type { DetailResult, DetailSpec } from './detail';
-import { computeDetail } from './detail';
+import { computeDetail, materialsSig } from './detail';
 import { computeConstruction } from './layers';
 import { computeConstructionFull, constructionPeriod } from './period';
 import type { GenericBuilding, GenericEnvelope, GenericJunction, GenericJunctionKind } from './genericBuilding';
@@ -147,10 +147,12 @@ export interface GenericStudyResult {
 export type GenericDetailCache = Map<string, DetailResult>;
 
 function runDetail(spec: DetailSpec, lib: ThermalLibrary, cache?: GenericDetailCache, fast = false): DetailResult {
-  const key = JSON.stringify([spec.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), spec.seeds, spec.flanks, spec.kind, spec.section, spec.periodWidth, fast]);
+  const lookup = materialLookup(lib);
+  // λ et statut actuels des matériaux dans la clé : une valeur corrigée ou vérifiée recalcule le détail
+  const key = JSON.stringify([spec.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), spec.seeds, spec.flanks, spec.kind, spec.section, spec.periodWidth, fast, materialsSig(lookup, spec.regions)]);
   const hit = cache?.get(key);
   if (hit) return hit;
-  const r = computeDetail(spec, materialLookup(lib), { skipCondensation: fast });
+  const r = computeDetail(spec, lookup, { skipCondensation: fast });
   cache?.set(key, r);
   return r;
 }

@@ -3,6 +3,7 @@
 // que je puisse les remplir ») : chaque valeur « à vérifier » devient une question avec de quoi y répondre sur place —
 // confirmer la valeur d'un matériau sur sa source ou saisir celle de la fiche, saisir un sd, l'U réel des portes,
 // confirmer une hypothèse (Uw, ψ de pose, vide entre niveaux), ou aller à l'étape où ça se règle.
+import { shortNote, verifiedNote } from '../../thermal/library/sourceNote';
 import { useState } from 'react';
 import type { ConfirmId, StudyQuestion, StudyResult, ThermalStudySettings } from '../../thermal/core/study';
 import type { Source } from '../../thermal/core/types';
@@ -128,7 +129,7 @@ function MaterialAnswer({ a, state, who, id }: { a: Extract<StudyQuestion['actio
     const old = (m?.source ?? p?.source) as Source | undefined;
     const source: Source = srcRef
       ? { kind: 'datasheet', ref: srcRef, date: today(), by: who, note: `saisi par ${who} le ${today()}${old?.ref ? ` (avant : ${old.ref})` : ''}` }
-      : { ...(old ?? { kind: 'user', ref: '' }), by: who, date: today(), note: `vérifié sur la source par ${who} le ${today()}${old?.note ? ` (avant : ${old.note})` : ''}` };
+      : { ...(old ?? { kind: 'user', ref: '' }), by: who, date: today(), note: verifiedNote(old?.note, who, today()) };
     try {
       if (m) await state.save('material', { ...m, ...(value !== undefined ? { lambda: value } : {}), source, status: 'known' });
       else if (p) await state.save('product', { ...p, ...(value !== undefined ? (p.lambdaDesign !== undefined ? { lambdaDesign: value } : { lambdaD: value }) : {}), source, status: 'known' });
@@ -143,7 +144,7 @@ function MaterialAnswer({ a, state, who, id }: { a: Extract<StudyQuestion['actio
       {a.source && (
         <div className="hint">
           Source actuelle : {a.source}
-          {a.note ? ` — ${a.note}` : ''}
+          {a.note ? ` — ${shortNote(a.note)}` : ''}
         </div>
       )}
       {state.canEdit ? (

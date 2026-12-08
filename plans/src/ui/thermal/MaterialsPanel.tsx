@@ -1,6 +1,7 @@
 // Réglages › Bibliothèque thermique › Matériaux et produits : liste (recherche, filtres), fiche (λ, ρ, μ, Euroclasse,
 // source), confirmation « vérifié sur la source » (statut known), ajout / modification, export / import JSON.
 // Écriture : admin, responsable technique, ingénieur. Jamais de valeur sans source : le formulaire la demande.
+import { shortNote, verifiedNote } from '../../thermal/library/sourceNote';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { MaterialFamily, ProductKind, Source, Status, ThermalMaterial, ThermalProduct } from '../../thermal/core/types';
 import { libKey } from '../../thermal/library/merge';
@@ -86,7 +87,7 @@ export function MaterialsPanel({ state }: { state: ThermalLibraryState }) {
   const confirmItem = async (i: Item) => {
     const who = `${state.me?.firstName ?? ''} ${state.me?.lastName ?? ''}`.trim() || 'utilisateur';
     const src = itemSource(i);
-    const source: Source = { ...src, by: who, date: today(), note: `vérifié sur la source par ${who} le ${today()}${src.note ? ` (avant : ${src.note})` : ''}` };
+    const source: Source = { ...src, by: who, date: today(), note: verifiedNote(src.note, who, today()) };
     try {
       if (i.kind === 'material') await state.save('material', { ...i.m, source, status: 'known' });
       else await state.save('product', { ...i.p, source, status: 'known' });
@@ -300,7 +301,7 @@ function ItemDetail({ item }: { item: Item }) {
   }
   rows.push(['Source', [s.ref, s.page && `p. ${s.page}`, s.date, s.by].filter(Boolean).join(' · ')]);
   if (s.quote) rows.push(['Citation', `« ${s.quote} »`]);
-  if (s.note) rows.push(['Note', s.note]);
+  if (s.note) rows.push(['Note', shortNote(s.note) ?? s.note]);
   return (
     <div style={{ fontSize: 12 }}>
       {rows.map(([k, v]) => (

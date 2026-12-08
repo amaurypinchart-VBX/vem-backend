@@ -470,6 +470,15 @@ check('bilan : ce qui pèse le plus', (await page.getByTestId('pareto').locator(
 await page.getByTestId('questions-card').waitFor({ timeout: 30000 });
 const nQ0 = await page.getByTestId('questions-card').locator('div[data-testid^="question-"]').count();
 check(`bilan : questions à régler (${nQ0})`, nQ0 > 0);
+// son retour du 08.12.2026 : l'acier de la toiture / du plancher restait posé après « ✔ λ vérifié sur la source »
+// (calculs 2D gardés en mémoire dans le Worker avec l'ancien statut)
+const steelQ = page.getByTestId('question-mat:ACIER-confirm');
+if (await steelQ.count()) {
+  await steelQ.click();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="question-mat:ACIER"]'), null, { timeout: 180000 }).catch(() => {});
+  await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 180000 });
+  check('acier « λ vérifié sur la source » → plus posé (toiture, plancher)', (await page.getByTestId('question-mat:ACIER').count()) === 0);
+}
 const confirmBtn = page.locator('[data-testid^="question-"][data-testid$="-confirm"]').last();
 if (await confirmBtn.count()) {
   const qid = (await confirmBtn.getAttribute('data-testid')).replace(/^question-/, '').replace(/-confirm$/, '');

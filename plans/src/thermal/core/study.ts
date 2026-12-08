@@ -6,7 +6,7 @@ import type { CalcRecord, Verdict } from './records';
 import { num, thermalVerdict } from './records';
 import type { Construction } from './types';
 import type { DetailRegion, DetailResult, DetailSpec, MaterialLookup } from './detail';
-import { computeDetail } from './detail';
+import { computeDetail, materialsSig } from './detail';
 import type { BridgeClass, Envelope, EnvelopeElement } from './envelope';
 import type { Cap, JunctionClass, ViewboxBuild, WallPose } from './presets';
 import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, STACK_BAND, STACK_GAP, capLabel, floorPeriod, joistName, roofPeriod, stackBand, wallPeriod } from './presets';
@@ -402,7 +402,7 @@ export const ELEMENT_LABEL: Record<EnvelopeElement, string> = { wall: 'Murs', ro
 export type DetailCache = Map<string, DetailResult>;
 
 function runDetail(spec: DetailSpec, lookup: MaterialLookup, cache?: DetailCache, skipCondensation = false): DetailResult {
-  const key = JSON.stringify([spec.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), spec.seeds, spec.flanks, spec.kind, spec.section, spec.periodWidth, skipCondensation]);
+  const key = JSON.stringify([spec.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), spec.seeds, spec.flanks, spec.kind, spec.section, spec.periodWidth, skipCondensation, materialsSig(lookup, spec.regions)]);
   const hit = cache?.get(key);
   if (hit) return hit;
   const r = computeDetail(spec, lookup, { skipCondensation });
@@ -622,7 +622,7 @@ export function studyPoints(locations: LocationResult[], build: ViewboxBuild, lo
   }
   for (const g of groups.values()) {
     const spec = point3dSpec(build, g.kind, g.zone, { plan: g.capPlan ?? undefined, rim: g.capRim ?? undefined }, shapes);
-    const ck = JSON.stringify([g.kind, g.zone, spec.plan.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), spec.vert.regions.map((r) => [r.rect, r.poly, r.material, r.lambda])]);
+    const ck = JSON.stringify([g.kind, g.zone, spec.plan.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), spec.vert.regions.map((r) => [r.rect, r.poly, r.material, r.lambda]), materialsSig(lookup, spec.plan.regions, spec.vert.regions)]);
     let r = POINT_CACHE.get(ck);
     if (!r) {
       r = computePoint3D(spec, lookup);
@@ -651,17 +651,27 @@ function wallU(c: Construction, sb: ReturnType<typeof studyBuild>, lib: ThermalL
   return { U: r.Uc, missing: r.missing, toVerify: r.toVerify, verifyKeys: r.verifyKeys, record: r.records.find((x) => x.key === 'thermal.U') };
 }
 
-const ELEMENT_CACHE = new Map<string, ReturnType<typeof computeElement>>();
+/** Calculs 3D des pieds / traversées, avec les matériaux lus pendant le calcul (λ, statut) pour savoir s'ils ont changé. */
+const ELEMENT_CACHE = new Map<string, { r: ReturnType<typeof computeElement>; seen: Map<string, string> }>();
+const lookupSnap = (m: ReturnType<MaterialLookup>) => JSON.stringify(m ? [m.lambda, m.family, m.status] : null);
 
 /** Pieds et traversées saisis : χ de chacun (3D, même construction que l'étude), nombre, H. */
 export function studyElements(list: PointElement[], build: ViewboxBuild, lookup: MaterialLookup, groundBoxes: number): ElementResult[] {
   return list.map((el) => {
     const ck = JSON.stringify([el.kind, el.element ?? 'wall', el.material, el.shape, el.d, el.w, el.h, el.t, el.out, el.in, el.offset, build.key, build.rev, build.wall, build.roof, build.floor, build.stack]);
-    let r = ELEMENT_CACHE.get(ck);
+    const hit = ELEMENT_CACHE.get(ck);
+    // un matériau corrigé ou vérifié dans la bibliothèque depuis le calcul : recalculer
+    let r = hit && [...hit.seen].every(([k, v]) => lookupSnap(lookup(k)) === v) ? hit.r : undefined;
     if (!r) {
-      r = computeElement(el, build, lookup);
+      const seen = new Map<string, string>();
+      const rec: MaterialLookup = (k) => {
+        const m = lookup(k);
+        seen.set(k, lookupSnap(m));
+        return m;
+      };
+      r = computeElement(el, build, rec);
       if (ELEMENT_CACHE.size > 60) ELEMENT_CACHE.clear();
-      if (!r.missing.length || r.cells) ELEMENT_CACHE.set(ck, r);
+      if (!r.missing.length || r.cells) ELEMENT_CACHE.set(ck, { r, seen });
     }
     const count = elementCount(el, groundBoxes);
     return { id: el.id, name: el.name || (el.kind === 'foot' ? 'Pieds' : 'Traversée'), kind: el.kind, element: el.element, count, chi: r.chi, H: r.chi !== undefined ? r.chi * count : undefined, fRsiCalc: r.fRsiCalc, cells: r.cells, missing: r.missing, quality: r.quality, note: r.note };

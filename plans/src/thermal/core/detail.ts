@@ -109,6 +109,19 @@ export interface DetailSpec {
 /** λ et famille d'une clé de matériau (fournis par la bibliothèque). */
 export type MaterialLookup = (key: string) => { lambda?: number; family?: MaterialFamily; name?: string; status?: string } | undefined;
 
+/**
+ * Matériaux d'un ou plusieurs détails tels que la bibliothèque les donne maintenant (λ, famille, statut), pour les
+ * clés de cache : un λ corrigé ou une valeur « vérifiée sur la source » recalcule le détail (sinon le résultat gardé
+ * en mémoire garde l'ancien λ et ses « à vérifier »).
+ */
+export function materialsSig(lookup: MaterialLookup, ...lists: DetailRegion[][]): Array<[string, number | undefined, string | undefined, string | undefined]> {
+  const keys = [...new Set(lists.flatMap((l) => l.map((r) => r.material)))].sort();
+  return keys.map((k) => {
+    const m = lookup(k);
+    return [k, m?.lambda, m?.family, m?.status];
+  });
+}
+
 export interface DetailResult {
   /** coefficient de couplage 2D (W/mK) */
   L2D: number;
