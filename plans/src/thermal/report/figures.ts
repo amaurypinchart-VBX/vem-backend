@@ -307,14 +307,15 @@ function topRegionAt(spec: DetailSpec, x: number, y: number): DetailRegion | und
 }
 
 /**
- * Point où montrer un matériau dans la fenêtre : dans chacune de ses régions, la grille de points visibles (la région
- * du dessus est bien ce matériau), le plus loin des bords de la région ; la meilleure région l'emporte. Rien si le
- * matériau est entièrement caché ou hors de la fenêtre.
+ * Points où montrer un groupe de régions dans la fenêtre : dans chacune, une grille de points visibles (la région du
+ * dessus est bien l'une d'elles) et des points tout près des bords (parois minces), avec leur éloignement des bords ;
+ * les meilleurs d'abord. Vide si le groupe est entièrement caché ou hors de la fenêtre.
  */
-function materialAnchor(spec: DetailSpec, key: string, win: [number, number, number, number]): [number, number] | null {
-  let best: { p: [number, number]; score: number } | null = null;
-  for (const r of spec.regions) {
-    if (r.material !== key) continue;
+function anchorCandidates(spec: DetailSpec, regs: Set<DetailRegion>, win: [number, number, number, number]): Array<{ p: [number, number]; score: number }> {
+  const out: Array<{ p: [number, number]; score: number }> = [];
+  const W = Math.max(1, win[2] - win[0]);
+  const cap = 0.04 * Math.max(W, win[3] - win[1]);
+  for (const r of regs) {
     const b = regionBox(r);
     const x0 = Math.max(b[0], win[0]);
     const y0 = Math.max(b[1], win[1]);
@@ -333,13 +334,63 @@ function materialAnchor(spec: DetailSpec, key: string, win: [number, number, num
       pts.push([fx, y0 + dy], [fx, y1 - dy], [x0 + dx, fy], [x1 - dx, fy]);
     }
     for (const [x, y] of pts) {
-      if (topRegionAt(spec, x, y)?.material !== key) continue;
-      // éloignement des bords visibles (épaisseur utile) ; un peu plus pour le centre de la fenêtre
-      const score = Math.min(x - x0, x1 - x, y - y0, y1 - y) - 1e-3 * Math.hypot(x - (win[0] + win[2]) / 2, y - (win[1] + win[3]) / 2);
-      if (!best || score > best.score) best = { p: [x, y], score };
+      const top = topRegionAt(spec, x, y);
+      if (!top || !regs.has(top)) continue;
+      // éloignement des bords visibles (épaisseur utile, plafonné), puis le côté droit : trait de rappel plus court
+      const score = Math.min(x - x0, x1 - x, y - y0, y1 - y, cap) + (0.3 * cap * (x - win[0])) / W;
+      out.push({ p: [x, y], score });
     }
   }
-  return best?.p ?? null;
+  return out.sort((a, b) => b.score - a.score);
+}
+
+/** Groupe légendé d'une coupe en matériaux : un matériau, ou une de ses couches (épaisseur `t`) dans une période. */
+interface LegendGroup {
+  key: string;
+  lambda?: number;
+  regs: Set<DetailRegion>;
+  t?: number;
+}
+
+/**
+ * Groupes à légender : un par matériau ; dans une période de toiture / plancher (coupe verticale), un par couche quand
+ * un même matériau forme plusieurs couches (A. Pinchart 08.12.2026 : « la couche de PIR de 45 mm n'est pas dessinée »
+ * — elle l'était, mais confondue avec le PIR de 100 mm sous une seule étiquette « PIR »). Une couche = régions du même
+ * matériau sur la même hauteur couvrant au moins la moitié de la largeur montrée.
+ */
+export function materialLegendGroups(spec: DetailSpec, win: [number, number, number, number] = detailWindow(spec)): LegendGroup[] {
+  const byMat = new Map<string, DetailRegion[]>();
+  for (const r of spec.regions) {
+    if (r.material === 'VOID') continue;
+    const l = byMat.get(r.material);
+    if (l) l.push(r);
+    else byMat.set(r.material, [r]);
+  }
+  const W = Math.max(1, win[2] - win[0]);
+  const split = spec.kind === 'period' && spec.section === 'vertical';
+  const groups: LegendGroup[] = [];
+  for (const [key, regs] of byMat) {
+    const lambda = regs[0].lambda;
+    if (split) {
+      const bands = new Map<string, { y0: number; y1: number; regs: DetailRegion[]; cover: number }>();
+      for (const r of regs) {
+        const b = regionBox(r);
+        const k = `${Math.round(b[1] * 2)}|${Math.round(b[3] * 2)}`;
+        const g = bands.get(k) ?? { y0: b[1], y1: b[3], regs: [], cover: 0 };
+        g.regs.push(r);
+        g.cover += Math.max(0, Math.min(b[2], win[2]) - Math.max(b[0], win[0]));
+        bands.set(k, g);
+      }
+      const layers = [...bands.values()].filter((g) => g.cover >= 0.5 * W && g.y1 > win[1] && g.y0 < win[3]).sort((a, b) => b.y1 - a.y1);
+      if (layers.length >= 2) {
+        const rest = regs.filter((r) => !layers.some((g) => g.regs.includes(r)));
+        layers.forEach((g, i) => groups.push({ key, lambda, regs: new Set([...g.regs, ...(i === 0 ? rest : [])]), t: g.y1 - g.y0 }));
+        continue;
+      }
+    }
+    groups.push({ key, lambda, regs: new Set(regs) });
+  }
+  return groups;
 }
 
 /** Texte d'un matériau dans la légende d'une coupe (nom, λ…), ou rien pour ne pas le légender. */
@@ -355,7 +406,7 @@ export function materialSectionSvg(
   spec: DetailSpec,
   res: DetailResult | undefined,
   box: { x: number; y: number; w: number; h: number },
-  o: { colorOf: (key: string) => string; label: MaterialLabel; air?: { inside: string; outside: string }; display?: DisplayLegend; displayNames?: (d: DetailDisplay) => string | null; window?: [number, number, number, number] },
+  o: { colorOf: (key: string) => string; label: MaterialLabel; air?: { inside: string; outside: string }; display?: DisplayLegend; displayNames?: (d: DetailDisplay) => string | null; window?: [number, number, number, number]; mm?: (t: number) => string },
 ): string {
   const [wx0, wy0, wx1, wy1] = o.window ?? detailWindow(spec);
   const hasDisplay = !!(spec.display?.length && o.display);
@@ -439,30 +490,48 @@ export function materialSectionSvg(
       out.push(txt(ox, above ? oy - 1.2 : oy + dh + 3.2, label, 2.4, { color: AIR_STYLE[kind].text, bold: true }));
     }
   }
-  // repères : un par matériau visible (dans l'ordre du dessin), légende à droite triée de haut en bas
-  const seen = new Map<string, number | undefined>();
-  for (const r of spec.regions) if (r.material !== 'VOID' && !seen.has(r.material)) seen.set(r.material, r.lambda);
+  // repères : un par matériau visible (une par couche dans une période), légende à droite triée de haut en bas. Deux
+  // repères ne sont jamais à la même hauteur : leurs traits de rappel partent à l'horizontale vers la droite, puis en
+  // biais vers leur numéro — à la même hauteur, ils se superposaient et se croisaient (retour du 08.12.2026).
+  const GAP = 1.8;
   const rows: Array<{ ax: number; ay: number; text: string }> = [];
-  for (const [key, lambda] of seen) {
-    const text = o.label(key, lambda);
-    if (!text) continue;
-    const p = materialAnchor(spec, key, [wx0, wy0, wx1, wy1]);
-    if (!p) continue;
-    rows.push({ ax: X(p[0]), ay: Y(p[1]), text });
-  }
-  // éléments dessinés hors calcul (membranes, bardage, lattes) : repérés aussi quand ils ont un nom
+  const taken = (ay: number) => rows.some((r) => Math.abs(r.ay - ay) < GAP);
+  // éléments dessinés hors calcul (membranes, bardage, lattes) : position imposée par leur dessin, placés d'abord
   for (const g of spec.display ?? []) {
     const text = o.displayNames?.(g);
     if (!text || rows.some((r) => r.text === text)) continue;
-    let p: [number, number] | null = null;
-    if (g.rect) p = [g.rect.x + g.rect.w / 2, g.rect.y + g.rect.h / 2];
-    else if (g.line?.length) {
-      const a = g.line[Math.floor((g.line.length - 1) / 2)];
-      const b = g.line[Math.min(g.line.length - 1, Math.floor((g.line.length - 1) / 2) + 1)];
-      p = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    }
-    if (!p || p[0] < wx0 || p[0] > wx1 || p[1] < wy0 || p[1] > wy1) continue;
+    // vers la droite de ce qui est montré (trait de rappel court), jamais à la hauteur d'un autre repère si possible
+    const xr = wx0 + 0.85 * (wx1 - wx0);
+    const pts: Array<[number, number]> = [];
+    if (g.rect) {
+      const x0 = Math.max(g.rect.x, wx0);
+      const x1 = Math.min(g.rect.x + g.rect.w, wx1);
+      const y0 = Math.max(g.rect.y, wy0);
+      const y1 = Math.min(g.rect.y + g.rect.h, wy1);
+      if (x1 > x0 && y1 > y0) for (const f of [0.5, 0.3, 0.7]) pts.push([Math.min(Math.max(xr, x0), x1), y0 + f * (y1 - y0)]);
+    } else if (g.line?.length)
+      for (let i = 0; i + 1 < g.line.length; i++) {
+        const [a, b] = [g.line[i], g.line[i + 1]];
+        for (const f of [0.5, 0.25, 0.75, 0.1, 0.9]) pts.push([a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])]);
+      }
+    const inWin = pts.filter((q) => q[0] >= wx0 && q[0] <= wx1 && q[1] >= wy0 && q[1] <= wy1).sort((a, b) => Math.abs(a[0] - xr) - Math.abs(b[0] - xr));
+    const p = inWin.find((q) => !taken(Y(q[1]))) ?? inWin[0];
+    if (!p) continue;
     rows.push({ ax: X(p[0]), ay: Y(p[1]), text });
+  }
+  // matériaux : le plus contraint d'abord (le moins de hauteurs possibles), au meilleur point libre en hauteur
+  const mm = o.mm ?? ((t: number) => `${Math.round(t)} mm`);
+  const wanted = materialLegendGroups(spec, [wx0, wy0, wx1, wy1])
+    .map((g) => {
+      const base = o.label(g.key, g.lambda);
+      const cands = base ? anchorCandidates(spec, g.regs, [wx0, wy0, wx1, wy1]).map((c) => ({ ax: X(c.p[0]), ay: Y(c.p[1]) })) : [];
+      return { text: base ? (g.t !== undefined ? `${base} — ${mm(g.t)}` : base) : '', cands, levels: new Set(cands.map((c) => Math.round(c.ay / GAP))).size };
+    })
+    .filter((g) => g.text && g.cands.length && !rows.some((r) => r.text === g.text))
+    .sort((a, b) => a.levels - b.levels);
+  for (const g of wanted) {
+    const c = g.cands.find((x) => !taken(x.ay)) ?? g.cands[0];
+    rows.push({ ax: c.ax, ay: c.ay, text: g.text });
   }
   rows.sort((a, b) => a.ay - b.ay || a.ax - b.ax);
   const gap = 3.4;

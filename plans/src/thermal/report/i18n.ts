@@ -82,6 +82,10 @@ export interface ThermalLabels {
     Req: string;
     HT: string;
     area: string;
+    areaAdiabatic: string;
+    UmeanAll: string;
+    adiabaticRow: string;
+    pointsQty: (n: string) => string;
     bridgesShare: string;
     doorNeeded: string;
     doorNeededNone: string;
@@ -90,6 +94,12 @@ export interface ThermalLabels {
     mouldSummary: (risk: number, capped: number, locs: number) => string;
     mouldNone: string;
     comparedQuantity: (target: string) => string;
+    /** trois conclusions séparées (audit Bern 08.12.2026) */
+    statusTitle: string;
+    statusObjective: (state: 'ok' | 'limit' | 'fail' | 'incomplete', target: string) => string;
+    statusRegulatory: string;
+    statusMoisture: (risky: number) => string;
+    statusProvisional: string;
     reasonFail: (u: string, t: string) => string;
     reasonOk: (u: string, t: string) => string;
     reasonLimit: string;
@@ -121,6 +131,8 @@ export interface ThermalLabels {
     wallDrawnNote: string;
     /** pose de la paroi dessinée : out = débord en mm (texte) ou null = à fleur */
     wallPose: (out: string | null, posts: boolean, rims: boolean) => string;
+    wallPoseFlush: (out: string) => string;
+    wallPoseCladding: string;
     displayLegend: { vapour: string; membrane: string; outside: string; batten: string };
     /** lattage dans une couche (compté) / dans la lame ventilée (hors calcul) */
     battensIn: (w: string, spacing: string, counted: boolean) => string;
@@ -144,6 +156,8 @@ export interface ThermalLabels {
     doorFrom: { custom: string; class: string; recommended: string; best: string; default: string };
     glazingFrom: { typed: string; single: string };
     doorPsi: (psi: string) => string;
+    noOpenings: string;
+    openFacade: (area: string) => string;
     bridgesIntro: string;
     bridgesCols: string[];
     capsCount: (capped: number, n: number) => string;
@@ -158,7 +172,7 @@ export interface ThermalLabels {
     stackOpen: string;
     verifyStack: (gap: string) => string;
     /** hypothèse confirmée dans l'étude (Bilan › Questions) */
-    confirmedLine: (what: 'glazing' | 'door-class' | 'door-pose' | 'stack' | 'underfloor', value: string | undefined, by: string, date: string) => string;
+    confirmedLine: (what: 'glazing' | 'door-class' | 'door-pose' | 'stack' | 'underfloor' | 'adiabatic' | 'open-facade', value: string | undefined, by: string, date: string) => string;
     verifyStackBand: (gap: string, band: string) => string;
     verifyStackOpen: string;
     moistureIntro: string;
@@ -181,12 +195,17 @@ export interface ThermalLabels {
     /** climat mensuel trouvé par la recherche du lieu (NASA POWER) : source dans la langue du rapport */
     powerSource: (a: ClimateAuto) => string;
     glaserNoMonths: string;
+    glaserDesignVsMonthly: (elements: string) => string;
     glaserMissing: (names: string) => string;
     glaserNote: string;
     glaserVerify: (element: string) => string;
     foilVerify: (element: string, layer: string) => string;
     glaserLegend: { psat: string; p: string; inside: string; outside: string };
     riskLeft: (n: number) => string;
+    /** n endroits contrôlés, k calculs de détail ; marge la plus faible */
+    mouldMargin: (n: string, k: string, f: string, fmin: string, where: string, room: string) => string;
+    mouldSensitivity: (rh: string, fmin: string, ok: boolean) => string;
+    mouldLimits: string;
     capsIntro: string;
     capsCols: string[];
     noCaps: string;
@@ -226,6 +245,8 @@ export interface ThermalLabels {
     verifyGlazingSingle: string;
     verifyDoorClass: (u: string) => string;
     verifyDoorPsi: (psi: string) => string;
+    verifyAdiabatic: (area: string) => string;
+    verifyOpenFacade: (area: string) => string;
     missingWall: string;
     missingDetail: (cls: string) => string;
     missingPeriod: (el: string) => string;
@@ -330,15 +351,24 @@ const FR: ThermalLabels = {
     eta: 'Taux U moyen / objectif',
     Req: 'R équivalent = 1 / U moyen (Rsi + Rse compris)',
     HT: 'H_T (coefficient de transmission)',
-    area: 'Surface de l’enveloppe (dimensions extérieures)',
+    area: 'Surface de référence A (parois déperditives, b > 0, dimensions extérieures)',
+    areaAdiabatic: 'Surfaces contre un bâtiment chauffé (b = 0), hors de A',
+    UmeanAll: 'H_T / toutes les surfaces (b = 0 comprises), pour information',
+    adiabaticRow: 'Contre un bâtiment chauffé (b = 0) — hors de A',
+    pointsQty: (n) => `${n} points`,
     bridgesShare: 'Part des ponts thermiques dans H_T',
     doorNeeded: 'U des portes nécessaire pour atteindre l’objectif (le reste inchangé)',
     doorNeededNone: 'même une porte parfaite ne suffit pas',
     doorRecommended: 'Classe de porte conseillée',
     weighsMost: 'Ce qui pèse le plus',
-    mouldSummary: (r, c, n) => `${n} endroits contrôlés : ${r ? `${r} avec un risque de moisissure ou de condensation` : 'aucun risque de moisissure ou de condensation'}${c ? `, ${c} capotés` : ''}.`,
+    mouldSummary: (r, c, n) => `${n} endroits contrôlés : ${r ? `${r} avec un risque de moisissure ou de condensation` : 'tous au-dessus du minimum de facteur de température aux conditions de calcul (marge et sensibilité au § 6.1)'}${c ? `, ${c} capotés` : ''}.`,
     mouldNone: 'Aucun pont thermique calculé.',
-    comparedQuantity: (t) => `Grandeur comparée : U moyen de l’enveloppe en W/m²K = H_T / A, ponts thermiques compris, Rsi et Rse compris, dimensions extérieures, objectif ≤ ${t}.`,
+    statusTitle: 'Ce que conclut ce rapport',
+    statusObjective: (st, t) => `Objectif thermique U moyen ≤ ${t} W/m²K (objectif du projet, pas une exigence réglementaire) : ${{ ok: 'favorable sous les hypothèses de ce rapport', limit: 'favorable sous réserve des hypothèses à vérifier (§ 10)', fail: 'défavorable', incomplete: 'non déterminable tant que les données manquantes ne sont pas fournies' }[st]}.`,
+    statusRegulatory: 'Conformité réglementaire du lieu (énergie, physique du bâtiment) : non vérifiée par cette étude. Elle se vérifie avec les textes applicables au lieu (pays, canton, commune) et leurs propres règles de calcul ; un objectif ou une exigence d’un autre pays ne se transpose pas.',
+    statusMoisture: (n) => (n ? `Humidité : ${n} endroit${n > 1 ? 's' : ''} sous le minimum de facteur de température (§ 6) — défavorable tant qu’ils ne sont pas traités.` : 'Humidité : facteur de température au-dessus du minimum partout où il est calculé et diffusion de vapeur selon le § 6, aux hypothèses de ce rapport — ce n’est pas une preuve d’absence de risque (humidité réelle des locaux, mise en œuvre).'),
+    statusProvisional: 'Performance thermique prévisionnelle sous hypothèses : la valeur U moyenne, l’objectif et le comportement à l’humidité restent à confirmer après vérification de la surface de référence, des façades contre d’autres bâtiments, des ouvertures, des valeurs « à vérifier » et de la composition des parois. Pré-étude interne, non vérifiée par un ingénieur : ce n’est pas un justificatif réglementaire.',
+    comparedQuantity: (t) => `Grandeur comparée : U moyen de l’enveloppe en W/m²K = H_T / A, ponts thermiques compris, Rsi et Rse compris, dimensions extérieures, objectif ≤ ${t} ; A = parois déperditives (b > 0) : une paroi contre un bâtiment chauffé n’en fait pas partie.`,
     reasonFail: (u, t) => `U moyen ${u} W/m²K > objectif ${t} W/m²K.`,
     reasonOk: (u, t) => `U moyen ${u} W/m²K ≤ objectif ${t} W/m²K.`,
     reasonLimit: 'Moins de 5 % de marge sur l’objectif.',
@@ -391,6 +421,8 @@ const FR: ThermalLabels = {
     wallSectionCaption: (n) => `Coupe en plan du mur courant (une période des montants) — ${n}`,
     wallFraming: (f, e, u) => `Montants ${f} tous les ${e} mm dans l’isolant : U équivalent calculé en 2D sur une période = ${u} W/m²K (le même mur sert de flanc aux coupes des ponts thermiques).`,
     wallDrawnNote: 'Les coupes des ponts thermiques (§ 5) sont dessinées avec cette paroi : montants, isolant, membranes, lame d’air ventilée et bardage (ces deux derniers dessinés, hors calcul : Rse = Rsi, EN ISO 6946 § 6.9.4).',
+    wallPoseFlush: (out) => `Pose : à fleur de la box — les couches calculées sont dans l’épaisseur de la box, le pare-pluie au nu extérieur des poteaux et revenant sur eux ; la lame d’air ventilée et le bardage (${out} mm, hors calcul) passent devant les poteaux et les rives.`,
+    wallPoseCladding: 'Pose : bardage à fleur de la box — lame d’air et bardage entre les poteaux, rien devant ; poteaux et rives réisolés par l’intérieur.',
     wallPose: (out, posts, rims) =>
       out === null
         ? 'Pose : à fleur de la box, rien par l’extérieur — les poteaux et les rives ne sont pas couverts dehors, ils sont réisolés par l’intérieur.'
@@ -416,6 +448,8 @@ const FR: ThermalLabels = {
     doorFrom: { custom: 'porte réelle (saisie)', class: 'classe choisie, à demander au fournisseur', recommended: 'classe conseillée pour atteindre l’objectif', best: 'meilleure classe proposée (ne suffit pas seule)', default: 'classe par défaut' },
     glazingFrom: { typed: 'Uw saisi', single: 'simple vitrage 10 mm (à remplacer par l’Uw du produit)' },
     doorPsi: (p) => `Pose des portes : ψ = ${p} W/mK supposé (pré-calcul de Berne), à calculer avec le dormant réel.`,
+    noOpenings: 'Aucune porte ni aucun vitrage extérieur dans le modèle : pas de surface de baie dans le bilan. Si l’installation en a, les dessiner dans SketchUp ou saisir leurs surfaces (étape 1) — chaque m² de baie à U ≈ 1,3 W/m²K pèse environ dix fois un m² de mur.',
+    openFacade: (a) => `${a} m² de façade sans rien dans le modèle (ni mur, ni vitrage, ni porte) sont comptés fermés par le mur de l’étude : hypothèse, à confirmer.`,
     bridgesIntro: 'Chaque type de jonction est dessiné en coupe et calculé en 2D. ψ en dimensions extérieures. Un type peut avoir des endroits avec et sans capot : ψ du type = moyenne pondérée par les longueurs.',
     bridgesCols: ['Pont thermique', 'Long. (m)', 'ψ (W/mK)', 'H (W/K)', 'Capotés', 'fRsi le plus bas', 'Humidité'],
     capsCount: (c, n) => `${c} / ${n}`,
@@ -428,7 +462,7 @@ const FR: ThermalLabels = {
     stackNoteBand: (gap, band) => `Jonctions entre niveaux : la box du haut est posée sur la box du bas avec un vide de ${gap} mm entre la toiture du bas et le plancher du haut, réisolé par l’extérieur sur toute la hauteur (PIR ${band} mm devant les rives et le vide) ; la toiture du bas et le plancher du haut séparent deux locaux chauffés (pas de perte), le pont thermique est calculé sur la coupe de la jonction.`,
     stackOpen: 'Jonctions entre niveaux : vide entre les box superposées derrière un parement non isolé (ou ouvert) ; le parement abrite du vent mais n’isole pas, le vide est compté comme l’air extérieur (prudent) : la toiture du bas et le plancher du haut sont des parois extérieures, avec une rive haute en bas et une rive basse en haut.',
     confirmedLine: (what, value, by, date) =>
-      `${{ glazing: 'Uw des vitrages', 'door-class': 'U des portes (fournisseur)', 'door-pose': 'ψ de pose des portes', stack: 'vide entre niveaux', underfloor: 'plancher sur vide fermé par une plinthe : méthode EN ISO 13370 § 9.3' }[what]}${value ? ` : ${value}` : ''} — confirmé par ${by} le ${date}`,
+      `${{ glazing: 'Uw des vitrages', 'door-class': 'U des portes (fournisseur)', 'door-pose': 'ψ de pose des portes', stack: 'vide entre niveaux', underfloor: 'plancher sur vide fermé par une plinthe : méthode EN ISO 13370 § 9.3', adiabatic: 'façade contre un bâtiment chauffé (b = 0, hors surface de référence)', 'open-facade': 'façades sans élément dans le modèle, fermées par le mur de l’étude' }[what]}${value ? ` : ${value}` : ''} — confirmé par ${by} le ${date}`,
     verifyStack: (gap) => `jonctions entre niveaux : vide de ${gap} mm fermé en façade par une bande (hypothèse à confirmer sur l’installation)`,
     verifyStackBand: (gap, band) => `jonctions entre niveaux : vide de ${gap} mm réisolé par l’extérieur (PIR ${band} mm) — hauteur du vide à confirmer sur l’installation`,
     verifyStackOpen: 'box superposées : vide derrière un parement non isolé compté comme l’air extérieur (prudent) — l’isoler par l’extérieur supprime ces pertes',
@@ -439,7 +473,7 @@ const FR: ThermalLabels = {
     fieldsIntro: 'Parties courantes : surface intérieure la plus froide au droit des profils qui traversent l’isolant (gîtes, solives, montants), calculée en 2D sur une période — une ligne froide sur toute la longueur de chaque profil.',
     fieldsCols: ['Paroi', 'Au droit de', 'θsi (°C)', 'fRsi', 'Minimum', 'État'],
     fieldElements: { wall: 'Murs', roof: 'Toiture (plafond)', floor: 'Plancher (sol)' },
-    fieldOk: 'sans risque',
+    fieldOk: 'au-dessus du minimum',
     fieldRisk: 'risque',
     fieldsRisk: (n) => `${n === 1 ? 'Une paroi a' : `${n} parois ont`} une ligne froide en partie courante (au droit des profils) : voir § 6.1.`,
     glaserIntro: (room, ti, phi, te, phe) => `Diffusion de vapeur à travers les parois courantes, en régime permanent aux conditions de calcul : local le plus humide « ${room} » (${ti} °C, ${phi} %), extérieur ${te} °C et ${phe} %. La pression de vapeur ne peut pas dépasser la pression de saturation : là où elle la touche, de l’eau condense.`,
@@ -450,6 +484,7 @@ const FR: ThermalLabels = {
     glaserMonths: (src) => `Calcul mois par mois avec le climat mensuel du lieu${src ? ` (${src})` : ''}.`,
     powerSource: (a) =>
       `NASA POWER (NASA LaRC), climatologie MERRA-2${a.period ? ` ${a.period}` : ''}, moyennes mensuelles T2M / RH2M au point ${a.lat.toFixed(3)} / ${a.lon.toFixed(3)} (${a.found ? a.found.split(',').slice(0, 2).join(',').trim() : a.place}, lieu par OpenStreetMap)${a.elevation !== undefined ? `, altitude de la maille ≈ ${a.elevation} m` : ''} — moyennes de maille d’environ 50 km, pas une station : à vérifier`,
+    glaserDesignVsMonthly: (e) => `${e} : de l’eau condense en régime permanent aux conditions de calcul (température extérieure de calcul maintenue, cas le plus défavorable), mais le calcul mois par mois avec le climat du lieu ne montre pas d’accumulation sur l’année. Pour le bilan annuel, c’est le calcul mois par mois (EN ISO 13788) qui fait foi ; la condensation de pointe reste possible par grand froid. Avec une couche étanche à la vapeur côté froid, une simulation hygrothermique dynamique (EN 15026) est conseillée si l’humidité intérieure risque d’être plus forte que prévu.`,
     glaserNoMonths: 'Climat mensuel du lieu non saisi : calcul aux seules conditions de calcul, qui surestime la quantité sur l’année — le calcul mois par mois dit si l’eau sèche.',
     glaserMissing: (names) => `Donnée manquante : ${names} (fiche du produit).`,
     glaserVerify: (e) => `${e} : condensation dans la paroi aux conditions de calcul — à vérifier mois par mois avec le climat du lieu (§ 6.2)`,
@@ -457,11 +492,14 @@ const FR: ThermalLabels = {
     glaserNote: 'Murs au droit de l’isolant (entre les montants) ; ce qui est au-delà d’une lame d’air ventilée n’est pas compté ; une peau acier arrête la vapeur, un isolant PIR à parement aluminium aussi (préciser le produit dans la bibliothèque change le résultat). μ des matériaux génériques : valeurs à vérifier.',
     glaserLegend: { psat: 'pression de saturation', p: 'pression de vapeur', inside: 'intérieur', outside: 'extérieur' },
     riskLeft: (n) => `${n} endroit${n > 1 ? 's' : ''} encore à risque : voir la colonne « Minimum ».`,
+    mouldMargin: (n, k, f, fmin, where, room) => `${n} endroits contrôlés (${k} calculs de détail différents : les endroits de même géométrie et même capot partagent un calcul). Aucun ne passe sous son minimum aux conditions ci-dessus. Marge la plus faible : fRsi ${f} pour un minimum de ${fmin} (${where}, local « ${room} »).`,
+    mouldSensitivity: (rh, fmin, ok) => `Sensibilité : avec ${rh} % d’humidité relative dans ce local, le minimum devient ${fmin} — ${ok ? 'l’endroit passe encore' : 'l’endroit ne passe plus'}.`,
+    mouldLimits: 'Ce contrôle ne garantit pas l’absence de moisissure : il dépend de l’humidité réelle des locaux (production de vapeur, ventilation), du climat et des hypothèses de chaque détail (géométrie, matériaux « à vérifier », capots posés comme dessinés).',
     capsIntro: 'Capots en PIR (λ 0,022 W/mK), débord de 50 mm sur les panneaux voisins. L’étude les pose là où il y a un risque d’humidité et, sur demande, endroit par endroit jusqu’à l’objectif.',
     capsCols: ['Code', 'Où / capot', 'Nb', 'Long. (m)'],
     noCaps: 'Aucun capot posé.',
     capsNote: 'Le plan des capots (A3) est joint à la fin du rapport.',
-    balanceIntro: 'H_T = Σ b·U·A + Σ ψ·l (EN ISO 13789, dimensions extérieures) ; U moyen = H_T / A.',
+    balanceIntro: 'H_T = Σ b·U·A + Σ ψ·l (EN ISO 13789, dimensions extérieures) ; U moyen = H_T / A, A = parois déperditives (b > 0).',
     balanceCols: ['Poste', 'Quantité', 'U ou ψ', 'H (W/K)', 'Part'],
     total: 'Total',
     solutionsIntro: 'Chaque solution est recalculée avec le moteur (détails 2D compris) ; le gain est exact pour cette solution seule.',
@@ -473,7 +511,7 @@ const FR: ThermalLabels = {
     notVerifiedList: [
       'Étanchéité à l’air, ventilation, apports solaires, régime dynamique, besoins de chauffage.',
       'Jonctions des parois intérieures (cloisons) avec l’enveloppe.',
-      'Diffusion de vapeur dans les parois (Glaser) : non calculée.',
+      'Transferts d’humidité en régime dynamique (stockage d’eau dans les matériaux, pluie battante, séchage réel, EN 15026) : non calculés. La diffusion de vapeur est calculée par la méthode de Glaser (§ 6.2), en régime permanent ou mois par mois : elle ne remplace pas une simulation hygrothermique dynamique là où une couche étanche à la vapeur est placée côté froid.',
     ],
     pointsNotVerified: {
       done: 'Les angles et jonctions de poteaux × rives et jonctions entre niveaux sont calculés en 3D (§ 5).',
@@ -506,6 +544,8 @@ const FR: ThermalLabels = {
     verifyGlazingSingle: 'Vitrages : U d’un simple vitrage 10 mm calculé, à remplacer par l’Uw du produit',
     verifyDoorClass: (u) => `Portes : U ≤ ${u} W/m²K à demander au fournisseur`,
     verifyDoorPsi: (p) => `Pose des portes : ψ ${p} W/mK supposé, à calculer avec le dormant réel`,
+    verifyAdiabatic: (a) => `${a} m² de façade contre un bâtiment chauffé (b = 0) : aucune perte comptée et hors de la surface de référence — contact réel, absence de vide ventilé ou de local non chauffé, chauffage permanent du bâtiment voisin à confirmer`,
+    verifyOpenFacade: (a) => `${a} m² de façade sans élément dans le modèle, comptés fermés par le mur de l’étude — à confirmer (portes, vitrages ou ouvertures non dessinés ?)`,
     missingWall: 'Paroi type des murs absente de la bibliothèque',
     missingDetail: (c) => `${c} : détail incomplet`,
     missingPeriod: (e) => `${e} : calcul 2D incomplet`,
@@ -610,15 +650,24 @@ const EN: ThermalLabels = {
     eta: 'Ratio mean U / target',
     Req: 'Equivalent R = 1 / mean U (Rsi + Rse included)',
     HT: 'H_T (transmission coefficient)',
-    area: 'Envelope area (external dimensions)',
+    area: 'Reference area A (heat-losing elements, b > 0, external dimensions)',
+    areaAdiabatic: 'Areas against a heated building (b = 0), not in A',
+    UmeanAll: 'H_T / all areas (b = 0 included), for information',
+    adiabaticRow: 'Against a heated building (b = 0) — not in A',
+    pointsQty: (n) => `${n} points`,
     bridgesShare: 'Share of thermal bridges in H_T',
     doorNeeded: 'Door U needed to reach the target (everything else unchanged)',
     doorNeededNone: 'even a perfect door is not enough',
     doorRecommended: 'Recommended door class',
     weighsMost: 'What weighs most',
-    mouldSummary: (r, c, n) => `${n} locations checked: ${r ? `${r} with a mould or condensation risk` : 'no mould or condensation risk'}${c ? `, ${c} capped` : ''}.`,
+    mouldSummary: (r, c, n) => `${n} locations checked: ${r ? `${r} with a mould or condensation risk` : 'all above the minimum temperature factor at the design conditions (margin and sensitivity in § 6.1)'}${c ? `, ${c} capped` : ''}.`,
     mouldNone: 'No thermal bridge calculated.',
-    comparedQuantity: (t) => `Compared quantity: mean U of the envelope in W/m²K = H_T / A, thermal bridges included, Rsi and Rse included, external dimensions, target ≤ ${t}.`,
+    statusTitle: 'What this report concludes',
+    statusObjective: (st, t) => `Thermal target mean U ≤ ${t} W/m²K (project target, not a regulatory requirement): ${{ ok: 'favourable under the assumptions of this report', limit: 'favourable subject to the assumptions to be verified (§ 10)', fail: 'unfavourable', incomplete: 'not determinable until the missing data are supplied' }[st]}.`,
+    statusRegulatory: 'Regulatory compliance at the site (energy, building physics): not checked by this study. It is checked against the texts applicable at the site (country, canton, municipality) with their own calculation rules; a target or requirement of another country cannot be transposed.',
+    statusMoisture: (n) => (n ? `Moisture: ${n} location${n > 1 ? 's' : ''} below the minimum temperature factor (§ 6) — unfavourable until they are treated.` : 'Moisture: temperature factor above the minimum wherever it is calculated and vapour diffusion as in § 6, under the assumptions of this report — this is not proof that there is no risk (actual room humidity, workmanship).'),
+    statusProvisional: 'Predicted thermal performance under assumptions: the mean U value, the target and the moisture behaviour remain to be confirmed once the reference area, the façades against other buildings, the openings, the values “to be verified” and the build-ups have been checked. Internal pre-study, not checked by an engineer: it is not a regulatory proof.',
+    comparedQuantity: (t) => `Compared quantity: mean U of the envelope in W/m²K = H_T / A, thermal bridges included, Rsi and Rse included, external dimensions, target ≤ ${t}; A = heat-losing elements (b > 0): a wall against a heated building is not part of it.`,
     reasonFail: (u, t) => `Mean U ${u} W/m²K > target ${t} W/m²K.`,
     reasonOk: (u, t) => `Mean U ${u} W/m²K ≤ target ${t} W/m²K.`,
     reasonLimit: 'Less than 5 % margin on the target.',
@@ -671,6 +720,8 @@ const EN: ThermalLabels = {
     wallSectionCaption: (n) => `Horizontal section of the plain wall (one stud period) — ${n}`,
     wallFraming: (f, e, u) => `Studs ${f} every ${e} mm in the insulation: equivalent U calculated in 2D over one period = ${u} W/m²K (the same wall is the flanking element of the thermal bridge sections).`,
     wallDrawnNote: 'The thermal bridge sections (§ 5) are drawn with this wall: studs, insulation, membranes, ventilated air layer and cladding (the last two drawn, not calculated: Rse = Rsi, EN ISO 6946 § 6.9.4).',
+    wallPoseFlush: (out) => `Installation: flush with the box — the calculated layers are within the box depth, the breather membrane on the outer face of the posts and wrapped over them; the ventilated air layer and the cladding (${out} mm, not calculated) run in front of the posts and rims.`,
+    wallPoseCladding: 'Installation: cladding flush with the box — air layer and cladding between the posts, nothing in front; posts and rims insulated from the inside.',
     wallPose: (out, posts, rims) =>
       out === null
         ? 'Installation: flush with the box, nothing on the outside — the posts and rims are not covered outside, they are insulated again from the inside.'
@@ -696,6 +747,8 @@ const EN: ThermalLabels = {
     doorFrom: { custom: 'actual door (entered)', class: 'chosen class, to be requested from the supplier', recommended: 'class recommended to reach the target', best: 'best class offered (not enough on its own)', default: 'default class' },
     glazingFrom: { typed: 'Uw entered', single: 'single glazing 10 mm (replace with the product Uw)' },
     doorPsi: (p) => `Door installation: ψ = ${p} W/mK assumed (Bern pre-calculation), to be calculated with the actual frame.`,
+    noOpenings: 'No exterior door or glazing in the model: no window or door area in the balance. If the installation has some, draw them in SketchUp or enter their areas (step 1) — each m² of opening at U ≈ 1.3 W/m²K weighs about ten times a m² of wall.',
+    openFacade: (a) => `${a} m² of façade with nothing in the model (no wall, glazing or door) are counted as closed by the study wall: assumption, to be confirmed.`,
     bridgesIntro: 'Each junction type is drawn in section and calculated in 2D. ψ in external dimensions. A type can have locations with and without a cap: ψ of the type = length-weighted mean.',
     bridgesCols: ['Thermal bridge', 'Length (m)', 'ψ (W/mK)', 'H (W/K)', 'Capped', 'Lowest fRsi', 'Humidity'],
     capsCount: (c, n) => `${c} / ${n}`,
@@ -708,7 +761,7 @@ const EN: ThermalLabels = {
     stackNoteBand: (gap, band) => `Junctions between levels: the upper box stands on the lower box with a ${gap} mm gap between the lower roof and the upper floor, insulated from the outside over the whole height (${band} mm PIR in front of the edge beams and the gap); the lower roof and the upper floor separate two heated rooms (no loss), the thermal bridge is calculated on the section of the junction.`,
     stackOpen: 'Junctions between levels: the gap between the stacked boxes is behind an uninsulated cladding (or open); the cladding shelters from the wind but does not insulate, the gap is counted as outside air (on the safe side): the lower roof and the upper floor are external elements, with a top edge below and a bottom edge above.',
     confirmedLine: (what, value, by, date) =>
-      `${{ glazing: 'glazing Uw', 'door-class': 'door U (supplier)', 'door-pose': 'door installation ψ', stack: 'gap between levels', underfloor: 'suspended floor closed by a skirt: EN ISO 13370 § 9.3 method' }[what]}${value ? `: ${value}` : ''} — confirmed by ${by} on ${date}`,
+      `${{ glazing: 'glazing Uw', 'door-class': 'door U (supplier)', 'door-pose': 'door installation ψ', stack: 'gap between levels', underfloor: 'suspended floor closed by a skirt: EN ISO 13370 § 9.3 method', adiabatic: 'façade against a heated building (b = 0, outside the reference area)', 'open-facade': 'façade parts with nothing in the model, closed by the study wall' }[what]}${value ? `: ${value}` : ''} — confirmed by ${by} on ${date}`,
     verifyStack: (gap) => `junctions between levels: ${gap} mm gap closed at the façade by a band (assumption to be confirmed on the installation)`,
     verifyStackBand: (gap, band) => `junctions between levels: ${gap} mm gap insulated from the outside (${band} mm PIR) — gap height to be confirmed on the installation`,
     verifyStackOpen: 'stacked boxes: gap behind an uninsulated cladding counted as outside air (on the safe side) — insulating it from the outside removes these losses',
@@ -719,7 +772,7 @@ const EN: ThermalLabels = {
     fieldsIntro: 'Plain areas: coldest internal surface over the profiles that cross the insulation (roof joists, floor joists, studs), calculated in 2D over one period — a cold line along each profile.',
     fieldsCols: ['Element', 'Over', 'θsi (°C)', 'fRsi', 'Minimum', 'Status'],
     fieldElements: { wall: 'Walls', roof: 'Roof (ceiling)', floor: 'Floor' },
-    fieldOk: 'no risk',
+    fieldOk: 'above the minimum',
     fieldRisk: 'risk',
     fieldsRisk: (n) => `${n === 1 ? 'One element has' : `${n} elements have`} a cold line in the plain area (over the profiles): see § 6.1.`,
     glaserIntro: (room, ti, phi, te, phe) => `Vapour diffusion through the plain elements, steady state at the design conditions: most humid room “${room}” (${ti} °C, ${phi} %), outside ${te} °C and ${phe} %. The vapour pressure cannot exceed the saturation pressure: where it touches it, water condenses.`,
@@ -730,6 +783,7 @@ const EN: ThermalLabels = {
     glaserMonths: (src) => `Month-by-month calculation with the monthly climate of the site${src ? ` (${src})` : ''}.`,
     powerSource: (a) =>
       `NASA POWER (NASA LaRC), MERRA-2 climatology${a.period ? ` ${a.period}` : ''}, monthly means T2M / RH2M at point ${a.lat.toFixed(3)} / ${a.lon.toFixed(3)} (${a.found ? a.found.split(',').slice(0, 2).join(',').trim() : a.place}, location by OpenStreetMap)${a.elevation !== undefined ? `, grid cell elevation ≈ ${a.elevation} m` : ''} — averages over a grid cell of about 50 km, not a weather station: to be checked`,
+    glaserDesignVsMonthly: (e) => `${e}: water condenses in steady state at the design conditions (outdoor design temperature held, the most unfavourable case), but the month-by-month calculation with the local climate shows no accumulation over the year. For the annual balance, the month-by-month calculation (EN ISO 13788) is the reference; peak condensation remains possible in severe cold. With a vapour-tight layer on the cold side, a dynamic hygrothermal simulation (EN 15026) is advised if the indoor humidity may be higher than assumed.`,
     glaserNoMonths: 'Monthly climate of the place not entered: calculation at the design conditions only, which overestimates the amount over the year — the month-by-month calculation tells whether the water dries out.',
     glaserMissing: (names) => `Missing data: ${names} (product data sheet).`,
     glaserVerify: (e) => `${e}: interstitial condensation at the design conditions — to be checked month by month with the local climate (§ 6.2)`,
@@ -737,11 +791,14 @@ const EN: ThermalLabels = {
     glaserNote: 'Walls through the insulation (between the studs); what lies beyond a ventilated air layer is not counted; a steel skin stops the vapour, and so does a PIR board with aluminium facings (entering the actual product in the library changes the result). μ of the generic materials: values to be verified.',
     glaserLegend: { psat: 'saturation pressure', p: 'vapour pressure', inside: 'inside', outside: 'outside' },
     riskLeft: (n) => `${n} location${n > 1 ? 's' : ''} still at risk: see the “Minimum” column.`,
+    mouldMargin: (n, k, f, fmin, where, room) => `${n} locations checked (${k} different detail calculations: locations with the same geometry and cap share one calculation). None falls below its minimum at the conditions above. Smallest margin: fRsi ${f} for a minimum of ${fmin} (${where}, room “${room}”).`,
+    mouldSensitivity: (rh, fmin, ok) => `Sensitivity: with ${rh} % relative humidity in that room, the minimum becomes ${fmin} — ${ok ? 'the location still passes' : 'the location no longer passes'}.`,
+    mouldLimits: 'This check does not guarantee the absence of mould: it depends on the actual room humidity (moisture production, ventilation), the climate and the assumptions of each detail (geometry, materials “to be verified”, caps fitted as drawn).',
     capsIntro: 'PIR caps (λ 0.022 W/mK), overlapping the neighbouring panels by 50 mm. The study places them where there is a humidity risk and, on request, location by location up to the target.',
     capsCols: ['Code', 'Where / cap', 'Qty', 'Length (m)'],
     noCaps: 'No cap placed.',
     capsNote: 'The insulation cap plan (A3) is attached at the end of the report.',
-    balanceIntro: 'H_T = Σ b·U·A + Σ ψ·l (EN ISO 13789, external dimensions); mean U = H_T / A.',
+    balanceIntro: 'H_T = Σ b·U·A + Σ ψ·l (EN ISO 13789, external dimensions); mean U = H_T / A, A = heat-losing elements (b > 0).',
     balanceCols: ['Item', 'Quantity', 'U or ψ', 'H (W/K)', 'Share'],
     total: 'Total',
     solutionsIntro: 'Every solution is recalculated with the engine (2D details included); the gain is exact for that solution alone.',
@@ -753,7 +810,7 @@ const EN: ThermalLabels = {
     notVerifiedList: [
       'Airtightness, ventilation, solar gains, dynamic behaviour, heating demand.',
       'Junctions of internal partitions with the envelope.',
-      'Vapour diffusion through the elements (Glaser): not calculated.',
+      'Dynamic moisture transfer (moisture storage in materials, driving rain, actual drying, EN 15026): not calculated. Vapour diffusion is calculated with the Glaser method (§ 6.2), steady state or month by month: it does not replace a dynamic hygrothermal simulation where a vapour-tight layer lies on the cold side.',
     ],
     pointsNotVerified: {
       done: 'Corners and post junctions × rims and junctions between levels are calculated in 3D (§ 5).',
@@ -786,6 +843,8 @@ const EN: ThermalLabels = {
     verifyGlazingSingle: 'Glazing: U of a single 10 mm glazing calculated, to be replaced by the product Uw',
     verifyDoorClass: (u) => `Doors: U ≤ ${u} W/m²K to be requested from the supplier`,
     verifyDoorPsi: (p) => `Door installation: ψ ${p} W/mK assumed, to be calculated with the actual frame`,
+    verifyAdiabatic: (a) => `${a} m² of façade against a heated building (b = 0): no loss counted and outside the reference area — actual contact, no ventilated gap or unheated room in between, neighbouring building permanently heated: to be confirmed`,
+    verifyOpenFacade: (a) => `${a} m² of façade with no element in the model, counted as closed by the study wall — to be confirmed (doors, glazing or openings not drawn?)`,
     missingWall: 'Wall type missing from the library',
     missingDetail: (c) => `${c}: incomplete detail`,
     missingPeriod: (e) => `${e}: incomplete 2D calculation`,
@@ -896,15 +955,24 @@ const DE: ThermalLabels = {
     eta: 'Verhältnis mittlerer U-Wert / Ziel',
     Req: 'Äquivalentes R = 1 / mittlerer U-Wert (mit Rsi + Rse)',
     HT: 'H_T (Transmissionswärmeverlustkoeffizient)',
-    area: 'Hüllfläche (Außenmaße)',
+    area: 'Bezugsfläche A (wärmeabgebende Bauteile, b > 0, Außenmaße)',
+    areaAdiabatic: 'Flächen gegen ein beheiztes Gebäude (b = 0), nicht in A',
+    UmeanAll: 'H_T / alle Flächen (b = 0 eingeschlossen), zur Information',
+    adiabaticRow: 'Gegen ein beheiztes Gebäude (b = 0) — nicht in A',
+    pointsQty: (n) => `${n} Punkte`,
     bridgesShare: 'Anteil der Wärmebrücken an H_T',
     doorNeeded: 'Erforderlicher U-Wert der Türen für das Ziel (alles andere unverändert)',
     doorNeededNone: 'selbst eine perfekte Tür reicht nicht',
     doorRecommended: 'Empfohlene Türklasse',
     weighsMost: 'Größte Anteile',
-    mouldSummary: (r, c, n) => `${n} Stellen geprüft: ${r ? `${r} mit Schimmel- oder Tauwasserrisiko` : 'kein Schimmel- oder Tauwasserrisiko'}${c ? `, ${c} mit Kappe` : ''}.`,
+    mouldSummary: (r, c, n) => `${n} Stellen geprüft: ${r ? `${r} mit Schimmel- oder Tauwasserrisiko` : 'alle über dem Mindest-Temperaturfaktor bei den Bemessungsbedingungen (Reserve und Empfindlichkeit in § 6.1)'}${c ? `, ${c} mit Kappe` : ''}.`,
     mouldNone: 'Keine Wärmebrücke berechnet.',
-    comparedQuantity: (t) => `Verglichene Größe: mittlerer U-Wert der Hülle in W/m²K = H_T / A, mit Wärmebrücken, mit Rsi und Rse, Außenmaße, Ziel ≤ ${t}.`,
+    statusTitle: 'Was dieser Bericht feststellt',
+    statusObjective: (st, t) => `Wärmeschutzziel mittlerer U-Wert ≤ ${t} W/m²K (Projektziel, keine gesetzliche Anforderung): ${{ ok: 'günstig unter den Annahmen dieses Berichts', limit: 'günstig vorbehaltlich der zu prüfenden Annahmen (§ 10)', fail: 'ungünstig', incomplete: 'nicht bestimmbar, solange die fehlenden Daten nicht vorliegen' }[st]}.`,
+    statusRegulatory: 'Einhaltung der Vorschriften am Ort (Energie, Bauphysik): von dieser Studie nicht geprüft. Sie wird mit den am Ort geltenden Texten (Land, Kanton, Gemeinde) und deren eigenen Rechenregeln geprüft; ein Ziel oder eine Anforderung eines anderen Landes lässt sich nicht übertragen.',
+    statusMoisture: (n) => (n ? `Feuchte: ${n} Stelle${n > 1 ? 'n' : ''} unter dem Mindest-Temperaturfaktor (§ 6) — ungünstig, solange sie nicht behoben sind.` : 'Feuchte: Temperaturfaktor überall, wo er berechnet ist, über dem Mindestwert, Dampfdiffusion nach § 6, unter den Annahmen dieses Berichts — kein Nachweis, dass kein Risiko besteht (tatsächliche Raumfeuchte, Ausführung).'),
+    statusProvisional: 'Prognostizierte Wärmeschutzleistung unter Annahmen: mittlerer U-Wert, Ziel und Feuchteverhalten sind nach Prüfung der Bezugsfläche, der Fassaden an anderen Gebäuden, der Öffnungen, der „zu prüfenden“ Werte und der Bauteilaufbauten zu bestätigen. Interne Vorstudie, nicht von einem Ingenieur geprüft: kein behördlicher Nachweis.',
+    comparedQuantity: (t) => `Verglichene Größe: mittlerer U-Wert der Hülle in W/m²K = H_T / A, mit Wärmebrücken, mit Rsi und Rse, Außenmaße, Ziel ≤ ${t}; A = wärmeabgebende Bauteile (b > 0): eine Wand gegen ein beheiztes Gebäude gehört nicht dazu.`,
     reasonFail: (u, t) => `Mittlerer U-Wert ${u} W/m²K > Ziel ${t} W/m²K.`,
     reasonOk: (u, t) => `Mittlerer U-Wert ${u} W/m²K ≤ Ziel ${t} W/m²K.`,
     reasonLimit: 'Weniger als 5 % Reserve zum Ziel.',
@@ -957,6 +1025,8 @@ const DE: ThermalLabels = {
     wallSectionCaption: (n) => `Horizontalschnitt der Regelwand (ein Ständerfeld) — ${n}`,
     wallFraming: (f, e, u) => `Ständer ${f} im Abstand von ${e} mm in der Dämmung: äquivalenter U-Wert, 2D über ein Feld berechnet = ${u} W/m²K (dieselbe Wand ist das flankierende Bauteil der Wärmebrückenschnitte).`,
     wallDrawnNote: 'Die Wärmebrückenschnitte (§ 5) sind mit dieser Wand gezeichnet: Ständer, Dämmung, Bahnen, belüftete Luftschicht und Bekleidung (die beiden letzten gezeichnet, nicht berechnet: Rse = Rsi, EN ISO 6946 § 6.9.4).',
+    wallPoseFlush: (out) => `Einbau: bündig mit der Box — die berechneten Schichten liegen in der Tiefe der Box, die Unterdeckbahn an der Außenseite der Stützen und über sie geführt; belüftete Luftschicht und Bekleidung (${out} mm, nicht berechnet) laufen vor den Stützen und Randträgern.`,
+    wallPoseCladding: 'Einbau: Bekleidung bündig mit der Box — Luftschicht und Bekleidung zwischen den Stützen, nichts davor; Stützen und Randträger von innen gedämmt.',
     wallPose: (out, posts, rims) =>
       out === null
         ? 'Einbau: bündig mit der Box, außen nichts — Stützen und Randträger sind außen nicht abgedeckt, sie werden von innen nachgedämmt.'
@@ -982,6 +1052,8 @@ const DE: ThermalLabels = {
     doorFrom: { custom: 'tatsächliche Tür (eingegeben)', class: 'gewählte Klasse, beim Lieferanten anzufragen', recommended: 'für das Ziel empfohlene Klasse', best: 'beste angebotene Klasse (reicht allein nicht)', default: 'Standardklasse' },
     glazingFrom: { typed: 'Uw eingegeben', single: 'Einfachverglasung 10 mm (durch das Uw des Produkts ersetzen)' },
     doorPsi: (p) => `Türeinbau: ψ = ${p} W/mK angenommen (Vorberechnung Bern), mit der tatsächlichen Zarge zu berechnen.`,
+    noOpenings: 'Keine Außentür und keine Verglasung im Modell: keine Öffnungsfläche in der Bilanz. Falls die Anlage welche hat, in SketchUp zeichnen oder ihre Flächen eingeben (Schritt 1) — jeder m² Öffnung mit U ≈ 1,3 W/m²K wiegt etwa zehnmal so viel wie ein m² Wand.',
+    openFacade: (a) => `${a} m² Fassade ohne Element im Modell (weder Wand, Verglasung noch Tür) werden als mit der Wand der Studie geschlossen gerechnet: Annahme, zu bestätigen.`,
     bridgesIntro: 'Jeder Anschlusstyp wird im Schnitt gezeichnet und zweidimensional berechnet. ψ auf Außenmaße bezogen. Ein Typ kann Stellen mit und ohne Kappe haben: ψ des Typs = längengewichtetes Mittel.',
     bridgesCols: ['Wärmebrücke', 'Länge (m)', 'ψ (W/mK)', 'H (W/K)', 'Mit Kappe', 'Niedrigster fRsi', 'Feuchte'],
     capsCount: (c, n) => `${c} / ${n}`,
@@ -994,7 +1066,7 @@ const DE: ThermalLabels = {
     stackNoteBand: (gap, band) => `Stöße zwischen Ebenen: die obere Box steht auf der unteren mit einem Zwischenraum von ${gap} mm zwischen dem unteren Dach und dem oberen Boden, von außen über die ganze Höhe gedämmt (PIR ${band} mm vor den Randträgern und dem Zwischenraum); unteres Dach und oberer Boden trennen zwei beheizte Räume (kein Verlust), die Wärmebrücke wird am Schnitt des Stoßes berechnet.`,
     stackOpen: 'Stöße zwischen Ebenen: der Zwischenraum zwischen den gestapelten Boxen liegt hinter einer ungedämmten Verkleidung (oder ist offen); die Verkleidung schützt vor Wind, dämmt aber nicht, der Zwischenraum zählt als Außenluft (auf der sicheren Seite): unteres Dach und oberer Boden sind Außenbauteile, mit einem oberen Randträger unten und einem unteren Randträger oben.',
     confirmedLine: (what, value, by, date) =>
-      `${{ glazing: 'Uw der Verglasung', 'door-class': 'U der Türen (Lieferant)', 'door-pose': 'ψ des Türeinbaus', stack: 'Zwischenraum zwischen Ebenen', underfloor: 'Boden über geschlossenem Kriechraum: Verfahren EN ISO 13370 § 9.3' }[what]}${value ? `: ${value}` : ''} — bestätigt von ${by} am ${date}`,
+      `${{ glazing: 'Uw der Verglasung', 'door-class': 'U der Türen (Lieferant)', 'door-pose': 'ψ des Türeinbaus', stack: 'Zwischenraum zwischen Ebenen', underfloor: 'Boden über geschlossenem Kriechraum: Verfahren EN ISO 13370 § 9.3', adiabatic: 'Fassade an einem beheizten Gebäude (b = 0, außerhalb der Bezugsfläche)', 'open-facade': 'Fassadenteile ohne Element im Modell, mit der Wand der Studie geschlossen' }[what]}${value ? `: ${value}` : ''} — bestätigt von ${by} am ${date}`,
     verifyStack: (gap) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, an der Fassade durch ein Band geschlossen (Annahme, an der Anlage zu bestätigen)`,
     verifyStackBand: (gap, band) => `Stöße zwischen Ebenen: Zwischenraum ${gap} mm, von außen gedämmt (PIR ${band} mm) — Höhe des Zwischenraums an der Anlage zu bestätigen`,
     verifyStackOpen: 'gestapelte Boxen: Zwischenraum hinter einer ungedämmten Verkleidung als Außenluft gerechnet (auf der sicheren Seite) — eine Außendämmung beseitigt diese Verluste',
@@ -1005,7 +1077,7 @@ const DE: ThermalLabels = {
     fieldsIntro: 'Regelbereiche: kälteste raumseitige Oberfläche über den Profilen, die die Dämmung durchdringen (Dachträger, Bodenträger, Ständer), in 2D über ein Raster berechnet — eine kalte Linie entlang jedes Profils.',
     fieldsCols: ['Bauteil', 'Über', 'θsi (°C)', 'fRsi', 'Minimum', 'Zustand'],
     fieldElements: { wall: 'Wände', roof: 'Dach (Decke)', floor: 'Boden' },
-    fieldOk: 'kein Risiko',
+    fieldOk: 'über dem Mindestwert',
     fieldRisk: 'Risiko',
     fieldsRisk: (n) => `${n === 1 ? 'Ein Bauteil hat' : `${n} Bauteile haben`} im Regelbereich eine kalte Linie (über den Profilen): siehe § 6.1.`,
     glaserIntro: (room, ti, phi, te, phe) => `Dampfdiffusion durch die Regelbauteile, stationär bei den Bemessungsbedingungen: feuchtester Raum „${room}“ (${ti} °C, ${phi} %), außen ${te} °C und ${phe} %. Der Dampfdruck kann den Sättigungsdruck nicht überschreiten: wo er ihn berührt, fällt Tauwasser aus.`,
@@ -1016,6 +1088,7 @@ const DE: ThermalLabels = {
     glaserMonths: (src) => `Monatsverfahren mit dem Monatsklima des Ortes${src ? ` (${src})` : ''}.`,
     powerSource: (a) =>
       `NASA POWER (NASA LaRC), Klimatologie MERRA-2${a.period ? ` ${a.period}` : ''}, Monatsmittel T2M / RH2M am Punkt ${a.lat.toFixed(3)} / ${a.lon.toFixed(3)} (${a.found ? a.found.split(',').slice(0, 2).join(',').trim() : a.place}, Ort über OpenStreetMap)${a.elevation !== undefined ? `, Höhe der Gitterzelle ≈ ${a.elevation} m` : ''} — Mittelwerte einer Gitterzelle von etwa 50 km, keine Messstation: zu prüfen`,
+    glaserDesignVsMonthly: (e) => `${e}: bei den Bemessungsbedingungen (Außen-Bemessungstemperatur gehalten, ungünstigster Fall) fällt stationär Tauwasser aus, das Monatsverfahren mit dem Ortsklima zeigt aber keine Anreicherung über das Jahr. Für die Jahresbilanz ist das Monatsverfahren (EN ISO 13788) maßgebend; Tauwasser bei strengem Frost bleibt möglich. Mit einer dampfdichten Schicht auf der kalten Seite wird eine hygrothermische Simulation (EN 15026) empfohlen, falls die Raumfeuchte höher als angenommen sein kann.`,
     glaserNoMonths: 'Monatsklima des Ortes nicht eingegeben: Berechnung nur bei den Bemessungsbedingungen, die die Jahresmenge überschätzt — das Monatsverfahren zeigt, ob das Wasser austrocknet.',
     glaserMissing: (names) => `Angabe fehlt: ${names} (Datenblatt des Produkts).`,
     glaserVerify: (e) => `${e}: Tauwasser im Bauteil bei den Bemessungsbedingungen — mit dem Monatsklima des Ortes zu prüfen (§ 6.2)`,
@@ -1023,11 +1096,14 @@ const DE: ThermalLabels = {
     glaserNote: 'Wände im Bereich der Dämmung (zwischen den Ständern); was hinter einer belüfteten Luftschicht liegt, zählt nicht; eine Stahldeckschicht hält den Dampf auf, ebenso eine PIR-Platte mit Aluminiumkaschierung (das tatsächliche Produkt in der Bibliothek ändert das Ergebnis). μ der generischen Baustoffe: Werte zu prüfen.',
     glaserLegend: { psat: 'Sättigungsdruck', p: 'Dampfdruck', inside: 'innen', outside: 'außen' },
     riskLeft: (n) => `${n} Stelle${n > 1 ? 'n' : ''} weiterhin mit Risiko: siehe Spalte „Minimum“.`,
+    mouldMargin: (n, k, f, fmin, where, room) => `${n} Stellen geprüft (${k} verschiedene Detailberechnungen: Stellen gleicher Geometrie und gleicher Abdeckung teilen eine Berechnung). Keine liegt bei den obigen Bedingungen unter ihrem Mindestwert. Kleinste Reserve: fRsi ${f} bei einem Mindestwert von ${fmin} (${where}, Raum „${room}“).`,
+    mouldSensitivity: (rh, fmin, ok) => `Empfindlichkeit: bei ${rh} % relativer Feuchte in diesem Raum wird der Mindestwert ${fmin} — ${ok ? 'die Stelle besteht noch' : 'die Stelle besteht nicht mehr'}.`,
+    mouldLimits: 'Diese Prüfung garantiert keine Schimmelfreiheit: sie hängt von der tatsächlichen Raumfeuchte (Feuchteproduktion, Lüftung), dem Klima und den Annahmen jedes Details ab (Geometrie, „zu prüfende“ Baustoffe, Abdeckungen wie gezeichnet).',
     capsIntro: 'Kappen aus PIR (λ 0,022 W/mK), 50 mm Überlappung auf die Nachbarpaneele. Die Studie setzt sie dort, wo ein Feuchterisiko besteht, und auf Wunsch Stelle für Stelle bis zum Ziel.',
     capsCols: ['Code', 'Wo / Kappe', 'Anz.', 'Länge (m)'],
     noCaps: 'Keine Kappe gesetzt.',
     capsNote: 'Der Plan der Dämmkappen (A3) liegt am Ende des Berichts bei.',
-    balanceIntro: 'H_T = Σ b·U·A + Σ ψ·l (EN ISO 13789, Außenmaße); mittlerer U-Wert = H_T / A.',
+    balanceIntro: 'H_T = Σ b·U·A + Σ ψ·l (EN ISO 13789, Außenmaße); mittlerer U-Wert = H_T / A, A = wärmeabgebende Bauteile (b > 0).',
     balanceCols: ['Posten', 'Menge', 'U oder ψ', 'H (W/K)', 'Anteil'],
     total: 'Summe',
     solutionsIntro: 'Jede Lösung wird mit dem Rechenkern neu berechnet (2D-Details eingeschlossen); der Gewinn gilt genau für diese Lösung allein.',
@@ -1039,7 +1115,7 @@ const DE: ThermalLabels = {
     notVerifiedList: [
       'Luftdichtheit, Lüftung, solare Gewinne, instationäres Verhalten, Heizwärmebedarf.',
       'Anschlüsse der Innenwände an die Hülle.',
-      'Dampfdiffusion in den Bauteilen (Glaser): nicht berechnet.',
+      'Instationärer Feuchtetransport (Feuchtespeicherung in den Baustoffen, Schlagregen, tatsächliche Austrocknung, EN 15026): nicht berechnet. Die Dampfdiffusion ist nach Glaser berechnet (§ 6.2), stationär oder im Monatsverfahren: sie ersetzt keine hygrothermische Simulation, wo eine dampfdichte Schicht auf der kalten Seite liegt.',
     ],
     pointsNotVerified: {
       done: 'Ecken und Stützenstöße × Randträger und Geschossstöße sind in 3D berechnet (§ 5).',
@@ -1072,6 +1148,8 @@ const DE: ThermalLabels = {
     verifyGlazingSingle: 'Verglasungen: U einer Einfachverglasung 10 mm berechnet, durch das Uw des Produkts zu ersetzen',
     verifyDoorClass: (u) => `Türen: U ≤ ${u} W/m²K beim Lieferanten anzufragen`,
     verifyDoorPsi: (p) => `Türeinbau: ψ ${p} W/mK angenommen, mit der tatsächlichen Zarge zu berechnen`,
+    verifyAdiabatic: (a) => `${a} m² Fassade an einem beheizten Gebäude (b = 0): kein Verlust gerechnet und außerhalb der Bezugsfläche — tatsächlicher Kontakt, kein belüfteter Zwischenraum oder unbeheizter Raum dazwischen, Nachbargebäude dauernd beheizt: zu bestätigen`,
+    verifyOpenFacade: (a) => `${a} m² Fassade ohne Element im Modell, als mit der Wand der Studie geschlossen gerechnet — zu bestätigen (Türen, Verglasungen oder Öffnungen nicht gezeichnet?)`,
     missingWall: 'Wandtyp fehlt in der Bibliothek',
     missingDetail: (c) => `${c}: Detail unvollständig`,
     missingPeriod: (e) => `${e}: 2D-Berechnung unvollständig`,

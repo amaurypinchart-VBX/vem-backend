@@ -3,7 +3,7 @@
 // équivalent 2D du mur sert aux flancs des coupes en plan et au bilan ; le panneau Viewbox reste dessiné comme avant.
 import { describe, expect, it } from 'vitest';
 import { seedLibrary } from '../../src/thermal/library/seed';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, placedBands, wallBands } from '../../src/thermal/core/presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_CLADDING, POSE_FLUSH, effectivePose, placedBands, wallBands } from '../../src/thermal/core/presets';
 import type { DetailSpec } from '../../src/thermal/core/detail';
 import { computeDetail } from '../../src/thermal/core/detail';
 import { materialLookup } from '../../src/thermal/library/merge';
@@ -52,17 +52,53 @@ const wallItems = (spec: DetailSpec) => [
 ];
 
 describe('pose de la paroi dessinée (à fleur de la box par défaut)', () => {
-  const sOf = (wallPose?: { out: number; overPosts: boolean; overRims: boolean }) => ({ ...defaultSettings(), wall: KVH.key, customWalls: [KVH], wallPose });
+  const sOf = (wallPose?: { out: number; overPosts: boolean; overRims: boolean; cladding?: boolean }) => ({ ...defaultSettings(), wall: KVH.key, customWalls: [KVH], wallPose });
   const posts = (spec: DetailSpec) => spec.regions.filter((r) => /^Poteau/.test(r.name ?? '')).map(boxOf);
   const xs = (spec: DetailSpec) => {
     const p = posts(spec);
     return [Math.min(...p.map((b) => b[0])), Math.max(...p.map((b) => b[2]))];
   };
 
-  it('par défaut : à fleur, rien par l’extérieur (ni devant les poteaux, ni sur les rives)', () => {
+  it('par défaut : à fleur = pare-pluie au nu des poteaux et revenant sur eux, lame d’air et bardage devant les poteaux et les rives (retour du 08.12.2026)', () => {
     const { build } = studyBuild(sOf(), lib);
     const dw = build.wall.draw!;
     expect(dw.pose).toEqual(POSE_FLUSH);
+    const ext = wallBands(dw).ext;
+    expect(ext).toBeGreaterThan(0);
+    expect(effectivePose(dw)).toMatchObject({ out: ext, overPosts: true, overRims: true, flush: true });
+    const bands = placedBands(dw);
+    // tout ce qui est calculé (couches, membranes de la paroi) est dans la box ; le pare-pluie au nu extérieur
+    const inside = bands.filter((b) => b.index >= 0);
+    for (const b of inside) expect(b.d0, b.l?.name).toBeGreaterThanOrEqual(-1e-6);
+    expect(Math.min(...inside.map((b) => b.d0))).toBeCloseTo(0, 6);
+    expect(Math.min(...bands.map((b) => b.d0))).toBeCloseTo(-ext, 6); // bardage devant, à ext de la box
+    // jonction de box : bardage et pare-pluie continus devant les poteaux ; l'isolant passe dans l'épaisseur des poteaux
+    const bj = JUNCTION_PRESET['box-junction'](build);
+    const [px0, px1] = xs(bj);
+    const clad = (bj.display ?? []).filter((d) => d.rect && d.style === 'outside').map(boxOf);
+    expect(clad.some((c) => c[0] <= px0 && c[2] >= px1 && c[1] >= -1e-6)).toBe(true);
+    const breather = (bj.display ?? []).filter((d) => d.line && d.style === 'membrane').map(boxOf);
+    expect(breather.some((l) => l[0] <= px0 && l[2] >= px1 && Math.abs(l[1]) < 1e-6 && Math.abs(l[3]) < 1e-6)).toBe(true);
+    const ins = bj.regions.filter((r) => r.material === 'LAINE-ROCHE-035').map(boxOf);
+    expect(ins.some((b) => b[3] >= -1e-6 && b[1] <= -build.post.b)).toBe(true); // de la face de la box jusque derrière les poteaux
+    // angle sortant : le pare-pluie fait le tour du poteau d'angle
+    const co = JUNCTION_PRESET['corner-out'](build);
+    const corner = (co.display ?? []).filter((d) => d.line && d.style === 'membrane' && d.line.length === 3);
+    expect(corner.some((d) => d.line!.some((p) => Math.abs(p[0]) < 1e-6 && Math.abs(p[1]) < 1e-6))).toBe(true);
+    // rive haute : la lame ventilée passe devant la rive, rien de calculé de la paroi dehors
+    const roof = JUNCTION_PRESET['roof-edge'](build);
+    const wallTop = Math.max(...roof.regions.filter((r) => /Laine|Montant/.test(r.name ?? '')).map((r) => boxOf(r)[3]));
+    const vent = roof.regions.filter((r) => /Lame d’air fortement ventilée/.test(r.name ?? '')).map(boxOf);
+    expect(vent.length).toBeGreaterThan(0);
+    for (const v of vent) expect(v[2]).toBeLessThanOrEqual(1e-6);
+    expect(Math.max(...vent.map((v) => v[3]))).toBeGreaterThan(wallTop + 50);
+    for (const r of roof.regions.filter((x) => /Laine|Montant|Lisse/.test(x.name ?? ''))) expect(boxOf(r)[0], r.name).toBeGreaterThanOrEqual(-1e-6);
+  });
+
+  it('« bardage à fleur » (choix) : tout dans la box, lame d’air et bardage entre les poteaux, rien devant ni sur les rives', () => {
+    const { build } = studyBuild(sOf({ out: 0, overPosts: false, overRims: false, cladding: true }), lib);
+    const dw = build.wall.draw!;
+    expect(dw.pose).toEqual(POSE_CLADDING);
     expect(Math.min(...placedBands(dw).map((b) => b.d0))).toBeCloseTo(0, 6); // bardage à fleur de la face de la box
     for (const cls of ['box-junction', 'corner-out'] as const) {
       const spec = JUNCTION_PRESET[cls](build);
@@ -80,6 +116,8 @@ describe('pose de la paroi dessinée (à fleur de la box par défaut)', () => {
     const clad = (JUNCTION_PRESET['box-junction'](build).display ?? []).filter((d) => d.rect).map(boxOf);
     expect(clad.length).toBe(2);
     for (const c of clad) expect(c[2] <= px0 + 1e-6 || c[0] >= px1 - 1e-6).toBe(true);
+    // la clé du détail change avec le choix
+    expect(build.key).not.toBe(studyBuild(sOf(), lib).build.key);
   });
 
   it('débord de 60 mm : entre les poteaux seulement, puis devant les poteaux, puis devant les rives si on le décide', () => {

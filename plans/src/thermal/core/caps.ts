@@ -215,7 +215,9 @@ export function autoCaps(env: Envelope, s0: ThermalStudySettings, lib: ThermalLi
           const p = of(st.l.cls, cap).psi;
           if (p === undefined) continue;
           if (!(st.psi - p >= MIN_DPSI)) continue;
-          const dH = (st.psi - p) * st.l.length;
+          // un endroit contre un bâtiment chauffé (b = 0) ne gagne rien sur H
+          const dH = (st.psi - p) * st.l.length * (st.l.b ?? 1);
+          if (!(dH > 0)) continue;
           const price = prices[capPriceKey(cap)];
           const score = allPriced && price !== undefined ? dH / Math.max(1e-9, price * st.l.length) : dH / st.l.length;
           if (!best || score > best.score + 1e-12 || (Math.abs(score - best.score) <= 1e-12 && dH > best.dH)) best = { id, cap, psi: p, dH, score };

@@ -9,7 +9,7 @@ import type { DetailRegion, DetailResult, DetailSpec, MaterialLookup } from './d
 import { computeDetail, materialsSig } from './detail';
 import type { BridgeClass, Envelope, EnvelopeElement } from './envelope';
 import type { Cap, JunctionClass, ViewboxBuild, WallPose } from './presets';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_FLUSH, STACK_BAND, STACK_GAP, capLabel, floorPeriod, joistName, roofPeriod, stackBand, wallPeriod } from './presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, POSE_CLADDING, POSE_FLUSH, STACK_BAND, STACK_GAP, capLabel, floorPeriod, joistName, roofPeriod, stackBand, wallPeriod } from './presets';
 import type { ThermalLibrary } from '../library/merge';
 import { materialLookup } from '../library/merge';
 import { computeConstruction } from './layers';
@@ -193,6 +193,10 @@ export interface Poste {
   share?: number;
   status: 'ok' | 'suggested' | 'missing';
   note?: string;
+  /** ponts ponctuels : `qty` = nombre de points, `value` = χ moyen (W/K) */
+  unit?: 'pt';
+  /** paroi hors de la surface de référence (contre un bâtiment chauffé, b = 0) : ligne d'information */
+  info?: boolean;
 }
 
 export interface MouldCheck {
@@ -256,8 +260,15 @@ export interface BridgeResult {
   /** capot par défaut du type */
   cap: Cap | null;
   detailKey: string;
-  /** ψ moyen = H / longueur (ψ du détail quand tous les endroits ont le même capot) */
+  /**
+   * ψ moyen des détails = Σ ψ·l / Σ l (ψ du détail quand tous les endroits ont le même capot) — sans le facteur b :
+   * un endroit contre un bâtiment chauffé garde son ψ, c'est sa contribution qui est nulle (H, `lengthB`).
+   */
   psi?: number;
+  /** H du type = Σ ψ·b·l (W/K) */
+  H?: number;
+  /** longueur qui perd (Σ b·l), quand des endroits sont contre un bâtiment chauffé / un local non chauffé */
+  lengthB?: number;
   /** endroit le plus froid */
   fRsi?: number;
   thetaSi?: number;
@@ -301,7 +312,7 @@ export interface PointResult {
  * confirmée (par qui, quand, pour quelle valeur), l'hypothèse ne rend plus le verdict « limite » ; elle redevient une
  * question si la valeur change.
  */
-export type ConfirmId = 'glazing' | 'door-class' | 'door-pose' | 'stack' | 'underfloor';
+export type ConfirmId = 'glazing' | 'door-class' | 'door-pose' | 'stack' | 'underfloor' | 'adiabatic' | 'open-facade';
 export interface Confirmation {
   at: string;
   by?: string;
@@ -318,7 +329,7 @@ export type QuestionAction =
   /** U des portes : saisir l'U de la porte réelle, ou prendre la classe conseillée */
   | { kind: 'door'; recommended?: number }
   /** hypothèse à confirmer, avec sa valeur saisissable */
-  | { kind: 'confirm'; id: ConfirmId; value?: number; unit?: string; label?: string }
+  | { kind: 'confirm'; id: ConfirmId; value?: number; unit?: string; label?: string; /** valeur montrée, pas saisissable (surface tirée du modèle) */ fixed?: boolean }
   /** joints du PIR alu de la toiture fermés au ruban */
   | { kind: 'taped' }
   /** à régler dans une étape */
@@ -355,7 +366,20 @@ export interface StudyResult {
   bridges: BridgeResult[];
   /** endroit par endroit (plan des capots) */
   locations: LocationResult[];
+  /**
+   * Surface de référence du U moyen : parois déperditives (b > 0 : dehors, box ou local non chauffé). Une paroi contre
+   * un bâtiment chauffé (b = 0) ne perd rien et n'en fait pas partie (audit de Berne du 08.12.2026 : la façade K était
+   * retirée du numérateur mais gardée au dénominateur, ce qui flattait le U moyen).
+   */
   area: number;
+  /** toutes les surfaces de l'enveloppe du modèle, contre bâtiment chauffé comprises (information) */
+  areaAll?: number;
+  /** surfaces contre un bâtiment chauffé (b = 0), hors de la surface de référence */
+  areaAdiabatic?: number;
+  /** m² de façade sans élément dans le modèle (« ouvert »), comptés fermés par le mur de l'étude */
+  openFacadeArea?: number;
+  /** H_T / toutes les surfaces (information, convention flatteuse quand il y a des parois b = 0) */
+  UmeanAll?: number;
   H?: number;
   Umean?: number;
   /** H sans les ponts thermiques (parois seules) */
@@ -494,8 +518,9 @@ export function withPose(b: ViewboxBuild, pose?: WallPose): ViewboxBuild {
   // couches cochées « par l'extérieur, tout autour » dans la paroi : elles décident de la pose
   const own = b.wall.draw.pose?.fromLayers ? b.wall.draw.pose : undefined;
   const q = own ?? pose;
-  const p: WallPose = q && q.out > 0 ? { out: Math.round(q.out * 10) / 10, overPosts: !!q.overPosts, overRims: !!q.overRims, ...(own ? { fromLayers: true } : {}) } : POSE_FLUSH;
-  const key = p.out > 0 ? `${b.key}+pose${p.out}${p.overPosts ? 'P' : ''}${p.overRims ? 'R' : ''}` : b.key;
+  // « à fleur » (absent) : pare-pluie au nu des poteaux, lame d'air et bardage devant (`effectivePose`)
+  const p: WallPose = q && q.out > 0 ? { out: Math.round(q.out * 10) / 10, overPosts: !!q.overPosts, overRims: !!q.overRims, ...(own ? { fromLayers: true } : {}) } : q?.cladding ? POSE_CLADDING : POSE_FLUSH;
+  const key = p.out > 0 ? `${b.key}+pose${p.out}${p.overPosts ? 'P' : ''}${p.overRims ? 'R' : ''}` : p.cladding ? `${b.key}+bardage-a-fleur` : b.key;
   return { ...b, key, wall: { ...b.wall, draw: { ...b.wall.draw, pose: p } } };
 }
 
@@ -910,9 +935,46 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   };
   // murs d'un autre type choisi côté par côté : leur aire (pondérée par b) sort du type de l'étude
   const wallAreaOf = (key: string) => (settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key).map((x) => x.area * (x.b ?? 1) * sideB(settings, x.sideId))));
-  const wallQtyOf = (key: string) => (settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key).map((x) => x.area)));
+  // surface déperditive (b > 0) des murs d'un type
+  const wallLossyOf = (key: string) =>
+    settings.overrides.areas?.wall !== undefined ? (key === settings.wall ? area('wall') : 0) : sum(env.surfaces.filter((x) => x.element === 'wall' && sideWall(settings, x.sideId) === key && (x.b ?? 1) * sideB(settings, x.sideId) > 0).map((x) => x.area));
   const Hwalls = (Uwall ?? NaN) * wallAreaOf(settings.wall) + sum([...wallTypes].map(([k, t]) => (t.U ?? NaN) * wallAreaOf(k)));
-  const Atot = (['wall', 'roof', 'floor', 'door', 'glazing'] as EnvelopeElement[]).reduce((s, e) => s + area(e), 0);
+  const ELEMS: EnvelopeElement[] = ['wall', 'roof', 'floor', 'door', 'glazing'];
+  const AtotAll = ELEMS.reduce((s, e) => s + area(e), 0);
+  // surface de référence du U moyen : les parois déperditives seulement (b > 0) ; une aire saisie à la main reste telle quelle
+  const areaLossy = (e: EnvelopeElement) => {
+    if (settings.overrides.areas?.[e] !== undefined) return area(e);
+    const list = env.surfaces.filter((x) => x.element === e);
+    if (!list.length) return area(e);
+    return sum(list.filter((x) => (x.b ?? 1) * sideB(settings, x.sideId) > 0).map((x) => x.area));
+  };
+  const Atot = ELEMS.reduce((s, e) => s + areaLossy(e), 0);
+  const Aadiabatic = Math.max(0, AtotAll - Atot);
+  // audit Bern 08.12.2026 : une façade contre un bâtiment chauffé (b = 0) sort de la surface de référence et ne perd
+  // rien — hypothèse forte, à confirmer ; des parties de façade sans rien dans le modèle (« ouvert ») sont comptées
+  // fermées par le mur de l'étude, ce qui doit se dire
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  if (Aadiabatic > 0.005) {
+    const v = r2(Aadiabatic);
+    if (isConfirmed('adiabatic', v)) confirmedText('adiabatic', `façade contre un bâtiment chauffé (b = 0) : ${num(v, 1)} m²`);
+    else {
+      const t = `${num(v, 1)} m² de façade contre un bâtiment chauffé (b = 0) : aucune perte comptée et hors de la surface de référence — à confirmer : contact réel, pas de vide ventilé ni de local non chauffé entre les deux, bâtiment chauffé en permanence (sinon b > 0)`;
+      toVerify.push(t);
+      ask('adiabatic', t, { kind: 'confirm', id: 'adiabatic', value: v, unit: 'm²', label: 'Contre un bâtiment chauffé : confirmé', fixed: true });
+    }
+  }
+  const openFacade =
+    settings.overrides.areas?.wall !== undefined
+      ? 0
+      : r2(sum(env.facades.flatMap((f) => (sideB(settings, f.id) > 0 ? f.parts.filter((p) => p.kind === 'ouvert').map((p) => ((p.end - p.start) * (p.z1 > p.z0 ? p.z1 - p.z0 : f.height)) / 1e6) : []))));
+  if (openFacade > 0.05) {
+    if (isConfirmed('open-facade', openFacade)) confirmedText('open-facade', `façades sans élément dans le modèle fermées par le mur de l’étude : ${num(openFacade, 1)} m²`);
+    else {
+      const t = `${num(openFacade, 1)} m² de façade sans rien dans le modèle (ni mur, ni vitrage, ni porte) comptés fermés par le mur de l’étude — à confirmer, sinon dessiner les éléments dans SketchUp ou saisir les surfaces (étape 1)`;
+      toVerify.push(t);
+      ask('open-facade', t, { kind: 'confirm', id: 'open-facade', value: openFacade, unit: 'm²', label: 'Fermé par le mur de l’étude : confirmé', fixed: true });
+    }
+  }
 
   // ─── ponts thermiques : endroit par endroit ───
   const heatedIds = [...new Set(env.surfaces.map((x) => x.moduleId))].filter((id) => settings.zones[id]?.heated !== false);
@@ -961,6 +1023,8 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     locResults.push(...out);
     const L = sum(out.map((l) => l.length));
     const H = sum(out.map((l) => l.H ?? NaN));
+    const PL = sum(out.map((l) => (l.psi ?? NaN) * l.length));
+    const LB = sum(out.map((l) => l.length * (l.b ?? 1)));
     const margin = (l: LocationResult) => (l.fRsi ?? 9) - Math.max(l.mould?.fMin ?? 0, l.mould?.fDew ?? 0);
     const coldest = out.reduce((a, b) => (margin(b) < margin(a) ? b : a), out[0]);
     const variants = new Map<string, BridgeResult['variants'][number]>();
@@ -977,7 +1041,9 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       length: L,
       cap: defCap,
       detailKey: junctionSpec(cls, build, defCap, settings).key,
-      psi: L > 0 && Number.isFinite(H) ? H / L : undefined,
+      psi: L > 0 && Number.isFinite(PL) ? PL / L : undefined,
+      ...(Number.isFinite(H) ? { H } : {}),
+      ...(LB < L - 0.005 ? { lengthB: LB } : {}),
       fRsi: coldest.fRsi,
       thetaSi: coldest.thetaSi,
       mould: coldest.mould,
@@ -1027,7 +1093,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       ask('glazing', t, { kind: 'confirm', id: 'glazing', value: settings.glazingU, unit: 'W/m²K', label: 'Uw du vitrage (fiche du produit)' });
     }
   }
-  const Hbridges = sum(bridges.map((b) => (b.psi ?? NaN) * b.length));
+  const Hbridges = sum(bridges.map((b) => b.H ?? NaN));
   const HdoorPose = settings.door.psi * Lpose;
   const target = settings.target.value;
   // ─── ponts ponctuels (option 3D) ───
@@ -1091,31 +1157,47 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const H = Hrest + Hdoor;
   const Umean = Atot > 0 ? H / Atot : undefined;
   const postes: Poste[] = [];
+  // quantité de chaque poste = sa surface déperditive (celle du U moyen) ; H = U · Σ b·A
+  const bNote = (A: number, Ab: number) => (Ab < A - 0.005 ? `dont une partie contre un local non chauffé : b·A = ${num(Ab, 2)} m²` : undefined);
   const pushS = (key: EnvelopeElement, U: number | undefined, status: Poste['status'], note?: string) => {
-    const A = area(key);
+    const A = areaLossy(key);
     if (!(A > 0)) return;
-    postes.push({ key, label: ELEMENT_LABEL[key], kind: 'surface', qty: A, value: U, H: U !== undefined ? U * bWeighted(key) : undefined, status, note });
+    const Ab = bWeighted(key);
+    postes.push({ key, label: ELEMENT_LABEL[key], kind: 'surface', qty: A, value: U, H: U !== undefined ? U * Ab : undefined, status, note: [note, bNote(A, Ab)].filter(Boolean).join(' ; ') || undefined });
   };
   pushS('floor', Ufloor, floorD.quality === 'ok' ? 'ok' : floorD.quality === 'suggested' ? 'suggested' : 'missing', 'avec les solives acier (calcul 2D)');
   pushS('roof', Uroof, roofD.quality === 'ok' ? 'ok' : roofD.quality === 'suggested' ? 'suggested' : 'missing', 'avec les gîtes acier (calcul 2D)');
   // murs : le type de l'étude, puis chaque type choisi côté par côté
   const pushWall = (key: string, U: number | undefined, name: string | undefined) => {
-    const A = wallQtyOf(key);
+    const A = wallLossyOf(key);
     if (!(A > 0)) return;
-    postes.push({ key: key === settings.wall ? 'wall' : `wall:${key}`, label: key === settings.wall ? ELEMENT_LABEL.wall : `Murs — ${name ?? key}`, kind: 'surface', qty: A, value: U, H: U !== undefined ? U * wallAreaOf(key) : undefined, status: U === undefined ? 'missing' : 'suggested', note: name });
+    const Ab = wallAreaOf(key);
+    postes.push({ key: key === settings.wall ? 'wall' : `wall:${key}`, label: key === settings.wall ? ELEMENT_LABEL.wall : `Murs — ${name ?? key}`, kind: 'surface', qty: A, value: U, H: U !== undefined ? U * Ab : undefined, status: U === undefined ? 'missing' : 'suggested', note: [name, bNote(A, Ab)].filter(Boolean).join(' ; ') || undefined });
   };
   pushWall(settings.wall, Uwall, wc?.name);
   for (const [k, t] of wallTypes) pushWall(k, t.U, t.name);
+  // parois contre un bâtiment chauffé : aucune perte, hors de la surface de référence — montrées pour que le total se relise
+  if (Aadiabatic > 0.005)
+    postes.push({ key: 'adiabatic', label: 'Contre un bâtiment chauffé (b = 0) — hors surface de référence', kind: 'surface', qty: Aadiabatic, H: 0, status: 'suggested', info: true, note: 'aucune perte comptée ; à confirmer : contact réel, pas de vide ventilé entre les deux, bâtiment chauffé en permanence' });
   pushS('door', Udoor, 'suggested', doorFrom);
   pushS('glazing', glazingU, 'suggested', settings.glazingU ? 'Uw saisi' : 'simple vitrage 10 mm (à remplacer)');
   for (const b of bridges) {
     const capNote = b.variants.length === 1 ? (b.variants[0].cap ? ` (${capLabel(b.variants[0].cap)})` : '') : ` (${b.capped} / ${b.count} capotés)`;
-    postes.push({ key: b.cls, label: `${b.label}${capNote}`, kind: 'bridge', qty: b.length, value: b.psi, H: b.psi !== undefined ? b.psi * b.length : undefined, status: b.psi === undefined ? 'missing' : b.quality === 'ok' ? 'ok' : 'suggested' });
+    postes.push({
+      key: b.cls,
+      label: `${b.label}${capNote}`,
+      kind: 'bridge',
+      qty: b.length,
+      value: b.psi,
+      H: b.H,
+      status: b.psi === undefined ? 'missing' : b.quality === 'ok' ? 'ok' : 'suggested',
+      ...(b.lengthB !== undefined ? { note: `longueur qui perd Σ b·l = ${num(b.lengthB, 1)} m (le reste contre un bâtiment chauffé ou un local non chauffé)` } : {}),
+    });
   }
   if (Lpose > 0) postes.push({ key: 'door-install', label: BRIDGE_LABEL['door-install'], kind: 'bridge', qty: Lpose, value: settings.door.psi, H: HdoorPose, status: 'suggested', note: 'ψ supposé' });
   if (points?.length) {
     const n = sum(points.map((p) => p.count));
-    postes.push({ key: 'points3d', label: 'Ponts ponctuels (angles et jonctions × rives, 3D)', kind: 'bridge', qty: n, value: n ? Hpoints / n : undefined, H: Hpoints, status: points.some((p) => p.quality === 'incomplete') ? 'missing' : points.some((p) => p.quality === 'suggested') ? 'suggested' : 'ok', note: `${n} points` });
+    postes.push({ key: 'points3d', label: 'Ponts ponctuels (angles et jonctions × rives, 3D)', kind: 'bridge', unit: 'pt', qty: n, value: n ? Hpoints / n : undefined, H: Hpoints, status: points.some((p) => p.quality === 'incomplete') ? 'missing' : points.some((p) => p.quality === 'suggested') ? 'suggested' : 'ok', note: `${n} points` });
     for (const p of points)
       if (p.chi !== undefined && p.detail) {
         const d = p.detail;
@@ -1131,7 +1213,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   }
   if (elements?.length) {
     const n = sum(elements.map((e) => e.count));
-    postes.push({ key: 'elements', label: 'Pieds et traversées (3D)', kind: 'bridge', qty: n, value: n ? Helements / n : undefined, H: Helements, status: elements.some((e) => e.chi === undefined) ? 'missing' : elements.some((e) => e.quality === 'suggested') ? 'suggested' : 'ok', note: `${n} élément${n > 1 ? 's' : ''}` });
+    postes.push({ key: 'elements', label: 'Pieds et traversées (3D)', kind: 'bridge', unit: 'pt', qty: n, value: n ? Helements / n : undefined, H: Helements, status: elements.some((e) => e.chi === undefined) ? 'missing' : elements.some((e) => e.quality === 'suggested') ? 'suggested' : 'ok', note: `${n} élément${n > 1 ? 's' : ''}` });
     for (const e of elements)
       if (e.chi !== undefined)
         records.push({
@@ -1174,8 +1256,8 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       key: 'thermal.Umean',
       title: 'U moyen de l’enveloppe (ponts thermiques compris)',
       clause: 'EN ISO 13789:2017',
-      formula: 'U = H_T / A',
-      withValues: `U = ${num(H, 1)} / ${num(Atot, 1)} = ${num(Umean as number, 3)} W/m²K ≤ ${num(target, 2)} ?`,
+      formula: 'U = H_T / A (A = parois déperditives, b > 0)',
+      withValues: `U = ${num(H, 1)} / ${num(Atot, 1)} = ${num(Umean as number, 3)} W/m²K ≤ ${num(target, 2)} ?${Aadiabatic > 0.005 ? ` — ${num(Aadiabatic, 1)} m² contre un bâtiment chauffé (b = 0) hors de A ; rapporté à toutes les surfaces (${num(AtotAll, 1)} m²) : ${num(H / AtotAll, 3)} W/m²K, pour information` : ''}`,
       result: Umean,
       limit: target,
       eta,
@@ -1240,6 +1322,8 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     bridges,
     locations: locResults,
     area: Atot,
+    ...(openFacade > 0.05 ? { openFacadeArea: openFacade } : {}),
+    ...(Aadiabatic > 0.005 ? { areaAll: AtotAll, areaAdiabatic: Aadiabatic, ...(Number.isFinite(H) && AtotAll > 0 ? { UmeanAll: H / AtotAll } : {}) } : {}),
     H: Number.isFinite(H) ? H : undefined,
     Umean: Umean !== undefined && Number.isFinite(Umean) ? Umean : undefined,
     Hsurfaces: Number.isFinite(Hsurfaces) ? Hsurfaces : undefined,

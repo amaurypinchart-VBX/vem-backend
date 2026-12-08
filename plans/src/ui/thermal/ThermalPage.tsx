@@ -23,7 +23,7 @@ import type { ThermalLibraryState } from './useThermalLibrary';
 import type { LeverResult, Plan } from '../../thermal/core/levers';
 import { applyLever, wallsEverywhere } from '../../thermal/core/levers';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
-import { BUILD_BERNE_A, BUILD_VIEWBOX, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, upgradeBuild } from '../../thermal/core/presets';
+import { BUILD_BERNE_A, BUILD_VIEWBOX, STACK_BAND, STACK_BAND_OVERLAP, STACK_GAP, upgradeBuild, wallBands } from '../../thermal/core/presets';
 import type { AutoCapsResult } from '../../thermal/core/caps';
 import type { MouldRescue } from '../../thermal/core/levers';
 import { capAllowed, capKeyOf, capText, capVariants, setClassCap } from '../../thermal/core/caps';
@@ -984,7 +984,10 @@ function BuildCard({
   }, [settings.wall, settings.customWalls, settings.lining, settings.wallPose, settings.build, lib]);
   const current = wlib.constructions.get(settings.wall);
   const pose = settings.wallPose && settings.wallPose.out > 0 ? settings.wallPose : null;
-  const setPose = (p: ThermalStudySettings['wallPose'] | undefined) => set((s) => ({ ...s, wallPose: p && p.out > 0 ? p : undefined }));
+  const claddingFlush = !pose && !!settings.wallPose?.cladding;
+  // lame d'air ventilée + bardage de la paroi dessinée (hors calcul) : « à fleur » les met devant les poteaux
+  const ventedExt = drawn?.build.wall.draw ? wallBands(drawn.build.wall.draw).ext : 0;
+  const setPose = (p: ThermalStudySettings['wallPose'] | undefined) => set((s) => ({ ...s, wallPose: p && (p.out > 0 || p.cladding) ? p : undefined }));
   const useWall = (c: Construction) => {
     set((s) => ({ ...s, customWalls: [...(s.customWalls ?? []).filter((x) => x.key !== c.key), c], wall: c.key }));
     setCompose(null);
@@ -1052,8 +1055,15 @@ function BuildCard({
               ) : (
               <>
               <label className="row" style={{ marginTop: 4, gap: 6 }}>
-                <input type="radio" name="wall-pose" checked={!pose} onChange={() => setPose(undefined)} data-testid="wall-pose-flush" />À fleur de la box — rien par l’extérieur
+                <input type="radio" name="wall-pose" checked={!pose && !claddingFlush} onChange={() => setPose(undefined)} data-testid="wall-pose-flush" />
+                {ventedExt > 0 ? `À fleur de la box — pare-pluie au nu des poteaux, lame d’air et bardage devant (${fmtNumber(ventedExt, 0)} mm)` : 'À fleur de la box — rien par l’extérieur'}
               </label>
+              {ventedExt > 0 && (
+                <label className="row" style={{ marginTop: 2, gap: 6 }}>
+                  <input type="radio" name="wall-pose" checked={claddingFlush} onChange={() => setPose({ out: 0, overPosts: false, overRims: false, cladding: true })} data-testid="wall-pose-cladding" />
+                  Bardage à fleur de la box — lame d’air et bardage entre les poteaux
+                </label>
+              )}
               <label className="row" style={{ marginTop: 2, gap: 6 }}>
                 <input type="radio" name="wall-pose" checked={!!pose} onChange={() => setPose({ out: 40, overPosts: false, overRims: false })} data-testid="wall-pose-out" />
                 Dépasse vers l’extérieur de
@@ -1082,8 +1092,10 @@ function BuildCard({
                 </div>
               )}
               <div className="hint">
-                {!pose
-                  ? 'Le mur reste dans l’épaisseur de la box : les poteaux et les rives ne sont pas couverts par l’extérieur, ils se réisolent par l’intérieur (« Réisolation par l’intérieur » ci-dessous, ou endroit par endroit à l’étape 3).'
+                {!pose && ventedExt > 0 && !claddingFlush
+                  ? 'Tout ce qui est calculé (isolant, montants, pare-vapeur, plaque) est dans l’épaisseur de la box ; le pare-pluie est au nu extérieur des poteaux et revient sur eux ; la lame d’air ventilée et le bardage passent devant les poteaux et les rives (hors calcul). Les poteaux et les rives se réisolent par l’intérieur (« Réisolation par l’intérieur » ci-dessous, ou endroit par endroit à l’étape 3).'
+                  : !pose
+                  ? `${claddingFlush ? 'Le bardage est au nu de la box : lame d’air et bardage entre les poteaux, rien devant. ' : ''}Le mur reste dans l’épaisseur de la box : les poteaux et les rives ne sont pas couverts par l’extérieur, ils se réisolent par l’intérieur (« Réisolation par l’intérieur » ci-dessous, ou endroit par endroit à l’étape 3).`
                   : `Le mur sort de ${pose.out} mm ${pose.overPosts ? 'et couvre les poteaux' : 'entre les poteaux (les poteaux restent à nu dehors)'}, ${pose.overRims ? 'et couvre les rives' : 'sans remonter sur la toiture ni descendre sur le plancher (rives réisolées par l’intérieur)'}.`}
               </div>
               </>
@@ -1239,7 +1251,7 @@ function BridgesCard({
                 <td>{b.label}</td>
                 <td style={{ textAlign: 'right' }}>{fmtNumber(b.length, 1)}</td>
                 <td style={{ textAlign: 'right' }}>{n2(b.psi, 3)}</td>
-                <td style={{ textAlign: 'right' }}>{b.psi !== undefined ? fmtNumber(b.psi * b.length, 1) : '—'}</td>
+                <td style={{ textAlign: 'right' }}>{b.H !== undefined ? fmtNumber(b.H, 1) : '—'}</td>
                 <td>
                   {b.mould ? (
                     <span className={`badge ${b.mould.ok ? 'ok' : 'ko'}`} title={`Endroit le plus défavorable : fRsi ${n2(b.fRsi, 2)} ; minimum ${n2(b.mould.fMin, 2)} pour « ${b.mould.zone} » (surface ≤ 80 % HR)`}>
@@ -1374,13 +1386,20 @@ function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; setti
             </div>
             <div className="stat">
               <div className="v">{n2(r.H, 0)}</div>
-              <div className="l">H_T (W/K) sur {fmtNumber(r.area, 0)} m²</div>
+              <div className="l">H_T (W/K) sur {fmtNumber(r.area, 0)} m² déperditifs</div>
             </div>
             <div className="stat">
               <div className="v">{r.H ? `${Math.round((bridgesH / r.H) * 100)} %` : '—'}</div>
               <div className="l">part des ponts thermiques</div>
             </div>
           </div>
+          {r.areaAdiabatic !== undefined && (
+            <div className="hint" style={{ marginTop: 6 }} data-testid="bilan-adiabatic">
+              U moyen = H_T / {fmtNumber(r.area, 1)} m² de parois qui perdent (b &gt; 0). {fmtNumber(r.areaAdiabatic, 1)} m² contre un bâtiment chauffé (b = 0) ne perdent rien et
+              ne comptent pas dans la surface ; rapporté à toutes les surfaces ({fmtNumber(r.areaAll ?? 0, 1)} m²), on aurait {n2(r.UmeanAll, 3)} W/m²K — pour information seulement,
+              cette convention flatte le résultat. À confirmer : contact réel avec ce bâtiment, pas de vide ventilé entre les deux, chauffé en permanence.
+            </div>
+          )}
           {r.missing.length > 0 && <div className="warning blocking" style={{ marginTop: 8 }}>⛔ Il manque : {r.missing.join(' ; ')}</div>}
           {r.toVerify.length > 0 && (
             <div className="warning" style={{ marginTop: 8 }} data-testid="bilan-to-verify">
@@ -1404,7 +1423,7 @@ function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; setti
                     {p.note && <div className="hint">{p.note}</div>}
                   </td>
                   <td style={{ width: '18%' }} className="hint">
-                    {fmtNumber(p.qty, 1)} {p.kind === 'surface' ? 'm²' : 'm'} × {p.kind === 'surface' ? 'U' : 'ψ'} {n2(p.value, 3)}
+                    {p.unit === 'pt' ? `${fmtNumber(p.qty, 0)} points × χ moyen ${n2(p.value, 3)} W/K` : p.info ? `${fmtNumber(p.qty, 1)} m² — b = 0` : `${fmtNumber(p.qty, 1)} ${p.kind === 'surface' ? 'm²' : 'm'} × ${p.kind === 'surface' ? 'U' : 'ψ'} ${n2(p.value, 3)}`}
                   </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

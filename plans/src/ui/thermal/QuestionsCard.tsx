@@ -19,6 +19,8 @@ const CONFIRM_LABEL: Record<ConfirmId, string> = {
   'door-pose': 'ψ de pose des portes',
   stack: 'Vide entre niveaux',
   underfloor: 'Plancher sur vide (EN ISO 13370)',
+  adiabatic: 'Façade contre un bâtiment chauffé (b = 0)',
+  'open-facade': 'Façades sans élément dans le modèle, fermées par le mur',
 };
 const today = () => new Date().toISOString().slice(0, 10);
 /** Nombre saisi (virgule ou point) ; vide ou illisible = rien. */
@@ -30,7 +32,7 @@ const num = (s: string) => {
 };
 /** λ lisible : 160 / 1,30 / 0,035. */
 const lambdaText = (l: number) => fmtNumber(l, l >= 10 ? 0 : l >= 1 ? 2 : 3);
-const CONFIRM_UNIT: Record<ConfirmId, string> = { glazing: ' W/m²K', 'door-class': ' W/m²K', 'door-pose': ' W/mK', stack: ' mm', underfloor: '' };
+const CONFIRM_UNIT: Record<ConfirmId, string> = { glazing: ' W/m²K', 'door-class': ' W/m²K', 'door-pose': ' W/mK', stack: ' mm', underfloor: '', adiabatic: ' m²', 'open-facade': ' m²' };
 
 type Setter = (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
 
@@ -226,13 +228,13 @@ function DoorAnswer({ recommended, set, id }: { recommended?: number; set: Sette
 
 function ConfirmAnswer({ a, settings, set, who, id }: { a: Extract<StudyQuestion['action'], { kind: 'confirm' }>; settings: ThermalStudySettings; set: Setter; who: string; id: string }) {
   const [v, setV] = useState(a.value !== undefined ? String(a.value).replace('.', ',') : '');
-  const value = a.value !== undefined || a.id === 'glazing' ? num(v) : undefined;
-  const needsValue = a.value !== undefined || a.id === 'glazing';
+  const value = a.fixed ? a.value : a.value !== undefined || a.id === 'glazing' ? num(v) : undefined;
+  const needsValue = !a.fixed && (a.value !== undefined || a.id === 'glazing');
   const confirm = () =>
     set((s) => {
       let next: ThermalStudySettings = { ...s };
       // la valeur saisie remplace celle de l'étude avant d'être confirmée
-      if (value !== undefined) {
+      if (value !== undefined && !a.fixed) {
         if (a.id === 'glazing') next = { ...next, glazingU: value };
         else if (a.id === 'door-class') next = { ...next, door: { ...next.door, mode: 'class', U: value } };
         else if (a.id === 'door-pose') next = { ...next, door: { ...next.door, psi: value } };
@@ -242,6 +244,11 @@ function ConfirmAnswer({ a, settings, set, who, id }: { a: Extract<StudyQuestion
     });
   return (
     <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+      {a.fixed && a.value !== undefined && (
+        <span className="hint" data-testid={`question-${id}-fixed`}>
+          {fmtNumber(a.value, 1)} {a.unit ?? ''} (modèle)
+        </span>
+      )}
       {needsValue && (
         <label>
           {a.label ?? 'Valeur'}{' '}

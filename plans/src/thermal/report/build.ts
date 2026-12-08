@@ -29,7 +29,7 @@ import type { PlanModule } from './capPlan';
 import { CAP_LABELS } from './capPlan';
 import type { Lang, ThermalLabels } from './i18n';
 import { THERMAL_LABELS, defaultTextIn, nb, warningIn } from './i18n';
-import { detailFigureHeight, detailSvg, envelopePlanSvg, glaserSvg, layeredSectionSvg, materialFigureHeight, materialSectionSvg, periodWindow, postesBarsSvg } from './figures';
+import { detailFigureHeight, detailSvg, envelopePlanSvg, glaserSvg, layeredSectionSvg, materialFigureHeight, materialLegendGroups, materialSectionSvg, periodWindow, postesBarsSvg } from './figures';
 import type { VapourCheck } from '../core/vapour';
 import type { GlaserPoint, VapourLayer } from '../core/glaser';
 import type { FacadeRun } from './facades';
@@ -37,7 +37,7 @@ import { FACADE_LABELS, facadeRuns, facadesLayout, facadesSvg } from './facades'
 import { FAMILY_COLOR } from '../core/detail';
 import { KIND_NAMES, LAYERS_REPORT, MONTAGE_ROW_LABELS, sheetText } from './layersI18n';
 import type { SheetItem } from '../core/layerSheet';
-import { STACK_BAND, STACK_GAP, placedBands } from '../core/presets';
+import { STACK_BAND, STACK_GAP, effectivePose, placedBands } from '../core/presets';
 
 
 type P2 = [number, number];
@@ -94,9 +94,9 @@ const CONSTRUCTION_NAMES: Record<string, { en: string; de: string }> = {
 };
 
 const HUM: Record<Lang, { ok: string; mould: string; dew: string }> = {
-  fr: { ok: 'pas de risque', mould: 'moisissure', dew: 'condensation' },
-  en: { ok: 'no risk', mould: 'mould', dew: 'condensation' },
-  de: { ok: 'kein Risiko', mould: 'Schimmel', dew: 'Tauwasser' },
+  fr: { ok: 'au-dessus du minimum', mould: 'moisissure', dew: 'condensation' },
+  en: { ok: 'above the minimum', mould: 'mould', dew: 'condensation' },
+  de: { ok: 'über dem Mindestwert', mould: 'Schimmel', dew: 'Tauwasser' },
 };
 
 const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel: (t: number, from: number) => string; door: (u: string) => string; glazing: (u: string) => string; under: (t: number) => string; lining: (t: number) => string; ceiling: (t: number) => string; roofAbove: (t: number) => string }> = {
@@ -277,14 +277,14 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const displayName = (g: { material?: string; style: string }) =>
     !g.material ? null : g.style === 'batten' ? `${shortName(g.material)} — ${L.t.battenShort}` : g.style === 'outside' ? `${shortName(g.material)} — ${L.t.notCalculated}` : shortName(g.material);
   const materialFigure = (spec: DetailSpec, res: DetailResult | undefined, caption: string, period = false) => {
-    const keys = new Set(spec.regions.filter((x) => x.material !== 'VOID').map((x) => x.material));
     const named = new Set((spec.display ?? []).map((g) => displayName(g)).filter(Boolean));
     const win = period ? periodWindow(spec) : undefined;
+    const groups = materialLegendGroups(spec, win);
     blocks.push({
       t: 'figure',
-      h: materialFigureHeight(spec, 170, keys.size + named.size, win),
+      h: materialFigureHeight(spec, 170, groups.length + named.size, win),
       svg: (x, y, w, h) =>
-        materialSectionSvg(spec, res, { x: x + 4, y, w: w - 8, h }, { colorOf: colorOfKey, label: (k) => matLabel(k), air: L.t.airLabels, display: displayLegend, displayNames: displayName, ...(win ? { window: win } : {}) }),
+        materialSectionSvg(spec, res, { x: x + 4, y, w: w - 8, h }, { colorOf: colorOfKey, label: (k) => matLabel(k), air: L.t.airLabels, display: displayLegend, displayNames: displayName, mm: (t) => `${N(t, t < 10 && t % 1 ? 1 : 0)} mm`, ...(win ? { window: win } : {}) }),
       caption,
     });
   };
@@ -303,6 +303,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const levels = [...new Set(inp.modules.map((m) => m.level))].length;
   const bridgesH = r.postes.filter((p) => p.kind === 'bridge').reduce((a, p) => a + (p.H ?? 0), 0);
   const posteLabel = (key: string, kind: 'surface' | 'bridge'): string => {
+    if (key === 'adiabatic') return L.t.adiabaticRow;
     if (kind === 'surface' && key.startsWith('wall:')) return `${elementLabel('wall')} — ${wallNameOf(key.slice(5))}`;
     if (kind === 'surface') return elementLabel(key as EnvelopeElement);
     if (key === 'points3d') return L.t.pointsTitle;
@@ -327,6 +328,12 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   h1('1', L.s.summary);
   para(L.t.intro(heated.length, levels, defaultTextIn(lang, s.climate.place)));
   blocks.push({ t: 'callout', verdict, title: L.verdictSentence[verdict], lines: reasons.length ? reasons : [L.t.comparedQuantity(N(target, 2))] });
+  para(L.t.statusTitle, { bold: true });
+  blocks.push({
+    t: 'bullets',
+    items: [L.t.statusObjective(verdict === 'ok' ? 'ok' : verdict === 'fail' ? 'fail' : verdict === 'incomplete' ? 'incomplete' : 'limit', N(target, 2)), L.t.statusRegulatory, L.t.statusMoisture(risky.length + fieldRisk.length)],
+  });
+  para(L.t.statusProvisional, { size: SIZE.small, color: GREY });
   h2('1.1', L.t.keyFigures);
   const kv: Array<[string, string]> = [
     [L.t.Umean, `${N(r.Umean, 3)} W/m²K`],
@@ -335,6 +342,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     [L.t.Req, r.Umean ? `${N(1 / r.Umean, 2)} m²K/W` : '—'],
     [L.t.HT, `${N(r.H, 1)} W/K`],
     [L.t.area, `${N(r.area, 1)} m²`],
+    ...(r.areaAdiabatic ? ([[L.t.areaAdiabatic, `${N(r.areaAdiabatic, 1)} m²`], [L.t.UmeanAll, `${N(r.UmeanAll, 3)} W/m²K`]] as Array<[string, string]>) : []),
     [L.t.bridgesShare, r.H ? `${N((bridgesH / r.H) * 100, 0)} %` : '—'],
   ];
   if (r.doorNeeded !== undefined) kv.push([L.t.doorNeeded, r.doorNeeded > 0 ? `≤ ${N(r.doorNeeded, 2)} W/m²K` : L.t.doorNeededNone]);
@@ -484,8 +492,9 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       });
     }
     if (drawn) {
-      const po = drawn.pose && drawn.pose.out > 0 ? drawn.pose : null;
-      para(`${L.t.wallDrawnNote} ${L.t.wallPose(po ? N(po.out, 0) : null, !!po?.overPosts, !!po?.overRims)}`, { size: SIZE.small, color: GREY });
+      const ep = effectivePose(drawn);
+      const poseText = ep.flush ? L.t.wallPoseFlush(N(ep.out, 0)) : ep.cladding ? L.t.wallPoseCladding : L.t.wallPose(ep.out > 0 ? N(ep.out, 0) : null, ep.overPosts, ep.overRims);
+      para(`${L.t.wallDrawnNote} ${poseText}`, { size: SIZE.small, color: GREY });
     }
   }
   if (wr && wc && drawn?.framing && inp.periods.wall?.res.Ueq !== undefined) {
@@ -596,6 +605,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       L.t.openingsCols.map((t, k) => ({ title: t, w: k === 3 ? 3 : 1, align: k && k < 3 ? ('end' as const) : undefined })),
       openRows,
     );
+  else para(L.t.noOpenings);
+  if (r.openFacadeArea) para(L.t.openFacade(N(r.openFacadeArea, 1)), { size: SIZE.small, color: GREY });
   if ((env.lengths['door-install'] ?? 0) > 0) para(L.t.doorPsi(N(s.door.psi, 2)), { size: SIZE.small, color: GREY });
 
   // ─── 5 ponts thermiques ───
@@ -607,7 +618,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     L.t.bridgesCols.map((t, k) => ({ title: t, w: k === 0 ? 2.8 : k === 6 ? 1.5 : 1, align: k && k < 6 ? ('end' as const) : undefined })),
     r.bridges.map((b) => {
       const st: Cell = b.mould ? { text: b.mould.ok ? hum.ok : b.mould.dew ? hum.dew : hum.mould, icon: b.mould.ok ? 'ok' : 'fail' } : '—';
-      return [L.classes[b.cls], N(b.length, 1), N(b.psi, 3), N(b.psi !== undefined ? b.psi * b.length : undefined, 1), L.t.capsCount(b.capped, b.count), N(b.fRsi, 2), st];
+      return [L.classes[b.cls], N(b.length, 1), N(b.psi, 3), N(b.H, 1), L.t.capsCount(b.capped, b.count), N(b.fRsi, 2), st];
     }),
   );
   const stackL = s.overrides.lengths?.['stack-edge'] ?? env.lengths['stack-edge'] ?? 0;
@@ -715,8 +726,29 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       return [L.uses[u as keyof typeof L.uses], N(z.theta, 0), N(z.rh * 100, 0), N(thetaSiMould(z.theta, z.rh), 1), N(f.fMould, 2), N(f.fDew, 2)];
     }),
   );
-  if (!risky.length) para(L.t.noRisk, { bold: true, color: VERDICT_COLORS.ok });
-  else {
+  if (!risky.length) {
+    // audit Bern 08.12.2026 : pas de « aucun risque » général — combien d'endroits / de calculs, la marge la plus faible
+    // et ce qu'elle devient avec 10 points d'humidité en plus
+    const checked = r.locations.filter((l) => l.mould && l.fRsi !== undefined);
+    const tight = checked.reduce<{ l: (typeof checked)[number]; m: number } | null>((acc, l) => {
+      const m = (l.fRsi as number) - Math.max(l.mould!.fMin, l.mould!.fDew);
+      return !acc || m < acc.m ? { l, m } : acc;
+    }, null);
+    if (tight) {
+      const l = tight.l;
+      const room = worstRoom(l.modules, s);
+      const where = locationLabelIn(lang, l);
+      para(L.t.mouldMargin(N(checked.length, 0), N(new Set(checked.map((x) => x.detailKey)).size, 0), N(l.fRsi, 2), N(Math.max(l.mould!.fMin, l.mould!.fDew), 2), where, room ? `${L.uses[room.use as keyof typeof L.uses]} (${room.id})` : '—'));
+      if (room) {
+        const z = zoneConditions(s.zones[room.id], s.climate);
+        const rh = Math.min(0.95, z.rh + 0.1);
+        const f = fRsiMin(z.theta, rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
+        const fmin = Math.max(f.fMould, f.fDew);
+        para(L.t.mouldSensitivity(N(rh * 100, 0), N(fmin, 2), (l.fRsi as number) >= fmin), { size: SIZE.small });
+      }
+    }
+    para(L.t.mouldLimits, { size: SIZE.small, color: GREY });
+  } else {
     para(L.t.riskLeft(risky.length), { bold: true, color: VERDICT_COLORS.fail });
     table(
       L.t.riskCols.map((t, k) => ({ title: t, w: k === 0 ? 3 : k === 1 ? 2.2 : k === 4 ? 1.8 : 0.8, align: k === 2 || k === 3 ? ('end' as const) : undefined })),
@@ -776,6 +808,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     if (miss.length) para(L.t.glaserMissing([...new Set(miss)].join(', ')), { size: SIZE.small, color: VERDICT_COLORS.incomplete });
     const monthsSrc = s.climate.monthsAuto ? L.t.powerSource(s.climate.monthsAuto) : (s.climate.monthsSource ?? '');
     para(vap.some((v) => v.monthly) ? L.t.glaserMonths(monthsSrc) : L.t.glaserNoMonths, { size: SIZE.small, color: GREY });
+    const designOnly = vap.filter((v) => v.result.planes.length && !v.result.missing.length && v.monthly && (v.monthly.none || v.monthly.dries));
+    if (designOnly.length) para(L.t.glaserDesignVsMonthly(designOnly.map((v) => L.t.glaserElements[v.element]).join(', ')), { size: SIZE.small });
     for (const v of vap.filter((x) => x.result.planes.length && !x.result.missing.length))
       blocks.push({ t: 'figure', h: 46, svg: (x, y, w, h) => glaserSvg(v, { x, y, w, h }, { title: L.t.glaserElements[v.element], legend: L.t.glaserLegend, fmt: (n, d) => N(n, d) }) });
     para(L.t.glaserNote, { size: SIZE.small, color: GREY });
@@ -856,7 +890,16 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   table(
     L.t.balanceCols.map((t, k) => ({ title: t, w: k === 0 ? 3.2 : 1, align: k ? ('end' as const) : undefined })),
     [
-      ...postes.map((p) => [p.label, `${N(p.qty, p.kind === 'surface' ? 2 : 1)} ${p.kind === 'surface' ? 'm²' : 'm'}`, N(p.value, p.kind === 'surface' ? 3 : 3), N(p.H, 1), p.share !== undefined ? `${N(p.share * 100, 0)} %` : '—'] as Cell[]),
+      ...postes.map(
+        (p) =>
+          [
+            p.info ? { text: p.label, color: GREY } : p.label,
+            p.unit === 'pt' ? L.t.pointsQty(N(p.qty, 0)) : `${N(p.qty, p.kind === 'surface' ? 2 : 1)} ${p.kind === 'surface' ? 'm²' : 'm'}`,
+            p.unit === 'pt' ? `χ ${N(p.value, 3)} W/K` : N(p.value, 3),
+            N(p.H, 1),
+            p.share !== undefined ? `${N(p.share * 100, 0)} %` : '—',
+          ] as Cell[],
+      ),
       [{ text: L.t.total, bold: true }, { text: `${N(r.area, 1)} m²`, bold: true }, { text: N(r.Umean, 3), bold: true }, { text: N(r.H, 1), bold: true }, { text: '100 %', bold: true }],
     ],
   );
@@ -930,6 +973,9 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   if ((env.lengths['door-install'] ?? 0) > 0) verify.add(L.t.verifyDoorPsi(N(s.door.psi, 2)));
   if (stackL > 0) verify.add(stackBandMm ? L.t.verifyStackBand(stackGapMm, stackBandMm) : L.t.verifyStack(stackGapMm));
   else if (stackOpenNote) verify.add(L.t.verifyStackOpen);
+  const confirmedIds = new Set((r.confirmed ?? []).map((c) => c.id));
+  if (r.areaAdiabatic && !confirmedIds.has('adiabatic')) verify.add(L.t.verifyAdiabatic(N(r.areaAdiabatic, 1)));
+  if (r.openFacadeArea && !confirmedIds.has('open-facade')) verify.add(L.t.verifyOpenFacade(N(r.openFacadeArea, 1)));
   for (const v of r.vapour ?? []) {
     if (v.result.missing.length) continue;
     if (!v.monthly && v.result.planes.length) verify.add(L.t.glaserVerify(L.t.glaserElements[v.element]));
@@ -945,8 +991,9 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   const conf = (r.confirmed ?? []).map(({ id }) => {
     const c = inp.settings.confirmed?.[id];
     const date = c?.at ? (lang === 'en' ? c.at.slice(0, 10) : c.at.slice(0, 10).split('-').reverse().join('.')) : '';
-    const unit = id === 'stack' ? ' mm' : id === 'door-pose' ? ' W/mK' : ' W/m²K';
-    return L.t.confirmedLine(id, c?.value !== undefined ? `${N(c.value, id === 'stack' ? 0 : 2)}${unit}` : undefined, c?.by ?? '—', date);
+    const area = id === 'adiabatic' || id === 'open-facade';
+    const unit = id === 'stack' ? ' mm' : id === 'door-pose' ? ' W/mK' : area ? ' m²' : ' W/m²K';
+    return L.t.confirmedLine(id, c?.value !== undefined ? `${N(c.value, id === 'stack' ? 0 : area ? 1 : 2)}${unit}` : undefined, c?.by ?? '—', date);
   });
   if (conf.length) {
     h2(`10.${++sub}`, L.s.confirmed);

@@ -93,8 +93,14 @@ export interface WallDraw {
  * Pose d'une paroi dessinée (A. Pinchart 30.11.2026 : « on ne vient pas par l'extérieur mettre de l'isolant sur les
  * poteaux, on reste à fleur de la box ; si l'isolation des murs doit dépasser un peu, elle ne remonte pas sur le
  * plafond ni ne descend sur le sol : on réisole par l'intérieur ; toujours pouvoir donner le choix »).
- * `out` = de combien la face extérieure de la paroi (bardage compris) dépasse la face extérieure de la box (0 = à
- * fleur) ; ce qui dépasse passe devant les poteaux (`overPosts`) et devant les rives haute / basse (`overRims`) ou non.
+ * `out` = de combien la face extérieure de la paroi (bardage compris) dépasse la face extérieure de la box ; ce qui
+ * dépasse passe devant les poteaux (`overPosts`) et devant les rives haute / basse (`overRims`) ou non.
+ *
+ * « À fleur » (réglage par défaut, `out` 0 sans `cladding`) = ce qui est calculé est dans la box, le pare-pluie au nu
+ * extérieur des poteaux et revenant sur eux ; la lame d'air ventilée et le bardage (hors calcul) sont devant, poteaux
+ * et rives compris (A. Pinchart 08.12.2026 : « ce qui est à fleur de mon poteau, c'est le pare-pluie ; il revient
+ * sur les poteaux ; la lame d'air et le bois résineux sont après les poteaux »). `cladding` = l'ancienne lecture :
+ * tout dans la box, bardage compris (lame d'air et bardage entre les poteaux). Voir `effectivePose`.
  */
 export interface WallPose {
   out: number;
@@ -102,8 +108,13 @@ export interface WallPose {
   overRims: boolean;
   /** pose donnée par les couches de la paroi cochées « par l'extérieur, tout autour » (prioritaire sur le réglage) */
   fromLayers?: boolean;
+  /** bardage à fleur de la box : lame d'air et bardage entre les poteaux, rien devant (choix explicite) */
+  cladding?: boolean;
+  /** posée « à fleur » par défaut : pare-pluie au nu des poteaux, lame d'air et bardage devant (calculé par `effectivePose`) */
+  flush?: boolean;
 }
 export const POSE_FLUSH: WallPose = { out: 0, overPosts: false, overRims: false };
+export const POSE_CLADDING: WallPose = { out: 0, overPosts: false, overRims: false, cladding: true };
 
 /** Gîtes / solives : forme et matière (absent = C acier en toiture, tube acier au plancher). */
 export interface JoistKind {
@@ -490,7 +501,19 @@ export function wallBands(d: WallDraw): { bands: WallBand[]; T: number; ext: num
  * Décalage de la paroi dessinée : position de la face extérieure des couches calculées par rapport à la face
  * extérieure de la box (mm, > 0 vers l'extérieur). À fleur : tout (lame ventilée et bardage compris) est dans la box.
  */
-export const poseOffset = (d: WallDraw) => (d.pose?.out ?? 0) - wallBands(d).ext;
+export const poseOffset = (d: WallDraw) => effectivePose(d).out - wallBands(d).ext;
+
+/**
+ * Pose réellement dessinée : le réglage (dépasse de … mm, couches par l'extérieur, bardage à fleur) ou, « à fleur »
+ * par défaut, le pare-pluie au nu extérieur de la box : la lame d'air ventilée et le bardage passent devant les poteaux
+ * et les rives (rien ne change pour une paroi sans lame ventilée ni bardage, ex. panneau sandwich).
+ */
+export function effectivePose(d: WallDraw): WallPose {
+  const p = d.pose;
+  if (p && (p.out > 0 || p.cladding)) return p;
+  const ext = wallBands(d).ext;
+  return ext > 0 ? { out: ext, overPosts: true, overRims: true, flush: true } : POSE_FLUSH;
+}
 
 /** Bandes de la paroi dessinée en distance à la face extérieure de la box (mm ; > 0 vers l'intérieur, < 0 dehors). */
 export function placedBands(d: WallDraw): WallBand[] {
@@ -500,7 +523,7 @@ export function placedBands(d: WallDraw): WallBand[] {
 
 /** Face intérieure de la paroi depuis la face extérieure de la box (mm) et ce qui dépasse dehors (lame + bardage). */
 const wallT = (b: ViewboxBuild) => (b.wall.draw ? wallBands(b.wall.draw).T - poseOffset(b.wall.draw) : b.wall.recess + b.wall.t);
-const wallExt = (b: ViewboxBuild) => (b.wall.draw ? Math.max(0, b.wall.draw.pose?.out ?? 0) : 0);
+const wallExt = (b: ViewboxBuild) => (b.wall.draw ? Math.max(0, effectivePose(b.wall.draw).out) : 0);
 
 /** U de la paroi dessinée au droit de l'isolant (sans les montants). */
 export function drawFieldU(d: WallDraw): number {
@@ -568,7 +591,8 @@ function drawnWall(d: WallDraw, shape: WallShape, tag = ''): { regions: DetailRe
   for (const b of placedBands(d)) {
     const l = b.l;
     if (b.kind === 'membrane' && l) {
-      const mode = b.d0 < 0 ? 'outer' : b.d0 < shape.depth ? 'spans' : 'inner';
+      // pare-pluie au nu extérieur de la box : il revient sur les poteaux / rives quand la paroi passe devant eux
+      const mode = b.d0 < -1e-6 || (b.d0 <= 1e-6 && shape.over) ? 'outer' : b.d0 < shape.depth ? 'spans' : 'inner';
       for (const line of shape.line(b.d0, mode, shape.over)) display.push({ name: `${l.name}${sfx}`, material: l.material, line, style: l.vapour ? 'vapour' : 'membrane' });
       continue;
     }
@@ -608,11 +632,14 @@ export function battenDisplay(d: WallDraw, x0: number, x1: number): DetailDispla
 /** Note des détails dessinés avec une paroi type. */
 function drawNote(d: WallDraw): string {
   const f = d.framing;
-  const p = d.pose ?? POSE_FLUSH;
-  const pose =
-    p.out > 0
-      ? `dépasse de ${p.out} mm vers l’extérieur, ${p.overPosts ? 'devant les poteaux' : 'entre les poteaux (pas sur les poteaux)'}, ${p.overRims ? 'devant les rives' : 'sans remonter sur les rives'}`
-      : 'à fleur de la box (rien par l’extérieur : poteaux et rives réisolés par l’intérieur)';
+  const p = effectivePose(d);
+  const pose = p.flush
+    ? `à fleur de la box : pare-pluie au nu extérieur des poteaux et revenant sur eux, lame d’air et ${d.outer.map((l) => l.name.toLowerCase()).join(', ') || 'bardage'} devant les poteaux et les rives (${p.out} mm)`
+    : p.cladding
+      ? 'bardage à fleur de la box (lame d’air et bardage entre les poteaux, poteaux et rives réisolés par l’intérieur)'
+      : p.out > 0
+        ? `dépasse de ${p.out} mm vers l’extérieur, ${p.overPosts ? 'devant les poteaux' : 'entre les poteaux (pas sur les poteaux)'}, ${p.overRims ? 'devant les rives' : 'sans remonter sur les rives'}`
+        : 'à fleur de la box (rien par l’extérieur : poteaux et rives réisolés par l’intérieur)';
   return [
     `Paroi « ${d.name} » ${pose} ; plus épaisse que les poteaux, elle passe derrière eux`,
     f ? `montants ${f.name} tous les ${f.spacing} mm (un contre chaque poteau, coupure à mi-entraxe)` : '',
@@ -703,7 +730,7 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
               ],
             ],
       depth: P,
-      over: !!dw.pose?.overPosts,
+      over: effectivePose(dw).overPosts,
     });
     regions.push(...w.regions);
     display.push(...w.display);
@@ -786,7 +813,7 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
               ],
             ],
       depth: P,
-      over: !!dw.pose?.overPosts,
+      over: effectivePose(dw).overPosts,
     });
     regions.push(...w.regions);
     display.push(...w.display);
@@ -979,7 +1006,7 @@ export function roofEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpec
           ],
         ],
         depth: w,
-        over: !!dw.pose?.overRims,
+        over: effectivePose(dw).overRims,
       })
     : { regions: layer([b.wall.recess, cutY, inner, 0], 'x', wallLayer(b), b.wall.name), display: [] as DetailDisplay[] };
   const sb = dw && studBand(dw);
@@ -1046,7 +1073,7 @@ export function floorEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
           ],
         ],
         depth: w,
-        over: !!dw.pose?.overRims,
+        over: effectivePose(dw).overRims,
       })
     : { regions: layer([b.wall.recess, panel0, inner, cutY], 'x', wallLayer(b), b.wall.name), display: [] as DetailDisplay[] };
   const sb = dw && studBand(dw);
@@ -1321,7 +1348,7 @@ export const stackBand = (t: number): BuildLayer => ({ t, lambda: 0.022, materia
 export function stackBandFaces(b: ViewboxBuild): { bandIn: number; xo: number } {
   const band = b.stack?.band && b.stack.band.t > 0 ? b.stack.band : undefined;
   if (!band) return { bandIn: 0, xo: 0 };
-  const bandIn = b.wall.draw?.pose?.overRims ? -wallExt(b) : 0;
+  const bandIn = b.wall.draw && effectivePose(b.wall.draw).overRims ? -wallExt(b) : 0;
   return { bandIn, xo: bandIn - band.t };
 }
 
@@ -1372,7 +1399,7 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
             ],
           ],
           depth: w,
-          over: !!dw.pose?.overRims,
+          over: effectivePose(dw).overRims,
         },
         'étage du bas',
       )
@@ -1392,7 +1419,7 @@ export function stackEdge(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailSpe
             ],
           ],
           depth: w,
-          over: !!dw.pose?.overRims,
+          over: effectivePose(dw).overRims,
         },
         'étage du haut',
       )

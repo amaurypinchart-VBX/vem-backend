@@ -336,7 +336,8 @@ await page.getByTestId('detail-results').waitFor({ timeout: 60000 });
 const dLines = await page.getByTestId('detail-display-line').count();
 const dRects = await page.getByTestId('detail-display-rect').count();
 check(`détail de l’angle : membranes (${dLines}) et bardage (${dRects}) dessinés`, dLines >= 2 && dRects >= 1);
-check('détail : paroi à fleur, rien par l’extérieur', /à fleur de la box/.test(await page.getByTestId('detail-note').textContent()));
+check('détail : à fleur = pare-pluie au nu des poteaux, lame d’air et bardage devant', /pare-pluie au nu extérieur des poteaux/.test(await page.getByTestId('detail-note').textContent()));
+check('choix « bardage à fleur de la box » proposé', await page.getByTestId('wall-pose-cladding').isVisible());
 await page.screenshot({ path: SHOTS + 'thermal-wall-detail.png' });
 await page.getByTestId('detail-close').click();
 // débord de 60 mm devant les poteaux (choix possible), puis retour à fleur

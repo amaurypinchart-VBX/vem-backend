@@ -59,6 +59,34 @@ describe('façade par façade', () => {
     expect(corners.every((l) => (l.H ?? 0) > 0)).toBe(true);
   }, 300000);
 
+  it('surface de référence = parois qui perdent (b > 0) ; U sur toutes les surfaces pour information ; question à confirmer', () => {
+    const long = runs.find((r) => r.sides.length === 2)!;
+    const sides = Object.fromEntries(long.sides.map((id) => [id, { exposure: 'heated' as const }]));
+    const r = runThermalStudy(env, { ...defaultSettings(), sides }, lib, { cache, fast: true });
+    const A0 = env.surfaces.filter((s) => s.element === 'wall' && long.sides.includes(s.sideId ?? '')).reduce((n, s) => n + s.area, 0);
+    expect(A0).toBeGreaterThan(1);
+    // audit Bern 08.12.2026 : la façade b = 0 sort du dénominateur (U = H_T / A déperditive)
+    expect(r.area).toBeCloseTo(base.area - A0, 6);
+    expect(r.areaAdiabatic as number).toBeCloseTo(A0, 6);
+    expect(r.areaAll as number).toBeCloseTo(base.area, 6);
+    expect(r.Umean as number).toBeCloseTo((r.H as number) / r.area, 9);
+    expect(r.UmeanAll as number).toBeCloseTo((r.H as number) / base.area, 9);
+    expect(r.UmeanAll as number).toBeLessThan(r.Umean as number);
+    expect(r.postes.find((p) => p.key === 'adiabatic')).toMatchObject({ info: true, H: 0 });
+    const q = r.questions?.find((x) => x.id === 'adiabatic');
+    expect(q?.action).toMatchObject({ kind: 'confirm', id: 'adiabatic', fixed: true });
+    // ψ moyen d'un type = Σ ψ·l / Σ l (pas dilué par b) ; H du type = Σ ψ·b·l
+    for (const b of r.bridges) expect(b.H as number).toBeCloseTo(r.locations.filter((l) => l.cls === b.cls).reduce((n, l) => n + (l.H ?? 0), 0), 6);
+    // confirmée pour cette surface : plus une question, ligne « confirmé »
+    const v = Math.round(A0 * 100) / 100;
+    const c = runThermalStudy(env, { ...defaultSettings(), sides, confirmed: { adiabatic: { at: '2026-12-08T10:00:00Z', by: 'test', value: v } } }, lib, { cache, fast: true });
+    expect(c.questions?.some((x) => x.id === 'adiabatic')).toBe(false);
+    expect(c.confirmed?.some((x) => x.id === 'adiabatic')).toBe(true);
+    // sans côté b = 0 : rien de tout ça
+    expect(base.areaAdiabatic).toBeUndefined();
+    expect(base.questions?.some((x) => x.id === 'adiabatic')).toBe(false);
+  }, 300000);
+
   it('un autre mur sur une façade : U × A par type, ponts de ce côté avec ce mur ; « partout » remet le mur de l’étude', () => {
     const kvh = wallFromRecipe(DEFAULT_RECIPE);
     const short = runs.find((r) => r.sides.length === 1)!;
