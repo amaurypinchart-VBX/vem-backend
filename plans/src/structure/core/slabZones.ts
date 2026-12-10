@@ -88,6 +88,11 @@ export interface SlabResult {
   supports?: SupportLoad[];
   /** la charge locale sous chaque plaque est aussi un critère (exigé par l'exploitant / un bureau d'études) */
   local?: boolean;
+  /**
+   * contrôle sous chaque plaque décoché : appuis dont la charge locale dépasse l'admissible — le calage n'est pas « OK »
+   * mais « à faire accepter » par l'exploitant (relecture d'un ingénieur du 10.12.2026)
+   */
+  toAccept?: string[];
 }
 
 const kgm2 = (q: number) => (q * 1e6) / G;

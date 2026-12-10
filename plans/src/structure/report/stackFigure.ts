@@ -3,6 +3,7 @@
 // tableaux. Les textes du moteur (couches, postes) sont en français et passent par `translate`. Fonctions pures.
 import type { CalageResult } from '../core/calage';
 import type { CalageStack } from '../core/calageStack';
+import type { SupportLoad } from '../core/slabZones';
 import { FONT, esc, r2 } from './doc';
 import type { Lang } from './i18n';
 import { num } from './i18n';
@@ -21,6 +22,8 @@ export const STACK_LABELS: Record<
     /** descente de charges par appui (charge locale sous chaque plaque) */
     localTitle: string;
     localIntro: (checked: boolean) => string;
+    /** ce que dit le η du tableau des types sur une dalle ; `worst` = « B6, η 3,19 » (charge locale la plus forte) */
+    etaNote: (checked: boolean, worst: string | null) => string;
     localCols: [string, string, string, string, string, string];
     localSum: (sum: string, total: string) => string;
     colSupports: string;
@@ -49,6 +52,10 @@ export const STACK_LABELS: Record<
     localTitle: 'Descente de charges par appui — charge locale sous chaque plaque',
     localIntro: (checked) =>
       `Charge de chaque appui (la plus forte de ses combinaisons) + son calage, divisée par la surface de la plaque qui le pose sur la dalle (élargie à 45° dans l’épaisseur des plaques de roulage, dont le poids réparti s’ajoute), comparée au poids admis par m² ; « surface nécessaire » = plaque qu’il faudrait pour rester sous l’admissible. ${checked ? 'Critère exigé : chaque plaque doit passer.' : 'Pour information (le critère est la dalle sous chaque Viewbox) : au-dessus de 1, charge locale à faire accepter par l’exploitant, ou plaque plus grande / appuis ajoutés.'}`,
+    etaNote: (checked, worst) =>
+      checked
+        ? 'η : taux le plus élevé des appuis du type — dalle sous la Viewbox (moyenne sur sa surface) et charge locale sous la plaque de chaque appui (descente de charges par appui).'
+        : `η : dalle sous la Viewbox (moyenne sur sa surface), pas la charge sous chaque appui — contrôle sous chaque plaque décoché.${worst ? ` Charge locale la plus forte : ${worst} (voir « Descente de charges par appui ») ; au-dessus de 1 : « à faire accepter » par l’exploitant.` : ''}`,
     localCols: ['Appui', 'Charge', 'Calage', 'Plaque sous l’appui', 'Charge locale', 'Surface nécessaire'],
     localSum: (sum, total) => `Somme des charges par appui : ${sum} (maxima de chaque appui, pas simultanés) ; poids total simultané (combinaison la plus lourde + calage) : ${total}.`,
     colSupports: 'Appuis',
@@ -76,6 +83,10 @@ export const STACK_LABELS: Record<
     localTitle: 'Lastabtrag je Auflager — örtliche Last unter jeder Platte',
     localIntro: (checked) =>
       `Last jedes Auflagers (die größte seiner Kombinationen) + seine Unterpallung, geteilt durch die Fläche der Platte, mit der es auf der Decke steht (unter 45° durch die Dicke der Fahrplatten verbreitert, deren verteiltes Gewicht hinzukommt), verglichen mit der zulässigen Last je m²; „erf. Fläche“ = Platte, die für die zulässige Last nötig wäre. ${checked ? 'Gefordertes Kriterium: jede Platte muss bestehen.' : 'Zur Information (Kriterium ist die Decke unter jeder Viewbox): über 1 muss der Betreiber die örtliche Last freigeben, oder größere Platte / zusätzliche Auflager.'}`,
+    etaNote: (checked, worst) =>
+      checked
+        ? 'η: größte Ausnutzung der Auflager des Typs — Decke unter der Viewbox (Mittelwert über ihre Fläche) und örtliche Last unter der Platte jedes Auflagers (Lastabtrag je Auflager).'
+        : `η: Decke unter der Viewbox (Mittelwert über ihre Fläche), nicht die Last unter jedem Auflager — Nachweis unter jeder Platte ausgeschaltet.${worst ? ` Größte örtliche Last: ${worst} (siehe „Lastabtrag je Auflager“); über 1: „Freigabe Betreiber“ erforderlich.` : ''}`,
     localCols: ['Auflager', 'Last', 'Unterpallung', 'Platte unter dem Auflager', 'Örtliche Last', 'Erf. Fläche'],
     localSum: (sum, total) => `Summe der Auflagerlasten: ${sum} (Größtwerte je Auflager, nicht gleichzeitig); gleichzeitige Gesamtlast (ungünstigste Kombination + Unterpallung): ${total}.`,
     colSupports: 'Auflager',
@@ -103,6 +114,10 @@ export const STACK_LABELS: Record<
     localTitle: 'Load take-down per support — local load under each plate',
     localIntro: (checked) =>
       `Load of each support (the highest of its combinations) + its packing, divided by the area of the plate that sets it on the slab (widened at 45° through the thickness of the roadway plates, whose distributed weight is added), compared with the allowable weight per m²; “area needed” = plate that would keep it under the allowable. ${checked ? 'Required criterion: every plate must pass.' : 'For information (the criterion is the slab under each Viewbox): above 1, the local load must be accepted by the operator, or a larger plate / added supports.'}`,
+    etaNote: (checked, worst) =>
+      checked
+        ? 'η: highest ratio of the supports of the type — slab under the Viewbox (mean over its area) and local load under the plate of each support (load take-down per support).'
+        : `η: slab under the Viewbox (mean over its area), not the load under each support — check under each plate switched off.${worst ? ` Highest local load: ${worst} (see “Load take-down per support”); above 1: operator approval needed.` : ''}`,
     localCols: ['Support', 'Load', 'Packing', 'Plate under the support', 'Local load', 'Area needed'],
     localSum: (sum, total) => `Sum of the support loads: ${sum} (maxima of each support, not simultaneous); simultaneous total weight (heaviest combination + packing): ${total}.`,
     colSupports: 'Supports',
@@ -317,6 +332,12 @@ export function slabBudgetTable(res: CalageResult, lang: Lang): { cols: string[]
 }
 
 /** Tableau de la descente de charges par appui (charge locale sous chaque plaque), dans la langue du document. */
+/** « B6, η 3,19 » : l'appui à la charge locale la plus forte (descente de charges par appui), ou null */
+export function worstSupportLoad(res: CalageResult, lang: Lang): string | null {
+  const w = (res.slab?.supports ?? []).reduce<SupportLoad | null>((a, l) => (!a || l.eta > a.eta ? l : a), null);
+  return w ? `${w.id}, η ${num(lang, w.eta, 2)}` : null;
+}
+
 export function supportLoadTable(res: CalageResult, lang: Lang): { cols: string[]; rows: string[][]; sum: string; checked: boolean } | null {
   const slab = res.slab;
   if (!slab?.supports?.length) return null;

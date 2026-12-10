@@ -61,6 +61,8 @@ export interface CalageDocLabels {
   stateLimit: string;
   stateOut: string;
   stateNone: string;
+  /** dalle, contrôle sous chaque plaque décoché, charge locale au-dessus de l'admissible (`CalageType.toAccept`) */
+  stateAccept: string;
   none: string;
   longrineVariant: (s: string, eta: string) => string;
   /** type d'appui sans solution standard (la moins mauvaise est dessinée) */
@@ -162,6 +164,7 @@ const FR: CalageDocLabels = {
   stateLimit: 'limite',
   stateOut: 'hors standard',
   stateNone: 'aucune',
+  stateAccept: 'à faire accepter',
   none: 'aucune solution standard',
   longrineVariant: (s, eta) => `Variante longrines : ${s} (η = ${eta}).`,
   notStandard: '⚠ hors standard, étude spécifique',
@@ -252,6 +255,7 @@ const DE: CalageDocLabels = {
   stateLimit: 'Grenze',
   stateOut: 'nicht standard',
   stateNone: 'keine',
+  stateAccept: 'Freigabe Betreiber',
   none: 'keine Standardlösung',
   longrineVariant: (s, eta) => `Variante Kanthölzer: ${s} (η = ${eta}).`,
   notStandard: '⚠ keine Standardlösung, gesonderter Nachweis',
@@ -342,6 +346,7 @@ const EN: CalageDocLabels = {
   stateLimit: 'limit',
   stateOut: 'non-standard',
   stateNone: 'none',
+  stateAccept: 'operator approval',
   none: 'no standard solution',
   longrineVariant: (s, eta) => `Sleeper variant: ${s} (η = ${eta}).`,
   notStandard: '⚠ no standard solution, specific design',

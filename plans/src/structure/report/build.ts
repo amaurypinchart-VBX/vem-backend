@@ -26,7 +26,7 @@ import type { Labels, Lang } from './i18n';
 import { LABELS, num } from './i18n';
 import { TUV_LABELS } from './tuvI18n';
 import { ellipsis, textWidth, wrapText } from './metrics';
-import { STACK_LABELS, slabBudgetTable, stackHeightText, stackLines, stacksFigureSvg, supportLoadTable } from './stackFigure';
+import { STACK_LABELS, slabBudgetTable, stackHeightText, stackLines, stacksFigureSvg, supportLoadTable, worstSupportLoad } from './stackFigure';
 import { translate } from './translate';
 import { CUSTOM_LABELS, neutralText } from './customI18n';
 import { FR_CODE_LABELS } from './frCodeI18n';
@@ -87,12 +87,18 @@ export interface ReportOutput {
 
 const GRAVITY = 9.81;
 
-/** Verdict du calage : plaques standard partout (ou longrines quand elles sont retenues), sinon « ne passe pas » sans étude spécifique. */
-export function calageVerdict(c: CalageResult | null): { verdict: Verdict; eta: number; worst?: CalageType } {
+/**
+ * Verdict du calage : plaques standard partout (ou longrines quand elles sont retenues), sinon « ne passe pas » sans
+ * étude spécifique. Dalle avec le contrôle sous chaque plaque décoché : une charge locale au-dessus de l'admissible
+ * laisse le calage « incomplet » (à faire accepter par l'exploitant), jamais « passe » (relecture du 10.12.2026).
+ */
+export function calageVerdict(c: CalageResult | null): { verdict: Verdict; eta: number; worst?: CalageType; toAccept?: number } {
   if (!c || !c.types.length) return { verdict: 'incomplete', eta: NaN };
   const worst = c.types.reduce((a, t) => ((t.chosen?.eta ?? Infinity) > (a.chosen?.eta ?? Infinity) ? t : a));
   if (c.allPlates) {
     const eta = Math.max(...c.types.map((t) => t.chosen!.eta));
+    const n = c.slab?.toAccept?.length ?? 0;
+    if (n) return { verdict: 'incomplete', eta, worst: c.types.reduce((a, t) => ((t.toAccept ?? 0) > (a.toAccept ?? 0) ? t : a)), toAccept: n };
     return { verdict: verdictOf(eta), eta, worst };
   }
   if (c.longrineChosen && c.longrine) return { verdict: verdictOf(c.longrine.result.eta), eta: c.longrine.result.eta, worst };
@@ -226,6 +232,7 @@ export function buildReport(inp: ReportInput): ReportOutput {
     ...run.verdict.reasons.filter((r) => !r.startsWith('Basculement :')).map(E),
     ...(run.stability.overturning.verdict === 'fail' ? [overturnText] : []),
     ...(ground.verdict === 'fail' ? [`${L.groundRow} : ${L.noStandardSolution}`] : []),
+    ...(ground.toAccept ? [`${L.groundRow} : ${E(`charge locale au-dessus de la charge admissible sous ${ground.toAccept} appui(s) (contrôle sous chaque plaque décoché) : à faire accepter par l’exploitant`)}`] : []),
   ];
 
   // ─── synthèse ───
@@ -257,7 +264,7 @@ export function buildReport(inp: ReportInput): ReportOutput {
     }
   familyRows.push([L.slidingRow(N(mu)), '—', etaCell(run.stability.sliding.eta), `${L.slidingValue(N(run.stability.sliding.muReq), N(mu))}`, run.stability.sliding.combo || '—']);
   familyRows.push([L.overturningRow, '—', verdictCell(run.stability.overturning.verdict), overturnText, run.stability.overturning.combos.join(', ') || '—']);
-  if (inp.calage) familyRows.push([L.groundRow, String(inp.calage.estimate.groups.length), ground.verdict === 'fail' ? verdictCell('fail') : etaCell(ground.eta), ground.worst ? E(ground.worst.label) : '—', ground.worst?.reactions[0]?.combo ?? '—']);
+  if (inp.calage) familyRows.push([L.groundRow, String(inp.calage.estimate.groups.length), ground.verdict === 'fail' || ground.toAccept ? verdictCell(ground.verdict) : etaCell(ground.eta), ground.worst ? E(ground.worst.label) : '—', ground.worst?.reactions[0]?.combo ?? '—']);
   blocks.push({ t: 'heading', level: 3, num: '', text: L.maxEta });
   blocks.push({
     t: 'table',
@@ -324,11 +331,13 @@ export function buildReport(inp: ReportInput): ReportOutput {
           { title: L.colSolution, w: 42 },
           { title: 'η', w: 14, align: 'end' },
         ],
-        rows: c.types.map((t) => [E(t.label), String(t.reactions.length), kN(t.Rzk), kN(t.RzEd), t.chosen ? E(t.chosen.summary) + (t.standard ? '' : ` (${E('hors standard')})`) : L.noStandardSolution, t.chosen ? etaCell(t.chosen.eta) : verdictCell('fail')]),
+        rows: c.types.map((t) => [E(t.label), String(t.reactions.length), kN(t.Rzk), kN(t.RzEd), t.chosen ? E(t.chosen.summary) + (t.standard ? (t.toAccept ? ` (${CALAGE_LABELS[inp.lang].stateAccept})` : '') : ` (${E('hors standard')})`) : L.noStandardSolution, t.chosen ? etaCell(t.chosen.eta) : verdictCell('fail')]),
       },
     ];
     if (c.slab) {
       const w = c.slab.worst;
+      // ce que dit le η du tableau (moyenne sous la Viewbox, ou aussi chaque appui)
+      if (c.slab.supports?.length) out.push({ t: 'para', text: STACK_LABELS[inp.lang].etaNote(!!c.slab.local, c.slab.local ? null : worstSupportLoad(c, inp.lang)), size: SIZE.small, color: GREY });
       out.push({
         t: 'para',
         text: E(`Dalle en charge répartie admissible ${N((c.slab.bearing * 1e6) / 9.81, 0)} kg/m² : ensemble de l’installation ${N((c.slab.global.q * 1e6) / 9.81, 0)} kg/m²${w ? ` ; zone la plus chargée ${w.id} : ${N((w.q * 1e6) / 9.81, 0)} kg/m² (η = ${N(w.eta)})` : ''}.`),
@@ -843,7 +852,7 @@ export function buildReport(inp: ReportInput): ReportOutput {
       if (t.chosen) {
         blocks.push({ t: 'para', text: `${L.chosenSolution} : ${E(t.chosen.title)} — ${E(t.chosen.summary)}${t.chosen.remarks.length ? ` (${t.chosen.remarks.map(E).join(' ; ')})` : ''}`, bold: true });
         if (t.chosen.records !== t.plate.records) for (const r of t.chosen.records) blocks.push(rec(r));
-        blocks.push({ t: 'eta', eta: t.chosen.eta, verdict: t.standard ? undefined : 'fail' });
+        blocks.push({ t: 'eta', eta: t.chosen.eta, verdict: t.standard ? (t.toAccept ? 'incomplete' : undefined) : 'fail' });
       } else blocks.push({ t: 'para', text: L.noStandardSolution, color: VERDICT_COLORS.fail });
       const others = t.solutions.filter((x) => x !== t.chosen);
       if (others.length)

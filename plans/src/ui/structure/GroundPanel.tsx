@@ -1623,8 +1623,11 @@ export function GroundPanel({ modules, source, storageKey, intro, hyp: hypProp, 
                     : `contact ${n(t.a1 / 10, 0)} × ${n(t.a2 / 10, 0)} cm`}
                 </span>
                 <div className="spacer" style={{ flex: 1 }} />
-                <span className={`badge ${t.standard ? 'ok' : 'orange'}`}>
-                  {t.chosen ? (t.standard || t.chosen.kind === 'custom' || t.chosen.kind === 'roadway' ? VERDICT_LABEL[verdictOf(t.chosen.eta)] : 'hors standard') : 'aucune solution'}
+                <span
+                  className={`badge ${t.standard && !t.toAccept ? 'ok' : 'orange'}`}
+                  title={t.toAccept ? `Charge locale sous une plaque η ${n(t.toAccept, 2)} : à faire accepter par l’exploitant, ou cocher « Contrôler aussi sous chaque plaque »` : undefined}
+                >
+                  {t.chosen ? (t.standard && t.toAccept ? 'à faire accepter' : t.standard || t.chosen.kind === 'custom' || t.chosen.kind === 'roadway' ? VERDICT_LABEL[verdictOf(t.chosen.eta)] : 'hors standard') : 'aucune solution'}
                 </span>
               </div>
               <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
