@@ -19,6 +19,7 @@ import { blockPlateKey, joistKey } from '../../src/structure/core/ground';
 import { groundSheetPages } from '../../src/structure/report/groundSheet';
 import { slabBudgetTable } from '../../src/structure/report/stackFigure';
 import { calageRemedies } from '../../src/structure/core/calageRemedies';
+import { calageVerdict } from '../../src/structure/report/build';
 import { platformVariants } from '../../src/structure/core/sleeperCompare';
 import { DEFAULT_HYP, calageInput } from '../../src/ui/structure/GroundPanel';
 import { LOADS, vbx } from './studyHelpers';
@@ -34,6 +35,8 @@ const base: StudyInputs = { modules: two, edgeItems: [], pointItems: [], library
 const hyp = { ...DEFAULT_HYP, bearingValue: 450, bearingUnit: 'kg/m²' as const, bearingMode: 'distributed' as const, slabLocal: false, middleFeet: true, liveGround: 0.49, publicMode: 'persons' as const, persons: 8 };
 const stock = { plates: [], commercial: [] };
 const estMods = two.map(placedToEstimate);
+/** texte d'une fiche rendue : balises retirées, lignes coupées par la mise en page recollées */
+const plain = (svg: string) => svg.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
 describe('appuis ajoutés : blocs calés sous le plancher, hors des vérins', () => {
   it('sélection : les blocs sous un pied restent des blocs de calage, ceux sous le plancher seul sont des appuis ajoutés', () => {
@@ -129,7 +132,51 @@ describe('descente de charges par appui (charge locale sous chaque plaque)', () 
     // information seulement : le taux de chaque appui reste celui de la dalle sous sa Viewbox
     expect(r.slab!.local).toBeUndefined();
     for (const c of r.checks) expect(c.etaGround).toBeCloseTo(c.zone!.eta, 9);
-    expect(r.warnings[0]).toMatch(/La charge locale sous chaque plaque \(descente de charges par appui\) n’est qu’une information : la plus forte B\d+, /);
+    // au-dessus de l'admissible : plus « une information » mais à faire accepter par l'exploitant (relecture du 10.12.2026)
+    expect(r.warnings[0]).toMatch(/Contrôle sous chaque plaque décoché : la charge locale \(descente de charges par appui\) dépasse la charge admissible sous \d+ appui\(s\) sur \d+, la plus forte B\d+, .* — à faire accepter par écrit par l’exploitant/);
+  });
+
+  // Relecture d'un ingénieur interne (10.12.2026, fiche de calage d'une dalle à 450 kg/m², 13 blocs sur plaques de
+  // roulage) : 11 blocs sur 13 au-dessus de l'admissible, tableau « pour information », statut « OK » sur la moyenne
+  // sous chaque Viewbox, et la réserve disait pourtant « chaque bloc est donc vérifié avec sa propre emprise ».
+  it('contrôle sous chaque plaque décoché, charge locale au-dessus : « à faire accepter », jamais « OK »', () => {
+    const r = computeCalage(inp);
+    const over = r.slab!.supports!.filter((l) => l.eta > 1);
+    expect(over.length).toBeGreaterThan(0);
+    expect(r.slab!.zones.every((z) => z.eta <= 1)).toBe(true);
+    expect(r.slab!.toAccept).toEqual(over.map((l) => l.id));
+    // le type porte le taux local à faire accepter ; il reste « standard » (la moyenne passe)
+    const acc = r.types.filter((t) => t.toAccept);
+    expect(acc.length).toBeGreaterThan(0);
+    expect(Math.max(...acc.map((t) => t.toAccept!))).toBeCloseTo(Math.max(...over.map((l) => l.eta)), 9);
+    expect(acc.every((t) => t.standard)).toBe(true);
+    // rapport : calage « incomplet », jamais « passe »
+    const v = calageVerdict(r);
+    expect(v.verdict).toBe('incomplete');
+    expect(v.toAccept).toBe(over.length);
+    // réserve des plaques de roulage : ce qui est vraiment vérifié sur une dalle
+    expect(r.warnings.some((w) => /Chaque bloc est donc vérifié/.test(w))).toBe(false);
+    expect(r.warnings.some((w) => /^Plaques de roulage et blocs de calage : la charge n’arrive à la dalle que par les \d+ bloc\(s\) ; .* Contrôle sous chaque plaque décoché : seule la moyenne sous chaque Viewbox est vérifiée/.test(w))).toBe(true);
+    // fiche : état « à faire accepter » et ce que dit le η, en français, anglais et allemand
+    const info = { project: 'P', source: 'S', date: 'd', assumptions: [] as Array<[string, string]> };
+    const page = (lang: 'fr' | 'en' | 'de') => plain(groundSheetPages({ result: r, modules: estMods, info, lang }).map((p) => renderToStaticMarkup(p)).join(''));
+    const fr = page('fr');
+    expect(fr).toMatch(/à faire accepter/);
+    expect(fr).toMatch(/η : dalle sous la Viewbox \(moyenne sur sa surface\), pas la charge sous chaque appui — contrôle sous chaque plaque décoché\. Charge locale la plus forte : B\d+, η [\d,]+/);
+    expect(page('en')).toMatch(/operator approval/);
+    expect(page('en')).toMatch(/η: slab under the Viewbox \(mean over its area\), not the load under each support/);
+    expect(page('de')).toMatch(/Freigabe Betreiber/);
+  });
+
+  it('contrôle sous chaque plaque coché : chaque bloc est un critère, le η du tableau des types le dit', () => {
+    const r = computeCalage({ ...inp, slabLocal: true });
+    expect(r.slab!.toAccept).toBeUndefined();
+    expect(r.types.some((t) => t.toAccept)).toBe(false);
+    expect(calageVerdict(r).verdict).toBe('fail');
+    expect(r.warnings.some((w) => /la charge n’arrive à la dalle que par les \d+ bloc\(s\) ; .* Chaque bloc est donc vérifié avec sa propre emprise \(descente de charges par appui\) ; la moyenne sous chaque Viewbox est vérifiée aussi\./.test(w))).toBe(true);
+    const fr = plain(groundSheetPages({ result: r, modules: estMods, info: { project: 'P', source: 'S', date: 'd', assumptions: [] } }).map((p) => renderToStaticMarkup(p)).join(''));
+    expect(fr).toMatch(/η : taux le plus élevé des appuis du type — dalle sous la Viewbox \(moyenne sur sa surface\) et charge locale sous la plaque de chaque appui/);
+    expect(fr).not.toMatch(/à faire accepter/);
   });
 
   it('critère exigé par l’exploitant : chaque plaque doit passer (taux, problème, fiche de calcul)', () => {
