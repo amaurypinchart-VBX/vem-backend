@@ -471,9 +471,11 @@ function ViewportContent({
               }
             }
             const p = toPaper(at.x, at.y);
-            const size = calage ? Math.max(4, Math.min(9, o.minSize / s / 3.2)) : Math.max(5, Math.min(40, o.minSize / s / 2.2));
+            // plan de repérage des murs : numéros discrets (les repères W1… priment)
+            const walls = !!vp.wallView;
+            const size = calage ? Math.max(4, Math.min(9, o.minSize / s / 3.2)) : walls ? Math.max(3.5, Math.min(7, o.minSize / s / 4)) : Math.max(5, Math.min(40, o.minSize / s / 2.2));
             return (
-              <text key={`n${o.key}`} data-dxf="VBX-NUMEROS" x={num(p.x)} y={num(p.y + size * 0.35)} fontSize={num(size)} textAnchor="middle" fontFamily={FONT_SERIF} fontWeight={700} fill="#1a021d">
+              <text key={`n${o.key}`} data-dxf="VBX-NUMEROS" x={num(p.x)} y={num(p.y + size * 0.35)} fontSize={num(size)} textAnchor="middle" fontFamily={FONT_SERIF} fontWeight={700} fill={walls ? '#a59aa7' : '#1a021d'}>
                 {o.label}
               </text>
             );

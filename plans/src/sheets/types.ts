@@ -150,6 +150,8 @@ export interface ViewportItem extends ItemBase {
     sectionMarks?: SectionMarkSpec[];
     /** niveaux des coupes horizontales des vues spéciales du jeu (élévations) */
     cutLevels?: CutLevelSpec[];
+    /** Viewbox dont on dessine le contour / le numéro même si elles ne sont pas dans la vue (plan de repérage des murs) */
+    outlineModules?: string[];
   };
   /** vue spéciale (absent = vue standard) */
   custom?: CustomViewportRef;
@@ -188,7 +190,28 @@ export interface ViewportItem extends ItemBase {
    * vue d'ensemble d'un plan d'assemblage de production : chaque pièce (nœud) avec son repère ; « Coter
    * automatiquement » pose aussi une bulle par repère visible dans la vue (une seule fois par planche)
    */
-  assembly?: { parts: Array<{ nodeId: string; mark: string }> };
+  /**
+   * `at` = points 3D de la pièce où la ligne d'attache peut partir (murs : les traits fusionnés ne disent plus la pièce) ;
+   * `inside` = bulle posée dans le dessin juste au-dessus de la pièce (entretoise dans sa travée) quand elle y tient
+   */
+  assembly?: { parts: Array<{ nodeId: string; mark: string; at?: Vec3[]; inside?: boolean }> };
+  /**
+   * vue d'un plan de fabrication de murs (`walls/sheets.ts`) : « Coter automatiquement » pose les chaînes des points
+   * `dimX` (en haut) et `dimY` (à droite) et les cotes hors tout (sauf plan de repérage) ; `marks` = repères W1, W2…
+   * posés sur le plan de repérage ; `common` = même échelle que les autres vues `common` de la planche (ossature et coupe)
+   */
+  wallView?: WallViewSpec;
+}
+
+export interface WallViewSpec {
+  /** type de mur (« W1 ») ; vide pour le plan de repérage */
+  mark: string;
+  kind: 'framing' | 'section' | 'boards' | 'plan';
+  dimX?: Vec3[];
+  dimY?: Vec3[];
+  common?: boolean;
+  /** repère de chaque mur (centre, en haut), et le côté où poser le texte (vers l'intérieur) */
+  marks?: Array<{ at: Vec3; text: string; dir?: Vec3 }>;
 }
 
 /** Perçage d'une pièce (monde, mm) : centre, axe unitaire, repère de la nomenclature et désignation (« A », « M8×1.25 »). */
@@ -227,7 +250,7 @@ export interface LabelItem extends ItemBase {
   text: string;
   style: 'bold' | 'normal';
   /** repère posé automatiquement (cadres textile « F1 », couches d'un détail) : remplacé quand on le repose */
-  auto?: 'frame' | 'layer' | 'hole' | 'balloon';
+  auto?: 'frame' | 'layer' | 'hole' | 'balloon' | 'wall';
   /** bulle (plan d'assemblage) : le texte dans un cercle centré sur `textPos` */
   balloon?: boolean;
 }
@@ -365,7 +388,7 @@ export interface Sheet {
    * planche générée : « frames » = détail des cadres textile (remplacée quand on les régénère), « production » = plan
    * de production (liste de débit, une planche par pièce ; numérotée PR.1, PR.2…)
    */
-  role?: 'frames' | 'production';
+  role?: 'frames' | 'production' | 'walls';
   /**
    * numéros des Viewbox avec lesquels la planche est dessinée (identifiant SketchUp → nom affiché, seulement ceux
    * renumérotés dans l'application) ; absent = numéros SketchUp. Ils diffèrent de ceux du modèle ⇒ « numéros à mettre

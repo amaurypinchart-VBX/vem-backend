@@ -17,6 +17,7 @@ import { textileFrameOf } from '../linework/subset';
 import { BALLOON_RING, assemblyBalloons } from './balloons';
 
 export function dimPurpose(vp: ViewportItem): DimPurpose {
+  if (vp.wallView) return 'wall';
   if (vp.partView) return 'part';
   if (vp.frameView) return 'object';
   if (vp.layerDims) return 'layers';
@@ -70,6 +71,19 @@ export function partBounds(vp: ViewportItem, bounds: Linework2D['boundsMm'], bas
 const inBounds = (b: Linework2D['boundsMm'], h: { x: number; y: number }) => h.x >= b.minX - 0.5 && h.x <= b.maxX + 0.5 && h.y >= b.minY - 0.5 && h.y <= b.maxY + 0.5;
 
 export function autoDimInput(vp: ViewportItem, lw: Linework2D, basis: ViewBasis, scene: LoadedScene): AutoDimInput {
+  if (vp.wallView) {
+    const w = vp.wallView;
+    return {
+      purpose: 'wall',
+      bounds: lw.boundsMm,
+      modules: [],
+      doors: [],
+      feet: [],
+      chainX: (w.dimX ?? []).map((p) => dot(basis.right, p)),
+      chainY: (w.dimY ?? []).map((p) => dot(basis.up, p)),
+      ...(w.kind === 'plan' ? { noTotals: true } : {}),
+    };
+  }
   if (vp.partView) {
     const bounds = partBounds(vp, lw.boundsMm, basis);
     const w = vp.partView.window;
@@ -253,6 +267,7 @@ export function autoDimensionViewport(vp: ViewportItem, lw: Linework2D, basis: V
     }));
   }
   if (vp.partView) labels = holeCallouts(vp, basis, input.bounds, fit, margins);
+  if (vp.wallView?.marks?.length) labels = wallMarks(vp, basis, fit);
   if (vp.assembly) labels = [...(labels ?? []), ...assemblyBalloons(vp, lw, basis, scene, fit, margins, balloonsTaken)];
   return { dims, scale: fit.scale, center: fit.center, ...(labels ? { labels } : {}) };
 }
@@ -291,6 +306,35 @@ function holeCallouts(
       auto: 'hole',
     });
   });
+  return out;
+}
+
+/**
+ * Repères des murs sur le plan de repérage (« W1 », « W3-M ») : texte gras à 6 mm du mur, du côté de l'intérieur
+ * (`dir` projeté), décalé s'il touche un repère déjà posé.
+ */
+function wallMarks(vp: ViewportItem, basis: ViewBasis, fit: { scale: number; center: [number, number] }): LabelItem[] {
+  const tr = viewportTransform(vp.rect, fit.scale, fit.center);
+  const out: LabelItem[] = [];
+  const taken: Array<{ x: number; y: number; w: number }> = [];
+  const size = 4.2;
+  for (const m of vp.wallView?.marks ?? []) {
+    const p = tr.toPaper(dot(basis.right, m.at), dot(basis.up, m.at));
+    // sens « vers l'intérieur » sur le papier (l'axe vertical du papier descend)
+    let dx = 0;
+    let dy = 0;
+    if (m.dir) {
+      const rx = dot(basis.right, m.dir);
+      const ry = -dot(basis.up, m.dir);
+      const l = Math.hypot(rx, ry);
+      if (l > 0.3) [dx, dy] = [rx / l, ry / l];
+    }
+    const width = m.text.length * size * 0.52;
+    let pos = { x: p.x + dx * 7 - (dx < -0.3 ? width : dx > 0.3 ? 0 : width / 2), y: p.y + dy * 7 + (dy > 0.3 ? size : dy < -0.3 ? 0 : size / 3) };
+    for (let i = 0; i < 8 && taken.some((q) => Math.abs(q.x - pos.x) < Math.max(q.w, width) && Math.abs(q.y - pos.y) < size * 1.1); i++) pos = { x: pos.x, y: pos.y + size * 1.2 };
+    taken.push({ ...pos, w: width });
+    out.push({ id: newId('l'), type: 'label', viewportId: vp.id, anchor3d: m.at, textPos: pos, text: m.text, style: 'bold', auto: 'wall' });
+  }
   return out;
 }
 

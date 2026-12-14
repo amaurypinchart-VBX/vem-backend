@@ -513,7 +513,7 @@ export class LineworkBank {
     const include = new Set(vp.request.subset.include);
     const overlays =
       basis && (vp.overlays?.moduleOutlines || vp.overlays?.moduleNumbers || vp.overlays?.statusColors || vp.overlays?.units?.length)
-        ? moduleOverlays(this.scene.frames.values(), new Set(this.scene.index.modules.filter((m) => include.has(m.nodeId)).map((m) => m.id)), basis)
+        ? moduleOverlays(this.scene.frames.values(), new Set([...this.scene.index.modules.filter((m) => include.has(m.nodeId)).map((m) => m.id), ...(vp.overlays?.outlineModules ?? [])]), basis)
         : undefined;
     const spec = vp.custom ? this.custom?.spec(vp.custom.viewId) : undefined;
     // repères de la peinture actuelle, sinon ceux d'avant tant que le recalcul n'est pas fini (couleurs retirées exclues)
@@ -716,7 +716,7 @@ export async function fitDrawingSet(
       for (const vp of own) if (vp.scale) vp.scale = common;
     }
     // plan de production : élévation et dessus d'une pièce à la même échelle
-    const part = own.filter((v) => v.partView?.common && v.scale);
+    const part = own.filter((v) => (v.partView?.common || v.wallView?.common) && v.scale);
     if (part.length > 1) {
       const common = Math.max(...part.map((v) => v.scale));
       for (const vp of part) vp.scale = common;
@@ -741,18 +741,18 @@ export function dimensionDrawingSet(set: DrawingSet, bank: LineworkBank, ids: st
     const moduleSheet = ready.length > 1 && ready.every(({ vp }) => !vp.frameView && vp.request.view.kind !== 'custom' && typeof vp.request.view.frame === 'object');
     const common = moduleSheet ? Math.max(...first.map((x) => x.r.scale)) : 0;
     // plan de production : élévation et dessus d'une pièce à la même échelle
-    const partGroup = first.filter((x) => x.vp.partView?.common);
+    const partGroup = first.filter((x) => x.vp.partView?.common || x.vp.wallView?.common);
     const partCommon = partGroup.length > 1 ? Math.max(...partGroup.map((x) => x.r.scale)) : 0;
     // plan d'assemblage : une bulle par repère et par planche (la vue recalculée à son échelle finale les pose)
     const taken = new Set<string>();
     for (const { vp, data, r } of first) {
-      const want = moduleSheet ? common : vp.partView?.common ? partCommon : 0;
+      const want = moduleSheet ? common : vp.partView?.common || vp.wallView?.common ? partCommon : 0;
       const res = (want && r.scale !== want) || vp.assembly ? autoDimensionViewport(vp, data.lw, data.basis, bank.scene, want || r.scale, taken) : r;
       vp.scale = res.scale;
       vp.center = res.center;
       sheet.items.push(...res.dims);
       if (res.labels) {
-        sheet.items = sheet.items.filter((i) => !(i.type === 'label' && (i.auto === 'layer' || i.auto === 'hole' || i.auto === 'balloon') && i.viewportId === vp.id));
+        sheet.items = sheet.items.filter((i) => !(i.type === 'label' && (i.auto === 'layer' || i.auto === 'hole' || i.auto === 'balloon' || i.auto === 'wall') && i.viewportId === vp.id));
         sheet.items.push(...res.labels);
       }
       count += res.dims.length;

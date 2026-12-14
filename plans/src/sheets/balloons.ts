@@ -2,7 +2,7 @@
 // planche), reliée par une ligne d'attache à un point d'une de ses arêtes vues, rangées autour du dessin au-delà des
 // cotes (côté le plus proche, écartées pour ne pas se toucher).
 import type { Vec3, ViewBasis } from '../core/views';
-import { dot, unprojectPoint } from '../core/views';
+import { dot, projectPoint, unprojectPoint } from '../core/views';
 import type { Linework2D } from '../linework/types';
 import type { LoadedScene } from '../scene/loadedScene';
 import type { LabelItem, RectMm, ViewportItem } from './types';
@@ -27,6 +27,24 @@ interface Seen {
   best: number;
   /** milieux des segments vus (dessin, ≤ 400) : la ligne d'attache part du plus proche de la bulle */
   pts: Array<[number, number]>;
+  /** profondeur des points (donnée par les ancres) ; sinon le centre du nœud */
+  depth?: number;
+  inside?: boolean;
+}
+
+/**
+ * Pièces d'une vue dont les points d'attache sont donnés (`assembly.parts[].at`) : premier exemplaire de chaque repère,
+ * ancre = point du milieu, la ligne d'attache part du point le plus proche du côté choisi.
+ */
+export function partsAnchored(vp: ViewportItem, basis: ViewBasis): Seen[] {
+  const byMark = new Map<string, Seen>();
+  for (const p of vp.assembly?.parts ?? []) {
+    if (!p.at?.length || byMark.has(p.mark)) continue;
+    const pr = p.at.map((q) => projectPoint(basis, q));
+    const mid = pr[Math.floor(pr.length / 2)];
+    byMark.set(p.mark, { mark: p.mark, nodeId: p.nodeId, length: 0, at: [mid.x, mid.y], best: 0, pts: pr.map((q) => [q.x, q.y]), depth: mid.depth, ...(p.inside ? { inside: true } : {}) });
+  }
+  return [...byMark.values()];
 }
 
 /** Pièces vues dans une vue : pour chaque repère, l'exemplaire le plus visible et le milieu de son plus long trait. */
@@ -91,9 +109,42 @@ export function assemblyBalloons(
   k = 1,
 ): LabelItem[] {
   if (!vp.assembly) return [];
-  const seen = partsSeen(vp, lw, scene).filter((s) => !taken.has(s.mark));
+  const anchored = vp.assembly.parts.some((p) => p.at?.length);
+  let seen = (anchored ? partsAnchored(vp, basis) : partsSeen(vp, lw, scene)).filter((s) => !taken.has(s.mark));
   if (!seen.length) return [];
   const tr = viewportTransform(vp.rect, fit.scale, fit.center);
+  const out: LabelItem[] = [];
+  // bulles dans le dessin, au-dessus de la pièce, si la pièce est assez large et que la place est libre
+  const insideAt: Array<{ x: number; y: number }> = [];
+  for (const s of seen.filter((x) => x.inside)) {
+    // tous les exemplaires du repère : le premier où la bulle tient
+    for (const part of vp.assembly.parts.filter((p) => p.mark === s.mark && p.at?.length)) {
+      const pr = part.at!.map((q) => projectPoint(basis, q));
+      const pp = pr.map((q) => tr.toPaper(q.x, q.y));
+      const xs = pp.map((q) => q.x);
+      const width = (Math.max(...xs) - Math.min(...xs)) / 0.7; // les ancres couvrent 70 % de la pièce
+      const m = pr[Math.floor(pr.length / 2)];
+      const mid = tr.toPaper(m.x, m.y);
+      const c = { x: mid.x, y: mid.y - BALLOON_R * k - 2.6 };
+      if (width < 2 * BALLOON_R * k + 2 || insideAt.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < 2 * BALLOON_R * k + 1)) continue;
+      insideAt.push(c);
+      taken.add(s.mark);
+      out.push({
+        id: newId('l'),
+        type: 'label',
+        viewportId: vp.id,
+        anchor3d: unprojectPoint(basis, m.x, m.y, m.depth) as Vec3,
+        textPos: c,
+        text: s.mark,
+        style: 'normal',
+        auto: 'balloon',
+        balloon: true,
+      });
+      break;
+    }
+  }
+  seen = seen.filter((s) => !taken.has(s.mark));
+  if (!seen.length) return out;
   const b = lw.boundsMm;
   const p0 = tr.toPaper(b.minX, b.maxY);
   const p1 = tr.toPaper(b.maxX, b.minY);
@@ -132,7 +183,6 @@ export function assemblyBalloons(
     s.at = at;
     return { s, p: tr.toPaper(at[0], at[1]), side };
   });
-  const out: LabelItem[] = [];
   const gap = 2 * r + 1.5;
   for (const side of ['top', 'bottom', 'left', 'right'] as Side[]) {
     const group = items.filter((i) => i.side === side);
@@ -152,7 +202,7 @@ export function assemblyBalloons(
     for (let i = pos.length - 2; i >= 0; i--) pos[i] = Math.min(pos[i], pos[i + 1] - gap);
     const fixed = side === 'top' ? R.y : side === 'bottom' ? R.y + R.h : side === 'left' ? R.x : R.x + R.w;
     group.forEach((g, i) => {
-      const depth = sceneDepth(scene, g.s.nodeId, basis);
+      const depth = g.s.depth ?? sceneDepth(scene, g.s.nodeId, basis);
       const anchor = unprojectPoint(basis, g.s.at[0], g.s.at[1], depth) as Vec3;
       taken.add(g.s.mark);
       out.push({

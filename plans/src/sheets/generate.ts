@@ -19,8 +19,10 @@ import { productionSheets } from '../production/sheets';
 import type { PartZone } from '../production/parts';
 import { zoneOfPart } from '../production/parts';
 import { TEXTILE_TAG } from '../core/customViews/tags';
+import type { WallType } from '../walls/group';
+import { wallSheets } from '../walls/sheets';
 
-export type SheetKind = 'cover' | 'fourViews' | 'longSides' | 'shortSides' | 'implantation' | 'assembly' | 'levels' | 'floorPlan' | 'perModule' | 'frames' | 'production';
+export type SheetKind = 'cover' | 'fourViews' | 'longSides' | 'shortSides' | 'implantation' | 'assembly' | 'levels' | 'floorPlan' | 'perModule' | 'frames' | 'walls' | 'production';
 
 export const SHEET_KIND_LABELS: Record<SheetKind, string> = {
   cover: 'Couverture (vues 3D, bandeau)',
@@ -33,6 +35,7 @@ export const SHEET_KIND_LABELS: Record<SheetKind, string> = {
   floorPlan: 'Vue du sol de chaque niveau (coupe à 1,20 m : plancher, murs, vitres, poteaux — passage des câbles)',
   perModule: 'Une planche par Viewbox (3D, dessus, avant, arrière, gauche, droite)',
   frames: 'Cadres textile : nomenclature (un repère F1, F2… par cadre) + chaque taille de cadre cotée',
+  walls: 'Plans de fabrication des murs à ossature (en anglais) : plan de repérage W1, W2…, quantités totales, une planche cotée par type de mur identique (ossature, coupe, parements, liste de débit)',
   production: 'Plans de production (en anglais) : liste de débit, plans d’assemblage (box, plancher, toit : bulles + nomenclature), une planche cotée par pièce (longueur, coupes, perçages, taraudages)',
 };
 
@@ -53,6 +56,8 @@ export interface GenerateOptions {
   frameLang?: FrameLang;
   /** cadres textile masqués sur toutes les vues (sauf leurs planches de détail) */
   hideFrames?: boolean;
+  /** types de murs à ossature (walls/measure) : plans de fabrication des murs (série WA), avant les plans de production */
+  walls?: { types: WallType[]; moduleLabels?: Record<string, string> };
   /** pièces d'une Viewbox (production/measure + groupParts) : plans de production à la fin du jeu */
   production?: { types: PartType[]; moduleLabel: string; typeLabel: string; moduleId?: string };
 }
@@ -317,6 +322,14 @@ export function generateDrawingSet(opts: GenerateOptions, ctx: GenerateContext):
     sheets.splice(firstUnit < 0 ? sheets.length : firstUnit, 0, ...fs);
   }
 
+  // murs à ossature : repérage, quantités, une planche par type (série WA)
+  if (opts.kinds.includes('walls') && opts.walls?.types.length) {
+    const wa = wallSheets(opts.walls.types, { paper: opts.paper, modelKey: ctx.modelKey, style: { ...opts.style, colorByCategory: false }, moduleLabels: opts.walls.moduleLabels, moduleIds: index.modules.map((m) => m.id) });
+    sheets.push(...wa.sheets);
+    captures.push(...wa.captures);
+    dimensioned.push(...wa.dimensioned);
+  }
+
   // plans de production : liste de débit + une planche par pièce, à la fin du jeu (série PR)
   if (opts.kinds.includes('production') && opts.production?.types.length) {
     const pr = productionFor(index, opts.production, { paper: opts.paper, modelKey: ctx.modelKey, style: opts.style });
@@ -383,9 +396,14 @@ function partZones(index: SceneIndex, mod: SceneIndex['modules'][number], types:
 export function renumber(sheets: Sheet[]): void {
   const next = new Map<number, number>();
   let production = 0;
+  let walls = 0;
   for (const s of sheets) {
     if (s.role === 'production') {
       s.number = `PR.${++production}`;
+      continue;
+    }
+    if (s.role === 'walls') {
+      s.number = `WA.${++walls}`;
       continue;
     }
     const u = s.unit ?? 0;
