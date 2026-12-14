@@ -28,6 +28,9 @@ import { measureParts } from '../../production/measure';
 import { noSheet } from '../../production/sheets';
 import type { HoleSpecs } from '../../production/holeSpecs';
 import { applyHoleSpecs, cleanHoleSpecs } from '../../production/holeSpecs';
+import type { WallType } from '../../walls/group';
+import { groupWalls } from '../../walls/group';
+import { measureWalls } from '../../walls/measure';
 import { HoleSpecsDialog } from './HoleSpecsDialog';
 import type { LegendEntry } from '../../sheets/SheetSvg';
 import { useEditor } from '../../sheets/store';
@@ -340,7 +343,7 @@ export function SheetsPage({ scene, provider, onNeedScene, sceneLoading, fronts,
               const fresh = await vem.project(PROJECT_ID).catch(() => project);
               const who = me ?? (await vem.me().catch(() => null));
               const { set, captures, dimensioned } = generateDrawingSet(
-                { ...opts, style: { ...DEFAULT_LINE_STYLE, facadeMarks: opts.facadeMarks, glassTransparent: !opts.opaqueGlass }, topColors: opts.topColors, frames: opts.frames, hideFrames: opts.hideFrames, production: opts.production },
+                { ...opts, style: { ...DEFAULT_LINE_STYLE, facadeMarks: opts.facadeMarks, glassTransparent: !opts.opaqueGlass }, topColors: opts.topColors, frames: opts.frames, hideFrames: opts.hideFrames, production: opts.production, walls: opts.walls },
                 { index: scene.index, projectId: PROJECT_ID, modelVersionId: model?.id ?? null, modelKey: scene.modelKey, titleBlock: titleBlockFromProject(fresh, who) },
               );
               // numéros changés dans la Vue 3D : titres, nomenclatures et plans du jeu avec ces numéros, planches « une
@@ -521,6 +524,7 @@ function Wizard({
     hideFrames: boolean;
     exterior?: ExteriorChoice;
     production?: { types: PartType[]; moduleLabel: string; typeLabel: string; moduleId?: string };
+    walls?: { types: WallType[]; moduleLabels?: Record<string, string> };
   }) => void;
 }) {
   const mods = [...scene.index.modules].sort((a, b) => compareLabels(labelOf(moduleLabels, a.id), labelOf(moduleLabels, b.id)));
@@ -572,6 +576,21 @@ function Wizard({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kinds, prodModule, scene]);
+  // murs à ossature (montants dessinés) : mesurés quand la case est cochée, regroupés par type identique pour les
+  // Viewbox choisies (un mur sans Viewbox proche est toujours pris)
+  const wantWalls = kinds.has('walls');
+  const allWalls = useMemo(() => {
+    if (!wantWalls || scene.light) return null;
+    try {
+      return measureWalls(scene).walls;
+    } catch {
+      return [];
+    }
+  }, [wantWalls, scene]);
+  const walls = useMemo(
+    () => (allWalls ? { types: groupWalls(allWalls.filter((w) => !w.moduleId || modules.has(w.moduleId))), moduleLabels } : undefined),
+    [allWalls, modules, moduleLabels],
+  );
   const toggle = <T,>(set: Set<T>, v: T) => {
     const n = new Set(set);
     if (n.has(v)) n.delete(v);
@@ -583,11 +602,11 @@ function Wizard({
   const nSheets = useMemo(
     () =>
       generateDrawingSet(
-        { modules: [...modules], units, kinds: [...kinds], paper, style: DEFAULT_LINE_STYLE, title: '', frames, production },
+        { modules: [...modules], units, kinds: [...kinds], paper, style: DEFAULT_LINE_STYLE, title: '', frames, production, walls },
         { index: scene.index, projectId: '', modelVersionId: null, modelKey: '', titleBlock: emptyTitleBlock() },
       ).set.sheets.length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [modules, kinds, paper, split, unitNames, scene, frames, production],
+    [modules, kinds, paper, split, unitNames, scene, frames, production, walls],
   );
   return (
     <div className="card">
@@ -657,6 +676,20 @@ function Wizard({
                         🔩 Trous et taraudages…{holeChoices ? ` (${holeChoices} choix)` : ''}
                       </button>
                     )}
+                  </span>
+                )}
+                {k === 'walls' && kinds.has('walls') && (
+                  <span className="hint" data-testid="wizard-walls">
+                    {' '}
+                    —{' '}
+                    {scene.light
+                      ? 'charge le modèle 3D pour lire les murs'
+                      : walls?.types.length
+                        ? `${walls.types.reduce((a, t) => a + t.instances.length, 0)} mur(s) → ${walls.types.length} type(s) identique(s) : une planche par type (${walls.types
+                            .slice(0, 6)
+                            .map((t) => `${t.mark} ×${t.instances.length}`)
+                            .join(', ')}${walls.types.length > 6 ? '…' : ''})`
+                        : 'aucun mur à ossature (montants) trouvé dans le modèle'}
                   </span>
                 )}
                 {k === 'frames' && (
@@ -799,6 +832,7 @@ function Wizard({
                 hideFrames,
                 exterior: exteriorChoice,
                 production: production && { ...production, types: applyHoleSpecs(production.types, holeSpecs) },
+                walls,
               })
             }
           >

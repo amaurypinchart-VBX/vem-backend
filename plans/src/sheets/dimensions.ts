@@ -168,7 +168,7 @@ export function boxesOverlap(a: RectMm, b: RectMm, margin = 0): boolean {
 // ─── cotation automatique ───
 
 /** élévation, plan, implantation des pieds, objet seul (cadre textile : largeur × hauteur hors tout) */
-export type DimPurpose = 'elevation' | 'plan' | 'implantation' | 'object' | 'layers' | 'part';
+export type DimPurpose = 'elevation' | 'plan' | 'implantation' | 'object' | 'layers' | 'part' | 'wall';
 
 /** Un cadre textile n'est coté dans une direction que s'il y mesure plus que ça (vu de face, pas sur la tranche). */
 export const FRAME_DIM_MIN = 150;
@@ -200,6 +200,11 @@ export interface AutoDimInput {
   holes?: Array<{ x: number; y: number }>;
   /** détail d'un bout de profil : x du bout (les perçages sont cotés en chaîne depuis lui, pas de longueur totale) */
   endX?: number;
+  /** plan de fabrication d'un mur : positions à coter en chaîne en haut (x) et à droite (y), mm modèle */
+  chainX?: number[];
+  chainY?: number[];
+  /** pas de cotes hors tout (plan de repérage des murs) */
+  noTotals?: boolean;
 }
 
 export interface AutoDim {
@@ -277,6 +282,20 @@ export function planDimensions(inp: AutoDimInput, tol = 5): AutoDim[] {
       const ys = uniqueSorted([minY, ...hs.map((h) => h.y), maxY], 0.5);
       if (ys.length > 2) add('v', 'right', ys);
     }
+    add('h', 'bottom', [minX, maxX]);
+    add('v', 'left', [minY, maxY]);
+    return out;
+  }
+
+  if (inp.purpose === 'wall') {
+    // mur à ossature : montants en chaîne (haut), niveaux / couches en chaîne (droite), longueur et hauteur (bas, gauche)
+    if (inp.noTotals) return out;
+    // un point à quelques mm du bord (latte qui dépasse d'1 mm, joint entre panneaux) ne fait pas une cote « 1 mm »
+    const near = 6;
+    const xs = uniqueSorted([minX, ...(inp.chainX ?? []).filter((x) => x > minX + near && x < maxX - near), maxX], near);
+    if (xs.length > 2) add('h', 'top', xs);
+    const ys = uniqueSorted([minY, ...(inp.chainY ?? []).filter((y) => y > minY + near && y < maxY - near), maxY], near);
+    if (ys.length > 2) add('v', 'right', ys);
     add('h', 'bottom', [minX, maxX]);
     add('v', 'left', [minY, maxY]);
     return out;
