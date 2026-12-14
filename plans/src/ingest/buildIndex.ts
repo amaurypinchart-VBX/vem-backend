@@ -63,6 +63,14 @@ interface Rec {
 
 const EXCESSIVE_ITEM_TRIANGLES = 150_000;
 const EXCESSIVE_TOTAL_TRIANGLES = 3_000_000;
+/** Viewbox reconnue à ses dimensions : au moins cette hauteur (un plancher seul de 5,9 × 2,5 m n'est pas une box). */
+export const DIM_MODULE_MIN_HEIGHT = 2000;
+/** Un objet libre est « dans » une Viewbox quand sa boîte tient dans celle de la box agrandie de cette marge. */
+export const SPLIT_MARGIN = 300;
+/** Un groupe libre « entre » dans une Viewbox quand il la recouvre d'au moins cette longueur dans les deux sens en plan. */
+export const SPLIT_OVERLAP = 100;
+/** Catégories d'objets qui restent d'une pièce même s'ils touchent plusieurs Viewbox (étude structure, escaliers…). */
+const KEEP_WHOLE = ['STRUCTURE', 'ESCALIER', 'TERRASSE', 'GARDE-CORPS', 'PIED', 'VIEWBOX', 'FRAME', 'CALAGE'];
 
 function toBBox(b: Box3): BBox | null {
   if (b.isEmpty()) return null;
@@ -423,7 +431,7 @@ export function buildIndex(input: BuildIndexInput): BuildIndexResult {
       for (const r of list) {
         if (r.context || r.kind !== 'group') continue;
         const fd = frameDims(r.obj, leavesOf(r));
-        if (fd && nearestSize(fd.plan[0], fd.plan[1], sizes, tol).check.ok) {
+        if (fd && fd.height >= DIM_MODULE_MIN_HEIGHT && nearestSize(fd.plan[0], fd.plan[1], sizes, tol).check.ok) {
           moduleRecs.push(r);
           continue;
         }
@@ -572,12 +580,41 @@ export function buildIndex(input: BuildIndexInput): BuildIndexResult {
   }
   const containsModule = (r: Rec): boolean => r.moduleId !== null || r.children.some(containsModule);
   const freeRoots: Rec[] = [];
-  const collectFree = (list: Rec[]) => {
+  // Un groupe libre dessiné pour plusieurs Viewbox à la fois (ENVELOPPE, CLOISONS, FACADE… de toute l'installation) est
+  // ouvert : chacun de ses sous-groupes est rattaché à la box où il se trouve, au lieu que tout le groupe aille à la box
+  // qui contient son centre (Bern 14.12.2026 : une box montrait tous les murs du bâtiment, les 21 autres aucun).
+  // Ouvert seulement s'il entre vraiment dans au moins deux box (un escalier ou un décor posé à côté reste entier) ;
+  // jamais pour un objet qui doit rester d'une pièce (structure, escalier, terrasse, garde-corps, cadre textile) ni COMMUN_.
+  const inBox = moduleRecs.map((m) => m.box.clone().expandByScalar(SPLIT_MARGIN));
+  const fitsOneBox = (r: Rec) => inBox.some((b) => b.containsBox(r.box));
+  const moduleLong = Math.max(0, ...moduleRecs.map((m) => {
+    const s = m.box.getSize(new Vector3());
+    return Math.max(s.x, s.z);
+  }));
+  const overlapsBox = (r: Rec, m: Rec) =>
+    Math.min(r.box.max.x, m.box.max.x) - Math.max(r.box.min.x, m.box.min.x) >= SPLIT_OVERLAP &&
+    Math.min(r.box.max.z, m.box.max.z) - Math.max(r.box.min.z, m.box.min.z) >= SPLIT_OVERLAP &&
+    Math.min(r.box.max.y, m.box.max.y) - Math.max(r.box.min.y, m.box.min.y) > 0;
+  const spansBoxes = (r: Rec): boolean => {
+    if (moduleRecs.length < 2 || r.box.isEmpty() || fitsOneBox(r)) return false;
+    if (r.textileFrame || (r.category && KEEP_WHOLE.some((k) => r.category === k || r.category!.startsWith(k + '-')))) return false;
+    if (!r.children.some((c) => c.kind === 'group' && !c.context && !c.box.isEmpty())) return false;
+    if (candidates(r).some((n) => isCommonName(n, rules))) return false;
+    let n = 0;
+    for (const m of moduleRecs) if (overlapsBox(r, m) && ++n >= 2) return true;
+    return false;
+  };
+  const splitRoots = new Set<Rec>();
+  const collectFree = (list: Rec[], split = false) => {
     for (const r of list) {
       if (r.context || r.moduleId) continue;
       if (containsModule(r)) collectFree(r.children);
       else if (r.box.isEmpty() && r.children.length === 0) continue;
-      else freeRoots.push(r);
+      else if (spansBoxes(r)) collectFree(r.children, true);
+      else {
+        freeRoots.push(r);
+        if (split) splitRoots.add(r);
+      }
     }
   };
   collectFree(top);
@@ -592,7 +629,10 @@ export function buildIndex(input: BuildIndexInput): BuildIndexResult {
       continue;
     }
     const center = r.box.getCenter(new Vector3());
-    const hits = r.box.isEmpty() ? [] : expanded.filter((e) => e.box.containsPoint(center));
+    // morceau d'un groupe ouvert plus long qu'une Viewbox et dans aucune (sol du couloir sur 35 m) : commun
+    const size = r.box.getSize(new Vector3());
+    const tooLong = splitRoots.has(r) && !r.box.isEmpty() && !fitsOneBox(r) && Math.max(size.x, size.z) > moduleLong + SPLIT_MARGIN;
+    const hits = r.box.isEmpty() || tooLong ? [] : expanded.filter((e) => e.box.containsPoint(center));
     if (hits.length) {
       const vol = (b: Box3) => {
         const s = b.getSize(new Vector3());
@@ -604,7 +644,8 @@ export function buildIndex(input: BuildIndexInput): BuildIndexResult {
     }
     assignSubtree(r, { moduleId: null, how: 'common', level: lv });
     commonIds.push(r.id);
-    if (r.category && rules.accessoryKeys.has(r.category)) orphans.push(r);
+    // (un morceau d'un groupe ouvert, ex. le bardage extérieur, n'est pas un accessoire égaré)
+    if (r.category && rules.accessoryKeys.has(r.category) && !splitRoots.has(r)) orphans.push(r);
   }
 
   // ─── 10. Rôles, articles (items = plus haut nœud classé), non classés ───
