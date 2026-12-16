@@ -787,6 +787,59 @@ class MainSmokeTest < Minitest::Test
     assert PREP.marked_box?(a, single)
   end
 
+  # ─── 1.6.1 : box sans nom à côté de Viewbox nommées dans un même groupe (Bern 16.12.2026) ───
+  # « BERN_COMPLET » ⊃ « STRUCTURE » ⊃ VBX-01, VBX-02 (nommées) + « VB01 », « VB21 » (corps sans nom, tournés de 90°)
+  # + un plancher seul 5 900 × 2 500 ; « ENVELOPPE » (classée) contient un objet de taille Viewbox : on ne cherche pas
+  # dans les autres objets de l'ensemble.
+  def test_unnamed_boxes_beside_named_ones
+    body = S::ComponentDefinition.new('BERN_V4_body_2500', [box(0, 0, 0, 5908, 2503, 3296)])
+    full = S::ComponentDefinition.new('BERN_V4_source_full', [box(0, 0, 0, 5908, 2503, 3296)])
+    slab = S::ComponentDefinition.new('Plancher seul', [box(0, 0, 0, 5900, 2500, 200)], group: true)
+    wall = S::ComponentDefinition.new('Mur haut', [box(0, 0, 0, 5900, 2500, 2900)], group: true)
+    struct = S::ComponentDefinition.new('Groupe structure', [], group: true)
+    turn = ->(x, y) { Geom::Transformation.new([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, x / IN, y / IN, 0, 1]) } # 90° autour de Z
+    struct.entities << S::Group.new(body, t(0, 0, 0), name: 'VBX-01')
+    struct.entities << S::Group.new(body, t(0, 2503, 0), name: 'VBX-02')
+    right = S::Group.new(full, turn.call(8411, 0), name: 'VB01') # x 5 908 → 8 411
+    left = S::Group.new(full, turn.call(0, 0), name: 'VB21') # x −2 503 → 0
+    struct.entities << right << left
+    struct.entities << S::Group.new(slab, t(0, 6000, 0), name: 'Planchers')
+    env = S::ComponentDefinition.new('Groupe enveloppe', [], group: true)
+    env.entities << S::Group.new(wall, t(20_000, 0, 0), name: 'Doublage')
+    whole = S::ComponentDefinition.new('Groupe1029', [], group: true)
+    whole.entities << S::Group.new(struct, t(0, 0, 0), name: 'STRUCTURE')
+    envelope = S::Group.new(env, t(0, 0, 0), name: 'ENVELOPPE')
+    envelope.set_attribute('viewbox', 'userCategory', 'ENVELOPPE') # catégorie choisie à la main, comme à Berne
+    whole.entities << envelope
+    top = S::Group.new(whole, t(0, 0, 0), name: 'BERN_COMPLET')
+    model = S::Model.new([top], [body, full, slab, wall, struct, env, whole])
+    Sketchup.active_model = model
+
+    a = PREP.analyze(model)
+    assert_equal %w[VBX-01 VBX-02], a.named.map(&:name).sort
+    assert_equal %w[VB01 VB21], a.candidates.map(&:name).sort # le plancher seul et le doublage n'en sont pas
+    assert_equal 'ensemble', a.how[right]
+    asm = a.assemblies.first
+    assert_equal 4, asm.modules.size
+    assert_equal %w[ENVELOPPE Planchers], asm.items.map(&:name).sort
+    assert_in_delta 5908.0, PREP.mm(PREP.world_bounds(a, right).min.x), 0.5
+
+    # préparation : numérotées à la suite, par X puis Y (VB21 à gauche d'abord) — comme VEM pour un ancien export
+    PREP.prepare(model, a)
+    assert_equal %w[VBX-04 VBX-03], [right.name, left.name]
+    a = PREP.analyze(model)
+    assert_equal %w[VBX-01 VBX-02 VBX-03 VBX-04], (a.named + a.candidates).map(&:name).sort
+    Dir.mktmpdir do |dir|
+      _c, manifest = PREP.export_zip(model, a, File.join(dir, 'bern.zip'), 'bern')
+      mods = manifest['modules'].to_h { |m| [m['id'], m] }
+      assert_equal %w[VBX-01 VBX-02 VBX-03 VBX-04], mods.keys.sort
+      assert_equal 'BERN_V4_source_full', mods['VBX-04']['definition']
+      assert_in_delta 5908.0, mods['VBX-04']['bboxWorld']['min'][0], 0.5
+      assert_equal %w[VBX-01 VBX-02 VBX-03 VBX-04], manifest['assemblies'].first['modules'].sort
+      refute(manifest['common'].any? { |x| x['definition'] == 'BERN_V4_source_full' })
+    end
+  end
+
   # ─── 1.5.1 : « Retirer les catégories » ───
   def test_clear_categories
     model, d = build_model

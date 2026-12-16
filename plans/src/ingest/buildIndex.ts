@@ -454,6 +454,97 @@ export function buildIndex(input: BuildIndexInput): BuildIndexResult {
       });
     }
   }
+  // ─── 6 bis. Viewbox sans nom à côté de Viewbox nommées ───
+  // Bern 16.12.2026 : 14 box nommées VBX-01…14 et 8 autres (VB01…VB06, VB21, VB22) dans le même groupe SketchUp, sans
+  // nom VBX-xx — l'extension (≤ 1.6.0) ne numérotait dans un ensemble que les Viewbox nommées ou marquées : les 8 box
+  // arrivaient comme objets communs et aucune étude (thermique, structure, loading) ne les voyait.
+  // Un groupe hors de toute Viewbox, sans catégorie (ou marqué VIEWBOX), de taille Viewbox et d'au moins 2 m de haut,
+  // qui ne recouvre pas une Viewbox déjà trouvée, en est une : numérotée à la suite (numéros libres, triées par niveau
+  // puis X puis Y de SketchUp, comme le fait l'extension en numérotant).
+  const byDimensions = new Set<Rec>(detectedBy === 'dimensions' ? moduleRecs : []);
+  if (detectedBy === 'name' && moduleRecs.length && sizes.length) {
+    const leavesOf = (r: Rec) => descendants(r, (d) => !d.context).filter((d) => d.kind === 'mesh').map((d) => d.obj);
+    // tri rapide sur la boîte monde avant de mesurer dans le repère de l'objet : un rectangle L × l tourné en plan
+    // a une boîte dont chaque côté est entre l et √(L² + l²)
+    const maxDiag = Math.max(...sizes.map((z) => Math.hypot(z.long, z.short))) + tol;
+    const minShort = Math.min(...sizes.map((z) => z.short)) - tol;
+    const roughSize = (r: Rec) => {
+      if (r.box.isEmpty()) return false;
+      const s = r.box.getSize(new Vector3());
+      return s.y >= DIM_MODULE_MIN_HEIGHT && Math.min(s.x, s.z) >= minShort && Math.max(s.x, s.z) <= maxDiag;
+    };
+    const planOverlap = (a: Box3, b: Box3) =>
+      Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > 0
+        ? Math.max(0, Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x)) * Math.max(0, Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z))
+        : 0;
+    const extra: Rec[] = [];
+    // posée sur (ou dans) une Viewbox déjà trouvée : une copie, pas une box de plus
+    const doubles = (r: Rec) => {
+      const own = (r.box.max.x - r.box.min.x) * (r.box.max.z - r.box.min.z);
+      return [...moduleRecs, ...extra].some((m) => planOverlap(r.box, m.box) > 0.5 * Math.min(own, (m.box.max.x - m.box.min.x) * (m.box.max.z - m.box.min.z)));
+    };
+    const scanExtra = (list: Rec[], depth: number) => {
+      for (const r of list) {
+        if (r.context || r.inModule || r.kind !== 'group') continue;
+        if (!r.assembly) {
+          // objet classé (mobilier, enveloppe, terrasse…), cadre textile ou COMMUN_ : ni une box, ni à ouvrir
+          if ((r.category && r.category !== 'VIEWBOX') || r.textileFrame || candidates(r).some((n) => isCommonName(n, rules))) continue;
+          if (roughSize(r)) {
+            const fd = frameDims(r.obj, leavesOf(r));
+            if (fd && fd.height >= DIM_MODULE_MIN_HEIGHT && nearestSize(fd.plan[0], fd.plan[1], sizes, tol).check.ok && !doubles(r)) {
+              extra.push(r);
+              continue;
+            }
+          }
+        }
+        if (depth < 6) scanExtra(r.children, depth + 1);
+      }
+    };
+    scanExtra(top, 0);
+    if (extra.length) {
+      const all = [...moduleRecs, ...extra];
+      const lv = groupLevels(all.map((m) => m.box.min.y));
+      const levelOfRec = new Map(all.map((m, i) => [m, lv[i]]));
+      // repère SketchUp : X = x, Y = −z (Z en haut) ; arrondi au cm pour que deux box alignées se trient par Y
+      const key = (m: Rec) => [levelOfRec.get(m)!, Math.round(m.box.min.x / 10), Math.round(-m.box.max.z / 10)];
+      extra.sort((a, b) => {
+        const ka = key(a);
+        const kb = key(b);
+        return ka[0] - kb[0] || ka[1] - kb[1] || ka[2] - kb[2];
+      });
+      // numéros pris : Viewbox nommées du .dae et du manifest (une box du manifest absente du .dae garde le sien)
+      const used = new Set([...moduleRecs.map((m) => m.moduleId ?? ''), ...manifestModules.keys()].map((id) => Number(/(\d+)/.exec(id)?.[1] ?? 0)));
+      let n = 0;
+      for (const r of extra) {
+        do n++;
+        while (used.has(n));
+        r.moduleId = 'VBX-' + String(n).padStart(2, '0');
+        r.inModule = r;
+        for (const d of descendants(r)) d.inModule = r;
+        moduleRecs.push(r);
+        byDimensions.add(r);
+        // ce qu'elle contient sans catégorie en fait partie (comme une Viewbox marquée « C'est une Viewbox », extension
+        // 1.5.1) : à Berne, ses UPN, raccords, EPDM… sont classés « Viewbox » à la main dans les 14 box nommées, pas
+        // dans le composant des 8 autres — l'étude structure les aurait demandés un par un
+        for (const d of descendants(r)) {
+          if (d.context || d.category) continue;
+          d.category = 'VIEWBOX';
+          d.source = 'inherited';
+        }
+      }
+      markAssemblies();
+      const names = extra.map((r) => r.sourceName || r.name).filter((s) => s && !/^VBXE-\d+$/.test(s));
+      const ids = extra.length === 1 ? extra[0].moduleId : `${extra[0].moduleId} à ${extra[extra.length - 1].moduleId}`;
+      warnings.push({
+        code: 'MODULES_BY_DIMENSIONS',
+        severity: 'warning',
+        message:
+          `${extra.length} Viewbox sans nom VBX-xx${names.length ? ` (${names.slice(0, 8).join(', ')}${names.length > 8 ? '…' : ''})` : ''} reconnue(s) à leurs dimensions (${sizesText} mm, au moins ${fmt(DIM_MODULE_MIN_HEIGHT)} mm de haut) et numérotée(s) ${ids} dans VEM. ` +
+          `Pour garder ces numéros, réexporte avec l'extension SketchUp Viewbox 1.6.1 ou plus récente (elle les numérote de la même façon), ou donne-leur ces noms dans SketchUp.`,
+        nodeIds: extra.map((r) => r.id),
+      });
+    }
+  }
   // Viewbox reconnues à leurs dimensions : leurs conteneurs aussi sont des ensembles (pas classés)
   if (detectedBy === 'dimensions') markAssemblies();
   // Géométrie brute directement dans la définition d'un module (sans nom) = sa structure.
@@ -495,7 +586,8 @@ export function buildIndex(input: BuildIndexInput): BuildIndexResult {
     const info: ModuleInfo = {
       id: m.moduleId!,
       nodeId: m.id,
-      name: m.name || m.defName,
+      // box reconnue à ses dimensions : son nom d'origine dans SketchUp (« VB06 »), pas le nom technique d'export
+      name: (byDimensions.has(m) && m.sourceName) || m.name || m.defName,
       level: 0,
       planDimsMm: [Math.round(fd.plan[0] * 10) / 10, Math.round(fd.plan[1] * 10) / 10],
       heightMm: Math.round(fd.height * 10) / 10,
@@ -503,7 +595,7 @@ export function buildIndex(input: BuildIndexInput): BuildIndexResult {
       dimsOk: check.ok,
       bboxMm: toBBox(m.box) ?? [0, 0, 0, 0, 0, 0],
       itemIds: [],
-      detectedBy,
+      detectedBy: byDimensions.has(m) ? 'dimensions' : 'name',
     };
     if (mm?.type) info.type = mm.type;
     // désignation (« Escalier intérieur ») et ensemble de la Viewbox (extension ≥ 1.5.0)
@@ -513,6 +605,16 @@ export function buildIndex(input: BuildIndexInput): BuildIndexResult {
     }
     const asm = typeof mm?.assembly === 'string' ? assemblyByExport.get(mm.assembly) : undefined;
     if (asm) info.assembly = (typeof asm.label === 'string' && asm.label.trim()) || asm.name || mm!.assembly!;
+    else if (!mm) {
+      // box sans entrée « module » du manifest : l'ensemble SketchUp qui la contient, s'il en est un
+      for (let p = m.parent; p; p = p.parent) {
+        const x = p.name ? assemblyByKey.get(daeNameKey(p.name)) : undefined;
+        if (!x) continue;
+        const a = (typeof x.label === 'string' && x.label.trim()) || (typeof x.name === 'string' && x.name) || '';
+        if (a) info.assembly = a;
+        break;
+      }
+    }
     const sp = cleanStructParams(mm?.structParams);
     if (sp) info.structParams = sp;
     if (mm?.structSource === 'template' || mm?.structSource === 'drawn') info.structSource = mm.structSource;

@@ -20,6 +20,8 @@
 #   choisies à la main, sur tout le modèle ou sur la sélection et ce qu'elle contient.
 # Extensions › Viewbox › Importer les capots de l'étude thermique… (1.6.0) : dessine les capots PIR décidés par
 #   l'étude thermique de VEM (C1, C2…, une balise par code) à leur place dans le modèle (thermal_caps.rb).
+# 1.6.1 : dans un groupe qui contient des Viewbox nommées VBX-xx, les box sans nom posées à côté d'elles (taille
+#   Viewbox, sans catégorie, au moins 2 m de haut) sont aussi des Viewbox, numérotées à la suite à la préparation.
 #
 # Pourquoi un manifest : l'export COLLADA (.dae) perd les balises (tags) et SketchUp y réécrit les noms
 # (espaces, "#", ":"…). Pendant l'export, chaque objet reçoit un nom technique unique ("VBXE-12"), noté
@@ -37,7 +39,7 @@ require File.join(__dir__, 'core')
 
 module Viewbox
   module Prep
-    VERSION = '1.6.0'.freeze
+    VERSION = '1.6.1'.freeze
     DICT = 'viewbox'.freeze
     C = Core
     # Source de la catégorie d'un objet sans catégorie dans une Viewbox marquée « C'est une Viewbox » : il en fait partie.
@@ -244,7 +246,29 @@ module Viewbox
       return nil unless marked || holds_viewbox?(definition_of(e))
       inner = inner_viewbox(e, parent_tr, marked)
       explicit = inner.any? { |c, _t, _p| viewbox_entity?(c) }
-      explicit || (marked && inner.size >= 2) ? inner : nil
+      return (marked && inner.size >= 2 ? inner : nil) unless explicit
+      marked ? inner : inner + sibling_bodies(e, parent_tr, inner)
+    end
+
+    # Corps de Viewbox sans nom posés à côté des Viewbox nommées / marquées d'un ensemble (dans l'ensemble lui-même ou
+    # dans l'objet qui contient ces Viewbox) : des Viewbox aussi, numérotées à la préparation (1.6.1 — Bern : 14 box
+    # nommées VBX-xx et 8 autres « VB01… » dans le même groupe étaient exportées comme objets communs, aucune étude de
+    # VEM ne les voyait). Pas cherchés dans les autres objets (enveloppe, mobilier…), ni à l'intérieur d'une Viewbox.
+    def self.sibling_bodies(e, parent_tr, inner)
+      found = inner.to_h { |c, _t, _p| [c, true] }
+      holders = { e => [parent_tr * e.transformation, [e]] }
+      inner.each { |_c, tr, path| holders[path.last] ||= [tr, path] }
+      out = []
+      holders.each do |h, (tr, path)|
+        definition_of(h).entities.each do |c|
+          next unless container?(c)
+          next if found[c] || C.context?(label(c)) || ignored?(c) || viewbox_entity?(c)
+          next unless viewbox_body?(c)
+          found[c] = true
+          out << [c, tr, path]
+        end
+      end
+      out
     end
 
     # Une définition contient-elle une Viewbox nommée / marquée (3 niveaux) ? Gardé par analyse : les gros modèles ont
@@ -540,7 +564,8 @@ module Viewbox
       begin
         a, @uniqued = make_assemblies_unique(model, a)
         used = a.named.map { |e| C.module_id(e.name)[/\d+/].to_i }
-        sorted = a.candidates.sort_by { |e| b = world_bounds(a, e); [a.levels[e] || 0, b.min.x.to_f, b.min.y.to_f] }
+        # au cm près : des box alignées se suivent par Y (VEM numérote de la même façon celles qu'il trouve sans nom)
+        sorted = a.candidates.sort_by { |e| b = world_bounds(a, e); [a.levels[e] || 0, (mm(b.min.x) / 10).round, (mm(b.min.y) / 10).round] }
         C.next_free_numbers(used, sorted.size).each_with_index do |n, i|
           sorted[i].name = format('VBX-%02d', n)
           renamed += 1
