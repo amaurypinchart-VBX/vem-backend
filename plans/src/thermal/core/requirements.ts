@@ -98,7 +98,41 @@ export function seedRequirements(): RequirementSet[] {
   ];
 }
 
-export const SEED_REQUIREMENTS: RequirementSet[] = seedRequirements();
+/**
+ * Exigence du contrat de Berne (Gymnasium Neufeld, vestiaires provisoires) : cahier des charges LV K02001 de l'AGG,
+ * annexe du contrat, p. 5 — texte lu dans le document (dossier G+P du permis, A. Pinchart 16.12.2026). Le texte dit
+ * « min. U-Wert » : lu comme un U maximal. Ce que couvre « in allen Bereichen » (portes, fenêtres ? ponts compris ?)
+ * n'est pas écrit : lecture retenue = U de chaque paroi opaque, ossature répétitive comprise (U de période 2D), ponts
+ * thermiques à part ; statut « à vérifier » (verdict « limite » au mieux) tant que l'AGG ne l'a pas confirmé (question
+ * Q1 de `docs/thermique/ANALYSE_Energienachweis_GP_Neufeld.md`).
+ */
+export const BERNE_LV_REQUIREMENT: RequirementSet = {
+  id: 'REQ-BERNE-LV-K02001',
+  name: 'Berne (Gymnasium Neufeld) — contrat LV K02001 : U ≤ 0,20 W/m²K murs, toiture, plancher',
+  country: 'CH-BE',
+  source: {
+    kind: 'spec',
+    ref: 'LV K02001 (cahier des charges de l’AGG, annexe du contrat), p. 5',
+    quote: 'Für die gesamte Gebäudehülle gilt in allen Bereichen ein min. U-Wert von 0.2 W/m2K (Abweichung zum Energiegesetz nur für temporäre Bauten)',
+    page: '5',
+    date: '2026-12-16',
+    note: 'lu dans le dossier du permis transmis par A. Pinchart',
+  },
+  status: 'suggested',
+  umax: { wall: 0.2, roof: 0.2, floor: 0.2 },
+  note: 'Lecture retenue, à confirmer par l’AGG (Q1) : U maximal de chaque paroi opaque, ossature répétitive comprise (U de période 2D), ponts thermiques comptés à part ; portes et fenêtres hors de cette exigence (le dossier du permis les prend à U 1,0 et Uw 1,48–2,15).',
+};
+
+export const SEED_REQUIREMENTS: RequirementSet[] = [...seedRequirements(), BERNE_LV_REQUIREMENT];
+
+/** Partie du bilan contrôlée par une ligne d'exigence (« parois », « ponts », « portes et vitrages », « ensemble »). */
+export type BilanPartKey = 'opaque' | 'bridges' | 'openings' | 'envelope';
+export function partOfRequirementRow(key: string): BilanPartKey {
+  if (key === 'umax.wall' || key === 'umax.roof' || key === 'umax.floor') return 'opaque';
+  if (key === 'umax.window' || key === 'umax.door') return 'openings';
+  if (key === 'psiMax' || key === 'fRsiMin') return 'bridges';
+  return 'envelope';
+}
 
 /** Nettoyage tolérant d'un jeu saisi (bibliothèque `requirement`, réglages d'une étude). */
 export function cleanRequirementSet(x: unknown): RequirementSet | null {

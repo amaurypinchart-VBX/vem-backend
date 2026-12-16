@@ -179,8 +179,15 @@ export interface ThermalStudySettings {
    * joints du PIR alu de la toiture scotchés (A. Pinchart 01.12.2026 : « oui ») — absent = oui ; false = non confirmé
    */
   roofJointsTaped?: boolean;
-  /** exigences (T17) : U max par paroi, U moyen, ψ max, fRsi min, avec leur source */
+  /** exigences (T17) : U max par paroi, U moyen, ψ max, fRsi min, avec leur source ; réglée = verdict principal (lot A) */
   requirement?: RequirementSet;
+  /** données d'un contrat connu appliquées (lot C : `projectPresets.ts`), pour l'affichage ; sans effet sur le calcul */
+  projectPreset?: { id: 'berne-lv-k02001'; at: string };
+  /**
+   * orientation (lot B, dossier SIA 380/1) : angle en degrés, sens horaire, du haut du plan (axe vert +Y de SketchUp)
+   * vers le nord géographique ; absent = 0 (le nord de SketchUp par défaut). Sans effet sur le calcul.
+   */
+  north?: number;
   /** capot par défaut de chaque type de jonction (tous les endroits de ce type) */
   caps: Partial<Record<JunctionClass, Cap | null>>;
   /**
@@ -435,8 +442,17 @@ export interface StudyResult {
   Umean?: number;
   /** H sans les ponts thermiques (parois seules) */
   Hsurfaces?: number;
+  /** η de l'objectif interne (U moyen / objectif) */
   eta?: number;
+  /**
+   * verdict principal : celui de l'exigence applicable quand un jeu d'exigences est réglé (`verdictBasis`
+   * 'requirement', lot A du 16.12.2026 : le contrat de Berne demande U ≤ 0,20 paroi par paroi, pas un U moyen), sinon
+   * celui de l'objectif interne sur le U moyen
+   */
   verdict: Verdict;
+  verdictBasis: 'requirement' | 'target';
+  /** verdict de l'objectif interne (U moyen ≤ objectif), toujours calculé ; indicateur quand une exigence est réglée */
+  targetVerdict: Verdict;
   quality: 'ok' | 'suggested' | 'incomplete';
   /** U de porte nécessaire pour atteindre l'objectif (le reste inchangé) ; négatif = même une porte parfaite ne suffit pas */
   doorNeeded?: number;
@@ -598,7 +614,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides, ...(s.confirmed ? [s.confirmed] : []), ...(s.heatedNeighbour ? [{ neighbour: s.heatedNeighbour }] : [])]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides, ...(s.confirmed ? [s.confirmed] : []), ...(s.requirement ? [{ requirement: s.requirement }] : []), ...(s.heatedNeighbour ? [{ neighbour: s.heatedNeighbour }] : [])]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -1308,6 +1324,10 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   for (const p of postes) if (p.H !== undefined && Number.isFinite(H)) p.share = p.H / H;
   postes.sort((a, b) => (b.H ?? 0) - (a.H ?? 0));
 
+  if (settings.requirement && settings.requirement.status !== 'known')
+    toVerify.push(
+      `exigence « ${settings.requirement.name || 'sans nom'} » : ${settings.requirement.status === 'missing' ? 'texte de référence à saisir' : 'lecture du texte à confirmer (cocher « vérifié sur le texte » à l’étape 4 une fois confirmée)'}`,
+    );
   const Hsurfaces = H0 + Hglazing + Hdoor;
   const incomplete = missing.length > 0 || !Number.isFinite(H);
   const quality: StudyResult['quality'] = incomplete ? 'incomplete' : toVerify.length ? 'suggested' : 'ok';
@@ -1322,7 +1342,9 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
         worstFRsi: locResults.some((l) => l.fRsi !== undefined) ? Math.min(...locResults.map((l) => l.fRsi ?? Infinity)) : undefined,
       })
     : undefined;
-  const verdict = requirements?.verdict === 'fail' && verdict0 !== 'incomplete' ? 'fail' : verdict0;
+  // exigence réglée : elle fait le verdict (données manquantes = incomplet, données à vérifier = limite au mieux) ;
+  // le U moyen reste l'objectif interne, affiché comme indicateur
+  const verdict: Verdict = requirements ? (quality === 'incomplete' ? 'incomplete' : quality === 'suggested' && requirements.verdict === 'ok' ? 'limit' : requirements.verdict) : verdict0;
   if (Number.isFinite(H)) {
     records.push({
       key: 'thermal.HT',
@@ -1409,6 +1431,8 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     Hsurfaces: Number.isFinite(Hsurfaces) ? Hsurfaces : undefined,
     eta,
     verdict,
+    verdictBasis: requirements ? 'requirement' : 'target',
+    targetVerdict: verdict0,
     quality,
     doorNeeded,
     doorRecommended,

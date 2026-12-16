@@ -206,7 +206,26 @@ l'énergie AUE (19.12.2024), le permis (25.07.2025) et le LV du contrat (K02001)
 question 1 du 30.11.2026 par les documents : le LV dit « Für die gesamte Gebäudehülle gilt in allen Bereichen ein min. U-Wert
 von 0.2 W/m2K » (U de chaque paroi au sens de G+P, ponts à part dans le bilan SIA 380/1 — lecture à confirmer par écrit avec
 le client). La halle est autorisée 5 ans, donc avec les exigences d'un bâtiment neuf, contrôlées par une preuve par système
-(QH ≤ QH,li). Lots A–F proposés, rien de commencé.
+(QH ≤ QH,li). Lots A–F proposés. Correction d'A. Pinchart le même jour : le U moyen 0,80 de notre étude du 02.12.2026 et
+le dossier G+P sont deux projets différents — l'écart 0,80 / 0,20 n'est pas à expliquer ; les comparaisons chiffrées de
+l'analyse avec la marge du permis sont à refaire sur le bon modèle si besoin (note en tête de l'analyse).
+
+**Lots A, B, C faits (16.12.2026, « goo lot A B C »)** :
+- **A — trois verdicts** : jeu d'exigences de départ `BERNE_LV_REQUIREMENT` (« Berne (Gymnasium Neufeld) — contrat LV
+  K02001 : U ≤ 0,20 murs / toiture / plancher », texte allemand cité, lecture retenue en note, statut « à vérifier » ⇒
+  « limite » au mieux jusqu'à la réponse de l'AGG — Q1) ; choix « jeu connu » dans les exigences (Bilan) ; une exigence
+  réglée fait le verdict principal (`StudyResult.verdictBasis` 'requirement', `targetVerdict` = objectif interne du U
+  moyen, indicateur) ; bilan en trois parties `core/bilanParts.ts` (parois opaques / ponts thermiques / portes et
+  vitrages + mitoyen + ensemble, lignes de l'exigence rangées par partie) à l'écran, dans le rapport § 8.1 et dans
+  l'Excel, FR / EN / DE (`report/bilanI18n.ts`).
+- **C — données du contrat** : `core/projectPresets.ts` `applyBernContract` (exigence, vestiaires / douches 22 °C,
+  8 vol/h seulement là où une production d'eau est saisie, halle voisine 16 °C, θe −7 °C du dossier du permis, portes
+  classe U 1,0), chaque donnée avec sa source ; carte « Données d'un contrat connu : Gymnasium Neufeld » à l'étape 1,
+  liste avant / après, « Annuler ». Seulement pour une étude de ce projet.
+- **B — dossier SIA 380/1** (allemand) : `report/sia380.ts` (éléments A1 / B… / C1 / D1 / E1 avec couches, surfaces
+  par orientation et b, fenêtres et portes, ponts linéaires typés L1–L5 — correspondance proposée —, ponctuels, Ath,
+  AE approchée, contrôle Σ = H_T) → Excel + PDF depuis l'étape Rapport, enregistrables dans le projet ; nord réglable à
+  l'étape 1 (`settings.north`, flèche sur le plan).
 
 ## Questions encore ouvertes
 

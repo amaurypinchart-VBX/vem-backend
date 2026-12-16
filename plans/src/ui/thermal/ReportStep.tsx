@@ -210,6 +210,50 @@ export function ReportStep({
     }
   };
 
+  // dossier SIA 380/1 pour l'ingénieur énergie (lot B, en allemand) : Excel + PDF tirés du bilan affiché
+  const siaName = `SIA380-Grundlagen ${safe(`${tb.projectNumber ? `${tb.projectNumber} ` : ''}${title}`)}`;
+  const siaDossier = async () => {
+    if (!result) throw new Error('bilan pas encore calculé');
+    const { sia380Dossier } = await freshImport(() => import('../../thermal/report/sia380'));
+    return sia380Dossier({ env, settings, result, lib, modules, project: { name: title, number: tb.projectNumber, client: tb.client, address: tb.address } });
+  };
+  const onSia = async (what: 'xlsx' | 'pdf', save: boolean) => {
+    setError('');
+    setDone('');
+    try {
+      setBusy('Dossier SIA 380/1…');
+      const d = await siaDossier();
+      const { sia380Xlsx, sia380Pages } = await freshImport(() => import('../../thermal/report/sia380'));
+      let blob: Blob;
+      let pages = 0;
+      if (what === 'xlsx') blob = new Blob([sia380Xlsx(d) as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      else {
+        const ps = sia380Pages(d, new Date());
+        pages = ps.length;
+        const [{ buildPdf, fontsUsed }, { loadFonts }] = await Promise.all([freshImport(() => import('../../sheets/pdf/pdf')), freshImport(() => import('../../sheets/pdf/assets'))]);
+        const fonts = await loadFonts(fontsUsed(ps.map((x) => x.svg)));
+        const pdf = await buildPdf(ps.map((x) => ({ svg: x.svg, paper: 'A3' as const, size: x.size })), fonts, { title: `Grundlagen Energienachweis SIA 380/1 — ${title}`, subject: 'VEM · Plans Viewbox' });
+        blob = pdf.output('blob');
+      }
+      const fileName = `${siaName}.${what}`;
+      if (!save) {
+        downloadBlob(fileName, blob);
+        setBusy('');
+        setDone(`✓ ${what === 'pdf' ? `PDF téléchargé (${pages} pages)` : 'Excel téléchargé'}`);
+        return;
+      }
+      if (!studyId) return;
+      setBusy('Enregistrement dans le projet…');
+      await vem.uploadThermalReport(studyId, blob, { fileName, lang: 'de', variant: 'compact', verdict: result?.verdict ?? 'incomplete', pages });
+      setBusy('');
+      setDone(`✓ Dossier SIA 380/1 (${what === 'pdf' ? 'PDF' : 'Excel'}) enregistré dans les fichiers du projet`);
+      refresh();
+    } catch (e) {
+      setBusy('');
+      setError(`Dossier SIA 380/1 impossible : ${(e as Error).message}`);
+    }
+  };
+
   return (
     <div style={{ display: 'grid', gap: 12 }} data-testid="report-step">
       <div className="card">
@@ -263,6 +307,32 @@ export function ReportStep({
           <div className="hint" style={{ marginTop: 6 }}>
             Rapport en A4 : synthèse et verdict, bases (normes, Rsi / Rse, climat, locaux), enveloppe, parois, une coupe calculée par pont thermique avec son champ de températures, humidité de surface, capots, bilan, solutions, ce qui n’est pas vérifié. Pré-étude interne : à faire vérifier par un
             ingénieur avant de la transmettre.
+          </div>
+        </div>
+      </div>
+      <div className="card" data-testid="sia-card">
+        <div className="card-head">
+          <h2>Dossier pour l’ingénieur énergie (SIA 380/1, en allemand)</h2>
+        </div>
+        <div className="card-body">
+          <div className="hint">
+            Les U, surfaces par orientation (avec b), ponts thermiques linéaires typés L1–L5 et ponctuels de cette étude, rangés comme dans un logiciel de preuve suisse (Lesosai : A1 toiture, B murs, C1 plancher, D1 fenêtres, E1
+            portes), avec Ath et une surface de référence énergétique approchée. Pour que l’ingénieur remplace les valeurs du catalogue par nos valeurs calculées ; ce n’est pas une preuve. Nord : réglé à l’étape 1 (
+            {settings.north ?? 0}°).
+          </div>
+          <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+            <button className="btn" disabled={!!busy || !result} onClick={() => onSia('xlsx', false)} data-testid="sia-xlsx">
+              ⬇ Excel (Bauteile, Flächen, Wärmebrücken)
+            </button>
+            <button className="btn" disabled={!!busy || !result} onClick={() => onSia('pdf', false)} data-testid="sia-pdf">
+              ⬇ PDF
+            </button>
+            <button className="btn" disabled={!!busy || !result || !studyId} onClick={() => onSia('xlsx', true)} data-testid="sia-xlsx-save">
+              💾 Excel dans le projet
+            </button>
+            <button className="btn" disabled={!!busy || !result || !studyId} onClick={() => onSia('pdf', true)} data-testid="sia-pdf-save">
+              💾 PDF dans le projet
+            </button>
           </div>
         </div>
       </div>

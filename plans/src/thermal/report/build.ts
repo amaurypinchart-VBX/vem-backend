@@ -38,6 +38,8 @@ import { FAMILY_COLOR } from '../core/detail';
 import { KIND_NAMES, LAYERS_REPORT, MONTAGE_ROW_LABELS, sheetText } from './layersI18n';
 import type { SheetItem } from '../core/layerSheet';
 import { STACK_BAND, STACK_GAP, effectivePose, placedBands } from '../core/presets';
+import { bilanOf } from '../core/bilanParts';
+import { BILAN_LABELS, requirementTextIn } from './bilanI18n';
 
 
 type P2 = [number, number];
@@ -88,7 +90,7 @@ export interface ThermalReportOutput {
 }
 
 /** Noms des parois types de la base dans les trois langues (les parois ajoutées gardent leur nom). */
-const CONSTRUCTION_NAMES: Record<string, { en: string; de: string }> = {
+export const CONSTRUCTION_NAMES: Record<string, { en: string; de: string }> = {
   'MUR-QUADCORE-100': { en: 'Kingspan QuadCore 100 mm wall', de: 'Wand Kingspan QuadCore 100 mm' },
   'MUR-OSSATURE-KVH-120': { en: 'Timber frame wall KVH 60 × 120 @ 625, rock wool 120, ventilated cavity, cladding', de: 'Holzständerwand KVH 60 × 120 a = 625, Steinwolle 120, hinterlüftet, Bekleidung' },
 };
@@ -320,10 +322,18 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   };
   const postes = r.postes.map((p) => ({ ...p, label: posteLabel(p.key, p.kind) }));
   const reasons: string[] = [];
-  if (r.Umean !== undefined) reasons.push(verdict === 'fail' ? L.t.reasonFail(N(r.Umean, 3), N(target, 2)) : L.t.reasonOk(N(r.Umean, 3), N(target, 2)));
+  const BL = BILAN_LABELS[lang];
+  const RQ = REQ_TEXT[lang];
+  const byReq = r.verdictBasis === 'requirement' && !!s.requirement && !!r.requirements;
+  const reqText = s.requirement ? requirementTextIn(lang, s.requirement) : undefined;
+  const verdictSentence = byReq ? BL.verdictSentence : L.verdictSentence;
+  if (byReq && r.requirements) {
+    for (const x of r.requirements.rows) if (x.verdict !== 'ok') reasons.push(BL.reasonRow(RQ.row(x.key, N(x.limit, 2)), x.value !== undefined ? N(x.value, 3) : '—', x.verdict));
+    if (r.Umean !== undefined) reasons.push(BL.reasonTarget(N(r.Umean, 3), N(target, 2), r.targetVerdict));
+  } else if (r.Umean !== undefined) reasons.push(verdict === 'fail' ? L.t.reasonFail(N(r.Umean, 3), N(target, 2)) : L.t.reasonOk(N(r.Umean, 3), N(target, 2)));
   if (r.quality === 'incomplete') reasons.push(L.t.reasonIncomplete);
   else if (r.quality === 'suggested') reasons.push(L.t.reasonSuggested);
-  if (verdict === 'limit' && r.eta !== undefined && r.eta > 0.95) reasons.push(L.t.reasonLimit);
+  if (!byReq && verdict === 'limit' && r.eta !== undefined && r.eta > 0.95) reasons.push(L.t.reasonLimit);
   if (risky.length) reasons.push(L.t.riskLeft(risky.length));
   const fieldRisk = (r.fields ?? []).filter((f) => f.mould && !f.mould.ok);
   if (fieldRisk.length) reasons.push(L.t.fieldsRisk(fieldRisk.length));
@@ -331,17 +341,24 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   // ─── 1 synthèse ───
   h1('1', L.s.summary);
   para(L.t.intro(heated.length, levels, defaultTextIn(lang, s.climate.place)));
-  blocks.push({ t: 'callout', verdict, title: L.verdictSentence[verdict], lines: reasons.length ? reasons : [L.t.comparedQuantity(N(target, 2))] });
+  blocks.push({ t: 'callout', verdict, title: verdictSentence[verdict], lines: reasons.length ? reasons : [L.t.comparedQuantity(N(target, 2))] });
+  para(byReq && reqText ? BL.basisReq(reqText.name) : BL.basisTarget, { size: SIZE.small, color: GREY });
   para(L.t.statusTitle, { bold: true });
   blocks.push({
     t: 'bullets',
-    items: [L.t.statusObjective(verdict === 'ok' ? 'ok' : verdict === 'fail' ? 'fail' : verdict === 'incomplete' ? 'incomplete' : 'limit', N(target, 2)), L.t.statusRegulatory, L.t.statusMoisture(risky.length + fieldRisk.length)],
+    items: [
+      ...(byReq && reqText ? [BL.statusRequirement(reqText.name, verdict)] : []),
+      L.t.statusObjective(r.targetVerdict, N(target, 2)),
+      L.t.statusRegulatory,
+      L.t.statusMoisture(risky.length + fieldRisk.length),
+    ],
   });
   para(L.t.statusProvisional, { size: SIZE.small, color: GREY });
   h2('1.1', L.t.keyFigures);
   const kv: Array<[string, string]> = [
+    ...(byReq && reqText ? ([[BL.kvRequirement, `${reqText.name} — ${RQ.verdict[verdict]}`]] as Array<[string, string]>) : []),
     [L.t.Umean, `${N(r.Umean, 3)} W/m²K`],
-    [L.t.target, `≤ ${N(target, 2)} W/m²K`],
+    [byReq ? BL.kvTarget : L.t.target, `≤ ${N(target, 2)} W/m²K`],
     [L.t.eta, N(r.eta, 2)],
     [L.t.Req, r.Umean ? `${N(1 / r.Umean, 2)} m²K/W` : '—'],
     [L.t.HT, `${N(r.H, 1)} W/K`],
@@ -894,6 +911,35 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
 
   // ─── 8 bilan ───
   h1('8', L.s.balance);
+  // bilan en trois parties (lot A) : parois, ponts, portes et vitrages, puis l'ensemble
+  {
+    const bl = bilanOf(r, target);
+    const st = (v?: Verdict): Cell => (v ? { text: BL.verdict[v], color: VERDICT_COLORS[v] } : { text: BL.info, color: GREY });
+    const itemName = (key: string) => (key === 'wall' || key.startsWith('wall:') ? (key === 'wall' ? BL.elements.wall : `${BL.elements.wall} — ${wallNameOf(key.slice(5))}`) : (BL.elements[key as 'roof'] ?? key));
+    const what = (p: (typeof bl.parts)[number]) =>
+      p.key === 'bridges'
+        ? [p.worstPsi !== undefined ? BL.worstPsi(N(p.worstPsi, 3)) : '', p.U !== undefined ? BL.dU(N(p.U, 3), N(r.area, 1)) : ''].filter(Boolean).join(lang === 'fr' ? ' ; ' : '; ')
+        : p.items.map((i) => `${itemName(i.key)} U ${N(i.value, 3)} (${N(i.qty, 1)} m²)`).join(lang === 'fr' ? ' ; ' : '; ') || '—';
+    const reqCell = (rows: typeof bl.envelope.rows, none: string): Cell => (rows.length ? rows.map((x) => `${RQ.row(x.key, N(x.limit, 2))} → ${x.value !== undefined ? N(x.value, 3) : '—'}`).join(lang === 'fr' ? ' ; ' : '; ') : { text: none, color: GREY });
+    h2('8.1', BL.title);
+    para(BL.intro);
+    table(
+      BL.cols.map((t, k) => ({ title: t, w: [2.2, 3.2, 0.9, 0.7, 2.4, 1.1][k], align: k === 2 || k === 3 ? ('end' as const) : undefined })),
+      [
+        ...bl.parts.map((p) => [{ text: BL.parts[p.key], bold: true }, what(p), N(p.H, 1), p.share !== undefined ? `${N(p.share * 100, 0)} %` : '—', reqCell(p.rows, BL.noReq[p.key]), st(p.verdict)] as Cell[]),
+        ...(bl.envelope.party ? [[BL.party, BL.partyWhat(N(bl.envelope.party.area, 1)), N(bl.envelope.party.H, 1), bl.envelope.party.H !== undefined && r.H ? `${N((bl.envelope.party.H / r.H) * 100, 0)} %` : '—', '', st(undefined)] as Cell[]] : []),
+        [
+          { text: BL.envelope, bold: true },
+          BL.envelopeWhat(N(r.Umean, 3), N(r.area, 1), N(target, 2), BL.verdict[r.targetVerdict]),
+          { text: N(r.H, 1), bold: true },
+          '100 %',
+          reqCell(bl.envelope.rows, byReq ? BL.internal : BL.studyTarget),
+          st(bl.envelope.verdict ?? (byReq ? undefined : r.targetVerdict)),
+        ],
+      ],
+    );
+    h2('8.2', BL.byPoste);
+  }
   para(L.t.balanceIntro);
   table(
     L.t.balanceCols.map((t, k) => ({ title: t, w: k === 0 ? 3.2 : 1, align: k ? ('end' as const) : undefined })),
@@ -930,11 +976,12 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   record(recHT);
   record(recU);
   records.push(recHT, recU);
-  blocks.push({ t: 'eta', eta: r.eta, label: L.t.eta, verdict });
+  blocks.push({ t: 'eta', eta: r.eta, label: byReq ? `${L.t.eta} — ${BL.kvTarget}` : L.t.eta, verdict: r.targetVerdict });
   // exigences saisies (T17)
-  if (r.requirements && s.requirement) {
-    const RQ = REQ_TEXT[lang];
-    para(`${RQ.title} — ${s.requirement.name || '—'} (${s.requirement.source.ref || RQ.noSource})`, { bold: true });
+  if (r.requirements && s.requirement && reqText) {
+    para(`${RQ.title} — ${reqText.name || '—'} (${reqText.ref || RQ.noSource})`, { bold: true });
+    if (s.requirement.source.quote) para(BL.quote(s.requirement.source.quote), { size: SIZE.small, italic: true });
+    if (reqText.note) para(BL.readingLine(reqText.note), { size: SIZE.small, color: GREY });
     table(
       RQ.cols.map((t, k) => ({ title: t, w: k === 0 ? 3.2 : 1, align: k && k < 4 ? ('end' as const) : undefined })),
       r.requirements.rows.map((x) => [RQ.row(x.key, N(x.limit, 2)), x.value !== undefined ? N(x.value, 3) : '—', N(x.limit, 2), N(x.eta, 2), { text: RQ.verdict[x.verdict], color: VERDICT_COLORS[x.verdict] }]),
@@ -990,6 +1037,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     else if (v.monthly && !v.monthly.none && !v.monthly.dries) verify.add(`${L.t.glaserElements[v.element]} : ${L.t.glaserStatus.notDry(N(v.monthly.left, 0))}`.replace(' : ', lang === 'fr' ? ' : ' : ': '));
     for (const l of v.layers) if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') verify.add(L.t.foilVerify(L.t.glaserElements[v.element], nameOf(lib, l.key, lang)));
   }
+  if (s.requirement && reqText && s.requirement.status !== 'known') verify.add(BL.verifyRequirement(reqText.name));
   let sub = 0;
   if (verify.size) {
     h2(`10.${++sub}`, L.s.toVerify);
@@ -1117,7 +1165,10 @@ function renderCover(inp: ThermalReportInput, L: ThermalLabels, verdict: Verdict
   }
   y += 2;
   const c = VERDICT_COLORS[verdict];
-  const head = `${L.verdictSentence[verdict]} — U ${N(inp.result.Umean, 3)} / ${N(s.target.value, 2)} W/m²K`;
+  const head =
+    inp.result.verdictBasis === 'requirement' && s.requirement
+      ? `${BILAN_LABELS[inp.lang].verdictSentence[verdict]} — ${BILAN_LABELS[inp.lang].coverReq(N(inp.result.Umean, 3), N(s.target.value, 2))}`
+      : `${L.verdictSentence[verdict]} — U ${N(inp.result.Umean, 3)} / ${N(s.target.value, 2)} W/m²K`;
   const lines = reasons.slice(0, 4).flatMap((r) => wrapText(r, right - x - 20, 2.6)).slice(0, 6);
   const boxH = 13 + lines.length * 3.5;
   p.push(svgRect(x, y, right - x, boxH, '#ffffff', c, 0.5, 1.5));

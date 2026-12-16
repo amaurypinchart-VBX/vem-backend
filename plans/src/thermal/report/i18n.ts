@@ -1228,6 +1228,11 @@ export const FRENCH_MARKERS = [' de la ', ' des ', ' du ', ' avec ', ' sans ', '
 /** Textes par défaut de l'étude (source du climat, de l'objectif) traduits ; un texte saisi reste tel quel. */
 export const DEFAULT_TEXTS: Array<{ fr: string; en: string; de: string }> = [
   {
+    fr: 'θe −7 °C : dossier du permis G+P du 24.08.2024 (Lesosai, station SIA 2028 Berne-Liebefeld) ; mois le plus froid : valeur précédente gardée',
+    en: 'θe −7 °C: permit file G+P of 24.08.2024 (Lesosai, SIA 2028 station Bern-Liebefeld); coldest month: previous value kept',
+    de: 'θe −7 °C: Baugesuchsdossier G+P vom 24.08.2024 (Lesosai, SIA-2028-Station Bern-Liebefeld); kältester Monat: bisheriger Wert beibehalten',
+  },
+  {
     fr: 'θe −8 °C : exemple du pré-calcul de Berne (spec § 3.4) ; mois le plus froid 0 °C : valeur d’attente — à confirmer sur SIA 2028 / MétéoSuisse',
     en: 'θe −8 °C: example of the Bern pre-calculation; coldest month 0 °C: provisional value — to be confirmed with SIA 2028 / MeteoSwiss',
     de: 'θe −8 °C: Beispiel der Vorberechnung Bern; kältester Monat 0 °C: vorläufiger Wert — mit SIA 2028 / MeteoSchweiz zu bestätigen',

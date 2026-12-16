@@ -35,6 +35,9 @@ import { ClimateSearchLine, VapourCard } from './VapourCard';
 import { ElementsCard } from './ElementsCard';
 import { LayersCard } from './LayersCard';
 import { RequirementFields } from './RequirementFields';
+import { BilanPartsTable } from './BilanPartsTable';
+import { ContractCard } from './ContractCard';
+import type { ContractUndo } from './ContractCard';
 import { SideControls, SidesCard } from './SidesCard';
 import { WallTrialCard } from './WallTrialCard';
 import { useWallAi } from './wallAi';
@@ -140,6 +143,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
   const [autoRes, setAutoRes] = useState<(AutoCapsResult & { rescue?: MouldRescue }) | null>(null);
   // réglages d'avant « Capoter là où il y a un risque » (bouton « ↩ Annuler »)
   const [capsUndo, setCapsUndo] = useState<ThermalStudySettings | null>(null);
+  const [contractUndo, setContractUndo] = useState<ContractUndo | null>(null);
   // box ou côté cliqué sur le plan de l'étape 1
   const [pick, setPick] = useState<PlanPick | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -239,7 +243,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
     const t = setTimeout(async () => {
       try {
         const summary = result
-          ? { Umean: result.Umean, H: result.H, area: result.area, verdict: result.verdict, target: settings.target.value, inputKey: result.inputKey, at: new Date().toISOString() }
+          ? { Umean: result.Umean, H: result.H, area: result.area, verdict: result.verdict, verdictBasis: result.verdictBasis, targetVerdict: result.targetVerdict, ...(settings.requirement ? { requirement: settings.requirement.name } : {}), target: settings.target.value, inputKey: result.inputKey, at: new Date().toISOString() }
           : {};
         await vem.saveThermalStudy(studyId, { settings: settings as unknown as Record<string, unknown>, resultsSummary: summary });
         setSaved('✓ Enregistré');
@@ -388,7 +392,12 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
               <h2>Ce que l’app a compris du modèle</h2>
             </div>
             <div className="card-body">
-              <EnvelopePlan env={env} topology={topology} zones={settings.zones} labels={moduleLabels} sides={settings.sides} pick={pick} onPick={setPick} />
+              <EnvelopePlan env={env} topology={topology} zones={settings.zones} labels={moduleLabels} sides={settings.sides} pick={pick} onPick={setPick} north={settings.north ?? 0} />
+              <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                Nord à
+                <input type="number" step={5} style={{ width: 70 }} value={settings.north ?? 0} onChange={(e) => set((s) => ({ ...s, north: ((Number(e.target.value) % 360) + 360) % 360 }))} data-testid="north" />
+                ° <span className="hint">sens horaire depuis le haut du plan (0 = axe vert de SketchUp) — orientation des façades du dossier SIA 380/1, sans effet sur le calcul</span>
+              </div>
               {pick && <PlanPickPanel pick={pick} env={env} topology={topology} settings={settings} set={set} lib={lib} labels={moduleLabels} onRenumber={onRenumber} setZone={setZone} onClose={() => setPick(null)} />}
               <FacadesView env={env} />
               <div className="hint" style={{ marginTop: 6 }}>
@@ -408,6 +417,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
               <h2>Locaux et climat</h2>
             </div>
             <div className="card-body">
+              <ContractCard settings={settings} set={set} moduleIds={topology.modules.map((m) => m.id)} undo={contractUndo} setUndo={setContractUndo} />
               <Climate settings={settings} set={set} search={climateSearch} />
               <table className="list" style={{ marginTop: 10 }} data-testid="zones">
                 <thead>
@@ -419,6 +429,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
                     <th>HR (%)</th>
                     <th title="Humidité calculée d’après l’occupation, l’air neuf et un chauffage à combustion sans évacuation (EN ISO 13788 annexe A)">Personnes</th>
                     <th>Air neuf (m³/h par pers.)</th>
+                    <th title="Renouvellements d’air par heure (volume de la box) ; un débit par personne saisi passe avant">Air (vol/h)</th>
                     <th>Chauffage gaz sans évacuation (kW)</th>
                   </tr>
                 </thead>
@@ -463,7 +474,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
                             </span>
                           )}
                         </td>
-                        {(['persons', 'perPerson', 'gasKW'] as const).map((k) => (
+                        {(['persons', 'perPerson', 'ach', 'gasKW'] as const).map((k) => (
                           <td key={k}>
                             <input
                               type="number"
@@ -633,7 +644,7 @@ function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; b
   return (
     <span style={{ position: 'relative' }}>
       <button className={`badge ${r.verdict === 'ok' ? 'ok' : r.verdict === 'limit' ? 'orange' : 'ko'}`} style={{ fontSize: 13, padding: '4px 10px', cursor: 'pointer', border: 'none' }} onClick={() => setOpen((o) => !o)} data-testid="thermal-headline" title="Pourquoi ?">
-        U moyen {n2(r.Umean, 3)} / objectif {n2(target, 2)} W/m²K · {VERDICT_LABEL[r.verdict]}
+        {r.verdictBasis === 'requirement' ? `Exigence ${VERDICT_LABEL[r.verdict]} · U moyen ${n2(r.Umean, 3)} / objectif interne ${n2(target, 2)}` : `U moyen ${n2(r.Umean, 3)} / objectif ${n2(target, 2)} W/m²K · ${VERDICT_LABEL[r.verdict]}`}
         {busy ? ' · calcul…' : ''} ▾
       </button>
       {open && (
@@ -652,9 +663,17 @@ function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; b
                 </button>
               </>
             )}
+            {r.requirements?.rows.some((x) => x.verdict === 'fail') && (
+              <div style={{ marginTop: 6 }} data-testid="thermal-why-requirement">
+                Exigence non respectée : {r.requirements.rows.filter((x) => x.verdict === 'fail').map((x) => `${x.label} (calculé ${n2(x.value, 3)})`).join(' ; ')}.{' '}
+                <button className="btn small" onClick={() => onGo('solutions')}>
+                  Voir les solutions
+                </button>
+              </div>
+            )}
             {r.Umean !== undefined && r.Umean > target + 1e-9 && (
               <div style={{ marginTop: 6 }}>
-                U moyen {n2(r.Umean, 3)} &gt; objectif {n2(target, 2)} W/m²K.{' '}
+                U moyen {n2(r.Umean, 3)} &gt; {r.verdictBasis === 'requirement' ? 'objectif interne' : 'objectif'} {n2(target, 2)} W/m²K.{' '}
                 <button className="btn small" onClick={() => onGo('solutions')}>
                   Voir les solutions
                 </button>
@@ -684,7 +703,7 @@ function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; b
                 </button>
               </div>
             )}
-            {!r.missing.length && r.verdict === 'ok' && <div>Objectif atteint, rien ne manque.</div>}
+            {!r.missing.length && r.verdict === 'ok' && <div>{r.verdictBasis === 'requirement' ? 'Exigence respectée, rien ne manque.' : 'Objectif atteint, rien ne manque.'}</div>}
           </div>
         </div>
       )}
@@ -700,6 +719,7 @@ function EnvelopePlan({
   sides,
   pick,
   onPick,
+  north,
 }: {
   env: Envelope;
   topology: ReturnType<typeof buildTopology>;
@@ -708,6 +728,8 @@ function EnvelopePlan({
   sides?: ThermalStudySettings['sides'];
   pick?: PlanPick | null;
   onPick?: (p: PlanPick | null) => void;
+  /** direction du nord (°, sens horaire depuis le haut du plan) : flèche « N » */
+  north?: number;
 }) {
   const pts = topology.modules.flatMap((m) => m.outline);
   if (!pts.length) return <div className="hint">Aucune Viewbox dans le modèle.</div>;
@@ -795,6 +817,14 @@ function EnvelopePlan({
           </g>
         ))}
       </g>
+      {north !== undefined && (
+        <g transform={`translate(${x1 - 700} ${y0 + 700}) rotate(${north})`} data-testid="plan-north">
+          <path d={`M 0 -500 L 160 250 L 0 120 L -160 250 Z`} fill="#e5e7eb" />
+          <text x={0} y={-560} fontSize={260} fill="#e5e7eb" textAnchor="middle">
+            N
+          </text>
+        </g>
+      )}
     </svg>
   );
 }
@@ -1370,15 +1400,25 @@ function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; setti
               </tbody>
             </table>
           )}
+          <div className={`warning ${r.verdict === 'ok' ? 'ok' : r.verdict === 'fail' || r.verdict === 'incomplete' ? 'blocking' : ''}`} style={{ margin: '6px 0' }} data-testid="bilan-verdict" data-basis={r.verdictBasis}>
+            <b>{VERDICT_LABEL[r.verdict]}</b> —{' '}
+            {r.verdictBasis === 'requirement'
+              ? `verdict sur l’exigence « ${settings.requirement?.name || 'sans nom'} » ; le U moyen ci-dessous est l’objectif interne (indicateur).`
+              : 'verdict sur l’objectif interne du U moyen (aucune exigence réglée : choisir un « jeu connu » ou saisir le texte applicable ci-dessus).'}
+          </div>
+          <BilanPartsTable r={r} target={settings.target.value} />
           <div className="row">
-            U moyen de l’enveloppe, ponts thermiques compris ≤
+            {r.verdictBasis === 'requirement' ? 'Objectif interne (indicateur) : ' : ''}U moyen de l’enveloppe, ponts thermiques compris ≤
             <input type="number" step={0.01} style={{ width: 80 }} value={settings.target.value} onChange={(e) => set((s) => ({ ...s, target: { ...s.target, value: Number(e.target.value), source: 'saisi dans l’étude' } }))} data-testid="target" />
             W/m²K <span className="hint">({settings.target.source})</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 10 }}>
-            <div className={`stat ${r.verdict === 'ok' ? '' : 'bad'}`} data-testid="bilan-umean">
+            <div className={`stat ${r.targetVerdict === 'ok' ? '' : 'bad'}`} data-testid="bilan-umean">
               <div className="v" style={{ fontSize: 24 }}>{n2(r.Umean, 3)}</div>
-              <div className="l">U moyen (W/m²K) — {VERDICT_LABEL[r.verdict]}</div>
+              <div className="l">
+                U moyen (W/m²K) — {r.verdictBasis === 'requirement' ? 'objectif interne : ' : ''}
+                {VERDICT_LABEL[r.targetVerdict]}
+              </div>
             </div>
             <div className="stat">
               <div className="v">{r.Umean ? fmtNumber(1 / r.Umean, 2) : '—'}</div>

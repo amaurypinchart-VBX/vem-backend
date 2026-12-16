@@ -4,6 +4,15 @@
 projet senior, d'un thermicien senior ; mixe-la avec notre étude ; dis-moi ce qu'il faut changer, améliorer, et si on fait
 de la bonne manière ». Analyse seulement : **rien n'est changé dans le code**. La suite se décide après lecture.
 
+> **Correction du 16.12.2026 (A. Pinchart, après lecture)** : « les deux PDF étaient des projets différents, donc logique
+> que le U 0,80 ne soit pas le même que le U 0,20 ». Le U moyen 0,80 vient de notre étude VEM du 02.12.2026 (modèle
+> Permabox) ; le dossier G+P décrit un autre projet (le bâtiment du permis). L'écart 0,80 / 0,20 n'est donc **pas** un
+> résultat à expliquer. Ce qui reste vrai : la méthode (U par paroi contre l'exigence, ponts à part, § 6.1) et les lots
+> A, B, C (faits le même jour, voir `PLAN.md`). Ce qui ne vaut plus tel quel : toutes les comparaisons chiffrées entre
+> nos résultats de décembre et la marge du permis (points 2 à 4 ci-dessous, § 5 R1–R3, § 6.1) — elles supposaient que le
+> modèle Permabox était le bâtiment du permis. Elles sont gardées comme exemple de méthode ; à refaire sur le modèle du
+> bon projet si besoin.
+
 Documents lus : voir § 9 (registre). Chiffres marqués « ≈ » = ordres de grandeur calculés ici à partir des documents,
 avec leur méthode ; ce ne sont pas des résultats du module.
 
@@ -17,8 +26,8 @@ avec leur méthode ; ce ne sont pas des résultats du module.
    (25.07.2025) reprend le rapport de l'office de l'énergie (AUE, 19.12.2024), qui s'appuie sur ce dossier.
 2. **Le contrat demande « U ≤ 0,20 W/m²K dans tous les domaines de l'enveloppe »** (LV p. 5). G+P l'a modélisé comme le U de
    chaque paroi ; les ponts thermiques sont comptés à part, dans le besoin de chaleur. **Notre module compare un « U moyen ponts
-   thermiques compris » à 0,20** : c'est beaucoup plus sévère que le contrat et que la loi. À Berne, avec le modèle du
-   02.12.2026, ça affichait 0,80 contre 0,20.
+   thermiques compris » à 0,20** : c'est beaucoup plus sévère que le contrat et que la loi. (Le 0,80 de notre étude du
+   02.12.2026 est celui d'un autre projet : voir la correction en tête.)
 3. **Mais même au sens du contrat, la Permabox de décembre ne passait pas partout** : mur 0,176 ✅, toiture avec traverses
    C 60 × 90 **0,323 ❌**, plancher avec solives **0,428 ❌** (nos calculs 2D du 02.12.2026). À refaire sur l'étude actuelle (capots,
    réisolation intérieure de la 8e série).
@@ -201,9 +210,9 @@ façade contre la halle) : il faut relancer l'étude actuelle avant de conclure.
 
 | # | Risque | Ce qu'on sait | Ce qu'il faut faire |
 |---|---|---|---|
-| R1 | **U 0,20 du contrat, paroi par paroi** | mur 0,176 ✅ ; toiture avec traverses C 0,323 ❌ ; plancher avec solives 0,428 ❌ | relancer l'étude actuelle ; chercher dans « Solutions » ce qui ramène toiture et plancher ≤ 0,20 (isolant continu sous les solives, au-dessus ou sous les traverses) ; trancher avec le client ce que veut dire « in allen Bereichen » (Q1) |
-| R2 | **La preuve du permis ne tient peut-être plus** | marge du permis de la halle ≈ 29 000 kWh/an ≈ **370 W/K**. Les ponts de la Permabox que la méthode catalogue ne voit pas : jonctions de toiture 149 + poteaux 67 + jonctions de plancher 82 + angles rentrants 7 = **≈ 305 W/K ≈ 80 % de la marge**. Box entières (780 W/K) contre « 0,20 partout » sur leur enveloppe (≈ 194 W/K) : ≈ +590 W/K, soit ≈ +46 000 kWh/an > marge | la variante « box en annexe » change de toute façon la géométrie de la preuve : demander à l'AGG / à l'architecte ASP si un échange de plans avec un nouveau formulaire EN-102b est exigé, et qui le fait (Q2). Le LV met la responsabilité sur nous |
-| R3 | Annexe calculée seule | si l'autorité fait calculer l'annexe comme une zone à part : QT ≈ 780 × 78 000 / 324 ≈ 188 kWh/m² contre QH,li ≈ 59 (Ath/AE ≈ 3,0) | même action que R2 ; montre que les ponts aux jonctions décident de tout |
+| R1 | **U 0,20 du contrat, paroi par paroi** ⚠ *chiffres du modèle de décembre = autre projet (correction en tête)* | mur 0,176 ✅ ; toiture avec traverses C 0,323 ❌ ; plancher avec solives 0,428 ❌ | relancer l'étude actuelle ; chercher dans « Solutions » ce qui ramène toiture et plancher ≤ 0,20 (isolant continu sous les solives, au-dessus ou sous les traverses) ; trancher avec le client ce que veut dire « in allen Bereichen » (Q1) |
+| R2 | **La preuve du permis ne tient peut-être plus** ⚠ *chiffres du modèle de décembre = autre projet (correction en tête)* | marge du permis de la halle ≈ 29 000 kWh/an ≈ **370 W/K**. Les ponts de la Permabox que la méthode catalogue ne voit pas : jonctions de toiture 149 + poteaux 67 + jonctions de plancher 82 + angles rentrants 7 = **≈ 305 W/K ≈ 80 % de la marge**. Box entières (780 W/K) contre « 0,20 partout » sur leur enveloppe (≈ 194 W/K) : ≈ +590 W/K, soit ≈ +46 000 kWh/an > marge | la variante « box en annexe » change de toute façon la géométrie de la preuve : demander à l'AGG / à l'architecte ASP si un échange de plans avec un nouveau formulaire EN-102b est exigé, et qui le fait (Q2). Le LV met la responsabilité sur nous |
+| R3 | Annexe calculée seule ⚠ *chiffres du modèle de décembre = autre projet (correction en tête)* | si l'autorité fait calculer l'annexe comme une zone à part : QT ≈ 780 × 78 000 / 324 ≈ 188 kWh/m² contre QH,li ≈ 59 (Ath/AE ≈ 3,0) | même action que R2 ; montre que les ponts aux jonctions décident de tout |
 | R4 | **Portes à U 1,0 dans le dossier du permis** | le pré-calcul de Berne prenait 2,0 | vérifier les portes extérieures prévues (fiche, U réel) |
 | R5 | **Le concept de chauffage et de ventilation diffère du permis** | permis : chauffage et froid par la ventilation, récupération de chaleur 72 % ; LV : radiateurs, pas de froid, 8 volumes/h | coordonner avec Fortil (MEP) ; mise à jour des formulaires EN-101 BE, EN-103 et EN-105 ; puissance de chauffage à dimensionner par Spantech |
 | R6 | **Eau chaude ≥ 50 % renouvelable** (condition AUE, contraignante) | LV : un chauffe-eau thermodynamique (COP ≥ 3,8) par local de douche, 2 700 l/jour à 60 °C | à suivre avec le MEP ; hors module thermique |
@@ -228,8 +237,9 @@ classique appliquée à des box : la preuve passe sur le papier, le bâtiment r�
 1. **On juge sur la mauvaise grandeur.**
    - Le verdict principal compare un U moyen ponts compris à 0,20.
    - Ni le contrat ni la loi ne sont écrits comme ça : le contrat parle du U des parois, la loi du besoin de chaleur.
-   - Effet : la Permabox paraît « 4 fois trop mauvaise » (0,80) alors qu'au sens du contrat, il faut surtout corriger la
-     toiture et le plancher. Et la vraie menace n'apparaît pas : les ponts aux jonctions qui mangent la marge du bilan du permis.
+   - Effet : un U moyen ponts compris paraît toujours « bien trop mauvais » face à une limite écrite pour le U des parois,
+     alors qu'au sens du contrat il faut regarder paroi par paroi ; et l'effet des ponts sur le bilan n'apparaît pas à part.
+     (Le 0,80 de décembre, cité ici d'abord, est celui d'un autre projet : correction en tête.)
    - À changer : afficher **trois résultats séparés** :
      - U de chaque paroi comparé à l'exigence applicable ;
      - ponts thermiques et H_T, avec leur effet sur le bilan ;

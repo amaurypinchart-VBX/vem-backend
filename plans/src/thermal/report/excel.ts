@@ -8,8 +8,10 @@ import { capCodes } from '../core/caps';
 import { fRsiMin, zoneConditions } from '../core/zones';
 import { capTextIn, locationLabelIn } from './capPlan';
 import type { Lang } from './i18n';
-import { THERMAL_LABELS } from './i18n';
+import { THERMAL_LABELS, nb } from './i18n';
 import { KIND_NAMES, LAYERS_REPORT, MONTAGE_ROW_LABELS, sheetText } from './layersI18n';
+import { bilanOf } from '../core/bilanParts';
+import { BILAN_LABELS, requirementRowIn, requirementTextIn } from './bilanI18n';
 
 const STYLES: Record<string, XStyle> = {
   title: { bold: true, size: 14 },
@@ -36,20 +38,35 @@ export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: Thermal
   const h = (v: string): XCell => ({ v, s: 'head' });
   const c = (v: string | number | null): XCell => ({ v, s: typeof v === 'number' ? 'num' : 'cell' });
   const area = (e: EnvelopeElement) => s.overrides.areas?.[e] ?? env.totals[e];
+  const BL = BILAN_LABELS[lang];
+  const byReq = res.verdictBasis === 'requirement' && !!s.requirement;
+  const bl = bilanOf(res, s.target.value);
   const summary: XSheet = {
     name: S.summary,
-    columns: [60, 18],
+    columns: [60, 18, 12, 40, 16],
     rows: [
       [{ v: `${L.coverTitle} — ${title}`, s: 'title' }],
       [],
       [h(S.item), h(S.value)],
+      ...(byReq && s.requirement ? [[c(BL.kvRequirement), c(requirementTextIn(lang, s.requirement).name)]] : []),
+      [c(byReq ? BL.verdictSentence[res.verdict] : L.verdictSentence[res.verdict]), c(byReq ? BL.verdict[res.verdict] : L.verdict[res.verdict])],
       [c(`${L.t.Umean} (W/m²K)`), c(r(res.Umean))],
-      [c(`${L.t.target} (W/m²K)`), c(s.target.value)],
+      [c(`${byReq ? BL.kvTarget : L.t.target} (W/m²K)`), c(s.target.value)],
       [c(L.t.eta), c(r(res.eta, 2))],
       [c(`${L.t.HT}`), c(r(res.H, 1))],
       [c(`${L.t.area} (m²)`), c(r(res.area, 1))],
       [c(L.coverFields.place), c(s.climate.place)],
-      [c(L.verdictSentence[res.verdict]), c(L.verdict[res.verdict])],
+      [],
+      [{ v: BL.title, s: 'bold' }],
+      [h(BL.cols[0]), h(BL.cols[2]), h(BL.cols[3]), h(BL.cols[4]), h(BL.cols[5])],
+      ...bl.parts.map((p) => [
+        c(BL.parts[p.key]),
+        c(r(p.H, 1)),
+        c(p.share !== undefined ? r(p.share * 100, 0) : null),
+        c(p.rows.map((x) => `${requirementRowIn(lang, x.key, nb(lang, x.limit, 2))} → ${nb(lang, x.value, 3)}`).join(lang === 'fr' ? ' ; ' : '; ') || BL.noReq[p.key]),
+        c(p.verdict ? BL.verdict[p.verdict] : BL.info),
+      ]),
+      [c(BL.envelope), c(r(res.H, 1)), c(100), c(byReq ? BL.internal : BL.studyTarget), c(BL.verdict[res.targetVerdict])],
     ],
   };
   const parts: XSheet = {
