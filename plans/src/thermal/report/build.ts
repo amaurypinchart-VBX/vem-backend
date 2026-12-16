@@ -45,7 +45,7 @@ import { studyStatuses } from '../core/statuses';
 import { projectText } from '../core/audit';
 import { studyContributions } from '../core/contributions';
 import { CONTRIB_LABELS, contribLabel } from './contribI18n';
-import { contributionBlocks, qualificationBlocks } from './contribTable';
+import { contributionBlocks, faceRegisterBlocks, qualificationBlocks } from './contribTable';
 
 
 type P2 = [number, number];
@@ -481,6 +481,11 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       .filter((c) => (s.overrides.lengths?.[c] ?? env.lengths[c] ?? 0) > 0)
       .map((c) => [L.classes[c], String(env.bridges.filter((b) => b.cls === c).length), N(s.overrides.lengths?.[c] ?? env.lengths[c] ?? 0, 1)]),
   );
+  // registre des faces (lot 2)
+  if (r.faces?.length) {
+    h2(runs.length ? '3.5' : '3.4', CONTRIB_LABELS[lang].register.title);
+    blocks.push(...faceRegisterBlocks(lang, r.faces));
+  }
 
   // ─── 4 parois ───
   h1('4', L.s.parts);

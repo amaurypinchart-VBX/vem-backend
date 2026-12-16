@@ -37,6 +37,7 @@ import { LayersCard } from './LayersCard';
 import { RequirementFields } from './RequirementFields';
 import { BilanPartsTable } from './BilanPartsTable';
 import { ContributionsTable } from './ContributionsTable';
+import { FaceRegisterTable } from './FaceRegisterTable';
 import { studyContributions } from '../../thermal/core/contributions';
 import { StatusPanel } from './StatusPanel';
 import { STATUS_ICON, studyStatuses } from '../../thermal/core/statuses';
@@ -432,6 +433,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
               <SidesCard env={env} settings={settings} set={set} lib={lib} />
               {(env.counts.levels > 1 || topology.modules.some((m) => m.below.length)) && <StackChoice settings={settings} set={set} />}
               <Quantities env={env} settings={settings} set={set} />
+              {result?.faces && <FaceRegisterTable faces={result.faces} />}
             </div>
           </div>
           <div className="card">

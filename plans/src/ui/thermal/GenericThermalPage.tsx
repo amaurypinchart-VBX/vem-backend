@@ -9,13 +9,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, ThermalStudyRecord, VemUser } from '../../api/vem';
 import { PROJECT_ID, vem } from '../../api/vem';
 import { ContributionsTable } from './ContributionsTable';
+import { FACE_SOURCE_COLOR, FaceRegisterTable } from './FaceRegisterTable';
+import { PlanTrace } from './PlanTrace';
+import type { GenericAdjacent } from '../../thermal/core/faceRegister';
 import { genericContributions } from '../../thermal/core/contributions';
 import { StatusPanel } from './StatusPanel';
 import { THERMAL_ENGINE_VERSION, importStudyFile, studyFile } from '../../thermal/core/audit';
 import type { GenericStudyResult, GenericStudySettings } from '../../thermal/core/genericStudy';
 import { defaultGenericSettings, genericJunctionDetail, genericStatusInput } from '../../thermal/core/genericStudy';
 import type { GenericBuilding, GenericFloorKind, GenericOpening, P2 } from '../../thermal/core/genericBuilding';
-import { edgesOf, rectOutline } from '../../thermal/core/genericBuilding';
+import { edgesOf, genericEnvelope, rectOutline } from '../../thermal/core/genericBuilding';
 import { GENERIC_JUNCTION_LABEL, type GenericJunctionKind } from '../../thermal/core/genericJunction';
 import type { DetailSpec } from '../../thermal/core/detail';
 import type { UseKey } from '../../thermal/core/zones';
@@ -92,6 +95,13 @@ function Plan({ b, sel, onEdge }: { b: GenericBuilding; sel?: string; onEdge?: (
           return (
             <g key={e.id} style={{ cursor: onEdge ? 'pointer' : undefined }} onClick={() => onEdge?.(e.id)} data-edge={e.id}>
               <line x1={e.a[0]} y1={-e.a[1]} x2={e.b[0]} y2={-e.b[1]} stroke={sel === e.id ? '#dc2626' : 'transparent'} strokeWidth={160} />
+              {(() => {
+                // lot 2 : couleur de la face — saisie (baies saisies ou « aucune » confirmé), à qualifier, mitoyen
+                const adj = b.walls.adjacent?.[e.id];
+                const toQualify = (!n && !(b.walls.noOpenings ?? []).includes(e.id)) || (adj?.kind === 'local-non-chauffe' && adj.b === undefined);
+                const color = adj?.kind === 'batiment-chauffe' ? '#64748b' : toQualify ? FACE_SOURCE_COLOR['a-qualifier'] : FACE_SOURCE_COLOR.saisie;
+                return <line x1={e.a[0]} y1={-e.a[1]} x2={e.b[0]} y2={-e.b[1]} stroke={color} strokeWidth={70} strokeOpacity={0.8} data-face-state={adj?.kind === 'batiment-chauffe' ? 'mitoyen' : toQualify ? 'a-qualifier' : 'saisie'} />;
+              })()}
               <text x={mx + e.normal[0] * 700} y={-(my + e.normal[1] * 700)} fontSize={360} textAnchor="middle" fill="#475569">
                 {e.id}
                 {n ? ` · ${n} baie${n > 1 ? 's' : ''}` : ''}
@@ -101,6 +111,70 @@ function Plan({ b, sel, onEdge }: { b: GenericBuilding; sel?: string; onEdge?: (
         }),
       )}
     </svg>
+    </div>
+  );
+}
+
+/** Ce qu'il y a derrière un côté (un seul choix par côté) et « aucune baie » confirmé (lot 2). */
+function EdgeLimits({ b, edge, setB }: { b: GenericBuilding; edge: string; setB: (f: (b: GenericBuilding) => GenericBuilding) => void }) {
+  const adj = b.walls.adjacent?.[edge];
+  const kind = adj?.kind ?? 'exterieur';
+  const setAdj = (a: GenericAdjacent | undefined) =>
+    setB((bb) => {
+      const next = { ...(bb.walls.adjacent ?? {}) };
+      if (!a || a.kind === 'exterieur') delete next[edge];
+      else next[edge] = a;
+      return { ...bb, walls: { ...bb.walls, adjacent: next } };
+    });
+  const hasOpenings = b.openings.some((o) => o.edge === edge);
+  const zero = (b.walls.noOpenings ?? []).includes(edge);
+  return (
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 6 }} data-testid="generic-edge-limits">
+      <label>
+        derrière ce côté{' '}
+        <select
+          value={kind}
+          onChange={(e) => {
+            const k = e.target.value as GenericAdjacent['kind'];
+            setAdj(k === 'exterieur' ? undefined : k === 'local-non-chauffe' ? { kind: k } : { kind: k });
+          }}
+          data-testid="generic-edge-adjacent"
+        >
+          <option value="exterieur">air extérieur</option>
+          <option value="local-non-chauffe">local non chauffé (b à saisir)</option>
+          <option value="batiment-chauffe">bâtiment chauffé</option>
+        </select>
+      </label>
+      {adj?.kind === 'local-non-chauffe' && (
+        <>
+          <label>b {numIn(adj.b, (v) => setAdj({ ...adj, b: v }), 'generic-edge-b', 56, '0.05')}</label>
+          <input placeholder="source de b (EN ISO 13789, saisie…)" value={adj.source ?? ''} onChange={(e) => setAdj({ ...adj, source: e.target.value || undefined })} style={{ width: 220 }} data-testid="generic-edge-b-source" />
+        </>
+      )}
+      {adj?.kind === 'batiment-chauffe' && (
+        <label>
+          température du voisin (°C) {numIn(adj.theta, (v) => setAdj({ ...adj, theta: v }), 'generic-edge-theta', 56, '0.5')}{' '}
+          <span className="hint">même consigne ⇒ aucune perte, hors surface de référence</span>
+        </label>
+      )}
+      {!hasOpenings && (
+        <label>
+          <input
+            type="checkbox"
+            checked={zero}
+            onChange={(e) =>
+              setB((bb) => {
+                const set = new Set(bb.walls.noOpenings ?? []);
+                if (e.target.checked) set.add(edge);
+                else set.delete(edge);
+                return { ...bb, walls: { ...bb.walls, noOpenings: [...set] } };
+              })
+            }
+            data-testid="generic-edge-no-openings"
+          />{' '}
+          aucune baie sur ce côté (confirmé)
+        </label>
+      )}
     </div>
   );
 }
@@ -190,6 +264,18 @@ function BuildingTab({ s, set }: { s: GenericStudySettings; set: Set }) {
             </button>
           </div>
           <Plan b={b} />
+          <PlanTrace
+            levels={b.levels.map((l) => ({ id: l.id, name: l.name }))}
+            onOutline={(i, outline, src) => setLevel(i, { outline, source: { kind: 'plan', ...src, at: new Date().toISOString() } })}
+          />
+          {b.levels.some((l) => l.source?.kind === 'plan') && (
+            <div className="hint" data-testid="level-sources">
+              {b.levels
+                .filter((l) => l.source?.kind === 'plan')
+                .map((l) => `${l.name} : tracé sur « ${l.source?.file} »${l.source?.page ? ` p. ${l.source.page}` : ''} (${l.source?.ref})`)
+                .join(' · ')}
+            </div>
+          )}
         </div>
       </div>
       <div className="card">
@@ -273,6 +359,8 @@ function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; 
   const [edgeSel, setEdgeSel] = useState<string | undefined>();
   const setOpening = (id: string, patch: Partial<GenericOpening>) => setB((bb) => ({ ...bb, openings: bb.openings.map((o) => (o.id === id ? { ...o, ...patch } : o)) }));
   const oRes = new Map((result?.openings ?? []).map((o) => [o.id, o]));
+  // lot 2 : baies refusées (hors du mur, chevauchement, surface dépassée) — contrôlées sans attendre le calcul
+  const refusedBy = useMemo(() => new Map(genericEnvelope(b).refused.map((x) => [x.id, x.text])), [b]);
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <div className="card">
@@ -335,6 +423,7 @@ function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; 
                 </button>
               </div>
             )}
+            {edgeSel && <EdgeLimits b={b} edge={edgeSel} setB={setB} />}
           </div>
         </div>
       </div>
@@ -353,6 +442,7 @@ function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; 
                   <th>Type</th>
                   <th>l × h (mm)</th>
                   <th>Nombre</th>
+                  <th title="position le long du côté depuis son début, et allège — facultatif">x / allège (mm)</th>
                   <th>Uw saisi</th>
                   <th>ou Ug / Uf / ψg / cadre (mm)</th>
                   <th>Pose</th>
@@ -383,6 +473,14 @@ function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; 
                       {numIn(o.w, (v) => v && setOpening(o.id, { w: v }), `opening-${o.id}-w`, 60)} × {numIn(o.h, (v) => v && setOpening(o.id, { h: v }), `opening-${o.id}-h`, 60)}
                     </td>
                     <td>{numIn(o.count, (v) => v && setOpening(o.id, { count: Math.max(1, Math.round(v)) }), `opening-${o.id}-n`, 44)}</td>
+                    <td>
+                      {numIn(o.x, (v) => setOpening(o.id, { x: v }), `opening-${o.id}-x`, 60)} / {numIn(o.y, (v) => setOpening(o.id, { y: v }), `opening-${o.id}-y`, 50)}
+                      {refusedBy.get(o.id) && (
+                        <div style={{ color: '#dc2626' }} data-testid={`opening-${o.id}-refused`}>
+                          refusée : {refusedBy.get(o.id)}
+                        </div>
+                      )}
+                    </td>
                     <td>{numIn(o.Uw, (v) => setOpening(o.id, { Uw: v }), `opening-${o.id}-uw`, 54, '0.01')}</td>
                     <td>
                       {numIn(o.Ug, (v) => setOpening(o.id, { Ug: v }), `opening-${o.id}-ug`, 50, '0.01')} {numIn(o.Uf, (v) => setOpening(o.id, { Uf: v }), `opening-${o.id}-uf`, 50, '0.01')}{' '}
@@ -482,6 +580,7 @@ function ResultsTab({ s, r, lib }: { s: GenericStudySettings; r: GenericStudyRes
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <StatusPanel r={{ ...genericStatusInput(r), engine: r.engine }} identity={{ project: s.project, revision: s.revision, origin: s.origin }} migrations={s.migrations} testid="generic-status" />
+      <FaceRegisterTable faces={r.faces} testid="generic-faces" />
       <ContributionsTable cs={genericContributions(r)} testid="generic-terms" />
       <div className="card">
         <div className="card-head">

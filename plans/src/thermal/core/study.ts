@@ -26,6 +26,8 @@ import type { LayerSheet, MontageRow, MontageSettings, UnderfloorSetting } from 
 import { layerSheet, montageRows } from './layerSheet';
 import { suspendedFloor } from './iso13370';
 import { DEFAULT_TARGET } from './target';
+import type { FaceRow } from './faceRegister';
+import { viewboxFaces } from './faceRegister';
 import type { RequirementCheck, RequirementSet } from './requirements';
 import { checkRequirements } from './requirements';
 import { RS } from './surface';
@@ -448,6 +450,8 @@ export interface SurfaceTerm {
 
 export interface StudyResult {
   inputKey: string;
+  /** lot 2 : registre des faces (brut, baies, net, derrière, b, source) */
+  faces?: FaceRow[];
   /** termes surfaciques face par face (lot 3) */
   surfaceTerms?: SurfaceTerm[];
   /** questions à régler (une par valeur à vérifier, avec l'action pour y répondre) */
@@ -1536,6 +1540,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   return {
     inputKey: studyKey(env, settings),
     surfaceTerms,
+    faces: viewboxFaces(surfaceTerms, env.facades, (sid) => (sid && settings.sides?.[sid]?.exposure === 'heated' ? 'contre un bâtiment chauffé : b selon sa température (0 sans description)' : sid && settings.sides?.[sid]?.exposure === 'unheated' ? 'côté contre un local non chauffé : b saisi' : undefined)),
     ...(allQuestions.length ? { questions: allQuestions } : {}),
     ...(confirmed.length ? { confirmed } : {}),
     vapour,

@@ -36,6 +36,17 @@ export interface ContribLabels {
   qualStatus: Record<EngineQualification['status'], string>;
   engines: Record<EngineId, { name: string; checks: string; boundary: string; missing: string }>;
   sheet: string;
+  register: {
+    title: string;
+    intro: string;
+    cols: [string, string, string, string, string, string, string, string, string];
+    element: Record<'wall' | 'roof' | 'floor', string>;
+    source: Record<'reconnue' | 'saisie' | 'supposee-fermee' | 'a-qualifier', string>;
+    openings: Record<'model' | 'entered' | 'confirmed-zero' | 'not-entered', string>;
+    totals: (gross: string, openings: string, net: string, ref: string) => string;
+    bToEnter: string;
+    party: string;
+  };
 }
 
 const FR_ENGINES = (): ContribLabels['engines'] => ({
@@ -116,6 +127,17 @@ export const CONTRIB_LABELS: Record<Lang, ContribLabels> = {
     qualStatus: { 'validated-reference': 'validé sur référence', 'not-validated': 'non validé sur cas de référence' },
     engines: FR_ENGINES(),
     sheet: 'Bilan détaillé',
+    register: {
+      title: 'Registre des faces',
+      intro: 'Chaque face de l’enveloppe : surface brute, baies, surface nette, ce qu’il y a derrière (une seule affectation par face), facteur b, source de la géométrie et état des baies. « Aucune baie (confirmé) » et « non renseignées » sont distincts : la seconde reste à qualifier.',
+      cols: ['Face', 'Paroi', 'Brut (m²)', 'Baies (m²)', 'Net (m²)', 'Derrière', 'b', 'Source', 'Baies'],
+      element: { wall: 'mur', roof: 'toiture', floor: 'plancher' },
+      source: { reconnue: 'reconnue (modèle)', saisie: 'saisie', 'supposee-fermee': 'supposée fermée', 'a-qualifier': 'à qualifier' },
+      openings: { model: 'lues dans le modèle', entered: 'saisies', 'confirmed-zero': 'aucune (confirmé)', 'not-entered': 'non renseignées' },
+      totals: (g, o, n, r) => `Total : brut ${g} m², baies ${o} m², net ${n} m² ; surface de référence (b > 0, hors mitoyen) ${r} m².`,
+      bToEnter: 'à saisir',
+      party: 'hors référence',
+    },
   },
   en: {
     title: 'Term-by-term balance',
@@ -192,6 +214,17 @@ export const CONTRIB_LABELS: Record<Lang, ContribLabels> = {
       },
     },
     sheet: 'Detailed balance',
+    register: {
+      title: 'Register of faces',
+      intro: 'Each face of the envelope: gross area, openings, net area, what lies behind (one assignment per face), factor b, source of the geometry and state of the openings. « None (confirmed) » and « not given » are distinct: the latter remains to be qualified.',
+      cols: ['Face', 'Element', 'Gross (m²)', 'Openings (m²)', 'Net (m²)', 'Behind', 'b', 'Source', 'Openings'],
+      element: { wall: 'wall', roof: 'roof', floor: 'floor' },
+      source: { reconnue: 'recognised (model)', saisie: 'entered', 'supposee-fermee': 'assumed closed', 'a-qualifier': 'to qualify' },
+      openings: { model: 'read from the model', entered: 'entered', 'confirmed-zero': 'none (confirmed)', 'not-entered': 'not given' },
+      totals: (g, o, n, r) => `Total: gross ${g} m², openings ${o} m², net ${n} m²; reference area (b > 0, party walls excluded) ${r} m².`,
+      bToEnter: 'to enter',
+      party: 'outside the reference',
+    },
   },
   de: {
     title: 'Bilanz Term für Term',
@@ -268,6 +301,17 @@ export const CONTRIB_LABELS: Record<Lang, ContribLabels> = {
       },
     },
     sheet: 'Bilanz detailliert',
+    register: {
+      title: 'Flächenverzeichnis',
+      intro: 'Jede Fläche der Gebäudehülle: Bruttofläche, Öffnungen, Nettofläche, angrenzender Bereich (eine Zuordnung je Fläche), Faktor b, Herkunft der Geometrie und Stand der Öffnungen. « Keine (bestätigt) » und « nicht angegeben » sind verschieden: Letzteres ist noch zu klären.',
+      cols: ['Fläche', 'Bauteil', 'Brutto (m²)', 'Öffnungen (m²)', 'Netto (m²)', 'Angrenzend', 'b', 'Herkunft', 'Öffnungen'],
+      element: { wall: 'Wand', roof: 'Dach', floor: 'Boden' },
+      source: { reconnue: 'erkannt (Modell)', saisie: 'eingegeben', 'supposee-fermee': 'als geschlossen angenommen', 'a-qualifier': 'zu klären' },
+      openings: { model: 'aus dem Modell', entered: 'eingegeben', 'confirmed-zero': 'keine (bestätigt)', 'not-entered': 'nicht angegeben' },
+      totals: (g, o, n, r) => `Summe: brutto ${g} m², Öffnungen ${o} m², netto ${n} m²; Bezugsfläche (b > 0, ohne angrenzende beheizte Gebäude) ${r} m².`,
+      bToEnter: 'einzugeben',
+      party: 'außerhalb der Bezugsfläche',
+    },
   },
 };
 

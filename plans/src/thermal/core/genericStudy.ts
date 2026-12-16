@@ -34,6 +34,9 @@ import { RS } from './surface';
 import type { MigrationTrace, ProjectRef, RevisionRef } from './audit';
 import { THERMAL_ENGINE_VERSION, projectText, requirementApplies } from './audit';
 import type { StatusInput } from './statuses';
+import type { FaceRow, OpeningsState } from './faceRegister';
+import { adjacentB } from './faceRegister';
+import type { Adjacent } from './contributions';
 
 export interface GenericStudySettings {
   version: 1;
@@ -87,6 +90,9 @@ export interface GenericSurfaceResult {
   b: number;
   H?: number;
   from?: string;
+  /** contre un bâtiment chauffé : hors surface de référence (lot 2) */
+  party?: boolean;
+  bSource?: string;
 }
 
 export interface GenericJunctionResult {
@@ -125,6 +131,8 @@ export interface GenericOpeningResult {
 
 export interface GenericStudyResult {
   env: GenericEnvelope;
+  /** lot 2 : registre des faces (brut, baies, net, derrière, b, source, état des baies) */
+  faces: FaceRow[];
   surfaces: GenericSurfaceResult[];
   openings: GenericOpeningResult[];
   junctions: GenericJunctionResult[];
@@ -286,7 +294,9 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
   }
 
   // ─── baies (EN ISO 10077-1) ───
-  const openings: GenericOpeningResult[] = b.openings.map((o) => {
+  // seules les baies acceptées par l'enveloppe (côté trouvé, dimensions, ni refusées) sont comptées
+  const accepted = new Set(env.surfaces.filter((x) => x.opening).map((x) => x.opening as string));
+  const openings: GenericOpeningResult[] = b.openings.filter((o) => accepted.has(o.id)).map((o) => {
     const area = (o.w / 1000) * (o.h / 1000) * o.count;
     if (o.Uw !== undefined) return { id: o.id, kind: o.kind, edge: o.edge, w: o.w, h: o.h, count: o.count, area, U: o.Uw, from: 'saisi', missing: [] };
     const r = o.kind === 'window' ? windowU({ w: o.w, h: o.h, frame: o.frame ?? 0, Ug: o.Ug, Uf: o.Uf, psiG: o.psiG }) : doorU({ w: o.w, h: o.h, frame: o.frame ?? 0, Up: o.Ug, Uf: o.Uf });
@@ -298,22 +308,67 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
   if (openings.some((o) => o.from === 'saisi')) toVerify.push('baies : U saisis, à confirmer par la fiche du fabricant');
 
   // ─── surfaces ───
+  // lot 2 : baies refusées (hors du mur, chevauchement, surface dépassée) : ni soustraites ni comptées ⇒ incomplet
+  for (const x of env.refused) missing.push(`baie refusée — ${x.text}`);
+  // lot 2 : chaque mur a un seul côté adjacent ; b selon ce qu'il y a derrière (bâtiment chauffé à la même consigne : 0)
+  const thetaOfLevel = (level: number) => {
+    const L = b.levels[level];
+    return zoneConditions(s.zones[L?.id ?? ''] ?? { use: L?.use ?? 'bureau', heated: true }, climate).theta;
+  };
+  const adjOf = (edge?: string) => (edge ? b.walls.adjacent?.[edge] : undefined);
+  const wallB = new Map<string, ReturnType<typeof adjacentB>>();
+  for (const sf of env.surfaces) if (sf.element === 'wall' && sf.edge) wallB.set(sf.edge, adjacentB(adjOf(sf.edge), thetaOfLevel(sf.level), climate.thetaE));
+  const bMissing = [...wallB.entries()].filter(([, x]) => x.missing).map(([e]) => e);
+  if (bMissing.length) missing.push(`côtés contre un local non chauffé sans facteur b : ${bMissing.join(', ')}`);
+  for (const [e, x] of wallB) if (x.verify) toVerify.push(`côté ${e} : ${x.verify}`);
   const surfaces: GenericSurfaceResult[] = [];
   const byKey = new Map<string, GenericSurfaceResult>();
   for (const sf of env.surfaces) {
     if (sf.element === 'window' || sf.element === 'door') continue;
-    const key = `${sf.element}:${sf.construction ?? ''}:${sf.below ?? ''}`;
+    const wb = sf.element === 'wall' && sf.edge ? wallB.get(sf.edge) : undefined;
+    const key = `${sf.element}:${sf.construction ?? ''}:${sf.below ?? ''}${wb && (wb.b !== 1 || wb.party) ? `:b${Math.round(wb.b * 1e6) / 1e6}${wb.party ? ':mitoyen' : ''}` : ''}`;
     let cur = byKey.get(key);
     if (!cur) {
       const c = cons(sf.construction);
       const Uv = sf.element === 'floor' ? (sf.below && sf.below !== b.floor.kind ? UfloorC : floorU) : sf.element === 'roof' ? (sf.construction === b.roof.construction ? Uroof : U[sf.construction ?? '']) : U[sf.construction ?? ''];
-      const bb = sf.element === 'floor' && sf.below === 'unheated' ? floorB : 1;
-      cur = { key, element: sf.element, label: c?.name ?? sf.element, construction: sf.construction, area: 0, U: Uv, b: bb, from: sf.element === 'floor' ? b.floor.kind : undefined };
+      const bb = sf.element === 'floor' && sf.below === 'unheated' ? floorB : (wb?.b ?? 1);
+      cur = { key, element: sf.element, label: c?.name ?? sf.element, construction: sf.construction, area: 0, U: Uv, b: bb, from: sf.element === 'floor' ? b.floor.kind : undefined, ...(wb?.party ? { party: true } : {}), ...(wb?.source ? { bSource: wb.source } : {}) };
       byKey.set(key, cur);
       surfaces.push(cur);
     }
     cur.area += sf.area;
   }
+  // registre des faces (lot 2) : brut, baies, net, derrière, b, source, état des baies
+  const confirmedZero = new Set(b.walls.noOpenings ?? []);
+  const withOpenings = new Set((b.openings ?? []).map((o) => o.edge));
+  const faces: FaceRow[] = env.surfaces
+    .filter((sf) => sf.element === 'wall' || sf.element === 'roof' || sf.element === 'floor')
+    .map((sf) => {
+      const wb = sf.element === 'wall' && sf.edge ? wallB.get(sf.edge) : undefined;
+      const adj = adjOf(sf.edge);
+      const adjacent: Adjacent = sf.element === 'floor' ? (sf.below === 'ground' ? 'sol' : sf.below === 'crawl' ? 'vide-sanitaire' : sf.below === 'unheated' ? 'local-non-chauffe' : 'exterieur') : adj?.kind ?? 'exterieur';
+      const state: OpeningsState = sf.element !== 'wall' ? 'model' : withOpenings.has(sf.edge ?? '') ? 'entered' : confirmedZero.has(sf.edge ?? '') ? 'confirmed-zero' : 'not-entered';
+      const gross = sf.gross ?? sf.area;
+      const bb = sf.element === 'floor' && sf.below === 'unheated' ? floorB : (wb?.b ?? 1);
+      return {
+        id: sf.id,
+        level: sf.level,
+        element: sf.element as FaceRow['element'],
+        label: sf.edge ?? b.levels[sf.level]?.name ?? sf.id,
+        gross,
+        openings: sf.openingsArea ?? 0,
+        net: sf.area,
+        adjacent,
+        b: bb,
+        ...(wb?.source ? { bSource: wb.source } : sf.element === 'floor' && sf.below === 'unheated' ? { bSource: b.floor.b === undefined ? 'b 0,5 supposé (à saisir)' : 'b saisi' } : {}),
+        party: !!wb?.party,
+        source: wb?.missing || state === 'not-entered' ? 'a-qualifier' : 'saisie',
+        openingsState: state,
+        ...(wb?.missing ? { bMissing: true } : {}),
+      } satisfies FaceRow;
+    });
+  const toQualify = faces.filter((f) => f.element === 'wall' && f.openingsState === 'not-entered' && !f.party).map((f) => f.label);
+  if (toQualify.length) toVerify.push(`côtés sans baie renseignée (à qualifier) : ${toQualify.join(', ')} — saisir les baies ou confirmer « aucune baie »`);
   for (const sf of surfaces) sf.H = sf.U !== undefined ? sf.U * sf.area * sf.b : undefined;
   for (const o of openings)
     surfaces.push({ key: `${o.kind}:${o.id}`, element: o.kind, label: `${o.kind === 'window' ? 'Fenêtre' : 'Porte'} ${o.id} (${o.count} × ${num(o.w / 1000, 2)} × ${num(o.h / 1000, 2)} m)`, area: o.area, U: o.U, b: 1, H: o.U !== undefined ? o.U * o.area : undefined });
@@ -392,7 +447,8 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
   }
 
   // ─── bilan ───
-  const area = sum(surfaces.map((x) => x.area));
+  // surface de référence : sans les parois contre un bâtiment chauffé (mitoyen) — leur perte reste comptée dans H_T
+  const area = sum(surfaces.filter((x) => !x.party).map((x) => x.area));
   const Hsurfaces = sum(surfaces.map((x) => x.H ?? NaN));
   const Hbridges = sum(junctions.map((x) => x.H ?? NaN));
   const H = Hsurfaces + Hbridges;
@@ -487,6 +543,7 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
 
   return {
     env,
+    faces,
     surfaces,
     openings,
     junctions,

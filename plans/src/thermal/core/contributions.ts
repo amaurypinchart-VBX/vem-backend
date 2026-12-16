@@ -260,7 +260,7 @@ export function genericContributions(r: GenericStudyResult): Contribution[] {
   const out: Contribution[] = [];
   for (const x of r.surfaces) {
     const floorKind = x.element === 'floor' ? x.from : undefined;
-    const adjacent: Adjacent = floorKind === 'ground' ? 'sol' : floorKind === 'crawl' ? 'vide-sanitaire' : floorKind === 'unheated' || Math.abs(x.b - 1) > 1e-9 ? 'local-non-chauffe' : 'exterieur';
+    const adjacent: Adjacent = x.party ? 'batiment-chauffe' : floorKind === 'ground' ? 'sol' : floorKind === 'crawl' ? 'vide-sanitaire' : floorKind === 'unheated' || Math.abs(x.b - 1) > 1e-9 ? 'local-non-chauffe' : 'exterieur';
     const opening = x.element === 'window' || x.element === 'door';
     out.push({
       id: `S:${x.key}`,
@@ -270,7 +270,8 @@ export function genericContributions(r: GenericStudyResult): Contribution[] {
       ...(x.U !== undefined ? { coef: x.U } : {}),
       multiplicity: 1,
       b: r6(x.b),
-      ...(Math.abs(x.b - 1) > 1e-9 ? { bSource: 'b saisi pour le plancher sur local non chauffé' } : {}),
+      ...(x.bSource ? { bSource: x.bSource } : Math.abs(x.b - 1) > 1e-9 ? { bSource: 'b saisi pour le plancher sur local non chauffé' } : {}),
+      ...(x.party ? { reason: 'hors de la surface de référence du U moyen (perte comptée dans H_T)' } : {}),
       adjacent,
       convention: 'exterieure',
       method: floorKind === 'ground' || floorKind === 'crawl' ? 'EN ISO 13370' : opening ? 'EN ISO 10077-1 simplifiée ou U saisi' : 'EN ISO 6946 (période 2D pour une ossature)',

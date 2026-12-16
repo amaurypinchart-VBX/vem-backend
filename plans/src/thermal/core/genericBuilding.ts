@@ -16,6 +16,8 @@
 import '../../core/clipperFix';
 import { Clipper, FillRule, Paths64 } from 'clipper2-js';
 import type { UseKey } from './zones';
+import type { GenericAdjacent, OpeningIssue } from './faceRegister';
+import { checkOpenings } from './faceRegister';
 
 export type P2 = [number, number];
 
@@ -43,6 +45,8 @@ export interface GenericLevel {
   /** mm, plancher à plancher (dernier niveau : jusqu'au-dessus de la toiture) */
   height: number;
   use?: UseKey;
+  /** lot 2 : d'où vient le contour (cotes saisies, ou tracé sur un plan calibré : fichier, page, échelle) */
+  source?: { kind: 'cotes' | 'plan'; file?: string; page?: number; mmPerUnit?: number; ref?: string; at?: string };
 }
 
 export interface GenericOpening {
@@ -62,6 +66,9 @@ export interface GenericOpening {
   frame?: number;
   /** position dans l'épaisseur du mur (pose) */
   position?: 'outer' | 'middle' | 'inner';
+  /** lot 2 : position le long du côté (mm depuis son début) et allège (mm) — absentes = non données */
+  x?: number;
+  y?: number;
 }
 
 export interface GenericColumn {
@@ -95,7 +102,15 @@ export interface GenericBuilding {
     b?: number;
   };
   roof: { construction: string; /** pente (°) : aire = aire en plan / cos */ pitch?: number };
-  walls: { construction: string; /** côté → paroi type */ byEdge?: Record<string, string> };
+  walls: {
+    construction: string;
+    /** côté → paroi type */
+    byEdge?: Record<string, string>;
+    /** lot 2 : côté → ce qu'il y a derrière (un seul par côté ; absent = air extérieur) */
+    adjacent?: Record<string, GenericAdjacent>;
+    /** lot 2 : côtés dont on a confirmé qu'ils n'ont aucune baie */
+    noOpenings?: string[];
+  };
   intermediate?: { construction?: string; slab?: 'through' | 'inside' };
   openings: GenericOpening[];
   columns?: GenericColumn[];
@@ -128,6 +143,9 @@ export interface GenericSurface {
   edge?: string;
   /** m² (murs : nets de leurs baies) */
   area: number;
+  /** murs : surface brute et surface des baies acceptées (m²) */
+  gross?: number;
+  openingsArea?: number;
   orientation?: number;
   construction?: string;
   opening?: string;
@@ -178,6 +196,8 @@ export interface GenericEnvelope {
   /** volume chauffé (m³, dimensions extérieures) */
   volume: number;
   warnings: string[];
+  /** lot 2 : baies refusées (hors du mur, chevauchement, surface dépassée) — ni soustraites ni comptées */
+  refused: OpeningIssue[];
 }
 
 const TOL = 10; // mm : côtés colinéaires / superposés
@@ -336,20 +356,29 @@ export function genericEnvelope(b: GenericBuilding): GenericEnvelope {
   const allEdges = new Map(edgesBy.flat().map((e) => [e.id, e]));
   const openingsBy = new Map<string, GenericOpening[]>();
   let thresholdWarned = false;
-  for (const o of b.openings ?? []) {
+  // lot 2 : une baie hors de son mur, qui en chevauche une autre ou qui dépasse la surface du mur est refusée
+  const valid = (b.openings ?? []).filter((o) => {
     const e = allEdges.get(o.edge);
     if (!e) {
       warnings.push(`baie ${o.id} : côté ${o.edge} introuvable — pas comptée`);
-      continue;
+      return false;
     }
-    const n = Math.max(0, Math.round(o.count ?? 1));
-    if (!(o.w > 0 && o.h > 0) || !n) {
+    if (!(o.w > 0 && o.h > 0) || !Math.max(0, Math.round(o.count ?? 1))) {
       warnings.push(`baie ${o.id} : dimensions ou nombre manquants — pas comptée`);
-      continue;
+      return false;
     }
-    const lvh = b.levels[e.level].height;
-    if (o.h > lvh) warnings.push(`baie ${o.id} : plus haute que le niveau (${o.h} > ${lvh} mm)`);
-    if ((o.w * n) / 1000 > e.length + 1e-6) warnings.push(`baie ${o.id} : plus large que le côté ${o.edge}`);
+    return true;
+  });
+  const refused: OpeningIssue[] = [];
+  for (const e of allEdges.values()) {
+    const ops = valid.filter((o) => o.edge === e.id);
+    if (ops.length) refused.push(...checkOpenings(e.length * 1000, b.levels[e.level].height, ops.map((o) => ({ id: o.id, x: o.x, y: o.y, w: o.w, h: o.h, count: o.count }))));
+  }
+  const refusedIds = new Set(refused.map((x) => x.id));
+  for (const o of valid) {
+    if (refusedIds.has(o.id)) continue;
+    const e = allEdges.get(o.edge) as GenericEdge;
+    const n = Math.max(0, Math.round(o.count ?? 1));
     openingsBy.set(o.edge, [...(openingsBy.get(o.edge) ?? []), o]);
     const A = (o.w / 1000) * (o.h / 1000) * n;
     surfaces.push({ id: `op:${o.id}`, element: o.kind, level: e.level, edge: e.id, area: A, orientation: e.orientation, opening: o.id, construction: e.construction });
@@ -370,7 +399,7 @@ export function genericEnvelope(b: GenericBuilding): GenericEnvelope {
       const gross = e.length * lvh;
       const ops = sum((openingsBy.get(e.id) ?? []).map((o) => (o.w / 1000) * (o.h / 1000) * Math.max(0, Math.round(o.count ?? 1))));
       if (ops > gross + 1e-6) warnings.push(`côté ${e.id} : baies plus grandes que le mur — mur compté nul`);
-      surfaces.push({ id: `${e.id}:wall`, element: 'wall', level: e.level, edge: e.id, area: Math.max(0, gross - ops), orientation: e.orientation, construction: e.construction });
+      surfaces.push({ id: `${e.id}:wall`, element: 'wall', level: e.level, edge: e.id, area: Math.max(0, gross - ops), gross, openingsArea: ops, orientation: e.orientation, construction: e.construction });
     }
 
   // ─── angles ───
@@ -493,6 +522,7 @@ export function genericEnvelope(b: GenericBuilding): GenericEnvelope {
     totals,
     volume: sum(levels.map((l) => l.area * (l.height / 1000))),
     warnings,
+    refused,
   };
 }
 

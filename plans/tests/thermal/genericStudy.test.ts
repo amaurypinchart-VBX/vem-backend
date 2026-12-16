@@ -120,6 +120,9 @@ describe('rapport de l’étude d’un bâtiment saisi', () => {
       const all = out.pages.map((p) => textOf(p.svg)).join('\n');
       expect(all).not.toMatch(/undefined|NaN/);
       expect(all).toContain(lang === 'fr' ? 'Ponts thermiques' : lang === 'en' ? 'Thermal bridges' : 'Wärmebrücken');
+      // lots 2 et 3 : registre des faces, bilan détaillé, qualification des moteurs
+      expect(all).toContain(lang === 'fr' ? 'Registre des faces' : lang === 'en' ? 'Register of faces' : 'Flächenverzeichnis');
+      expect(all).toContain(lang === 'fr' ? '(surfacique)' : lang === 'en' ? '(surface)' : '(flächig)');
       expect(out.pages.filter((p) => /<rect[^>]*fill="#/.test(p.svg)).length).toBeGreaterThan(0);
     }
   }, 120000);

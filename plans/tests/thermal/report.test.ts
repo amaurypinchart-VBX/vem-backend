@@ -117,9 +117,9 @@ describe('rapport thermique', () => {
   });
   it('bilan détaillé (lot 3) : les trois familles dans la formule et le tableau, qualification des moteurs (fr / en / de)', () => {
     const words = {
-      fr: ['Bilan détaillé terme par terme', '(surfacique)', '(linéique)', '(ponctuel)', 'Qualification des moteurs numériques', 'non validé sur cas de référence'],
-      en: ['Term-by-term balance', '(surface)', '(linear)', '(point)', 'Qualification of the numerical engines', 'not validated on reference cases'],
-      de: ['Bilanz Term für Term', '(flächig)', '(linear)', '(punktuell)', 'Qualifizierung der numerischen Rechenkerne', 'nicht an Referenzfällen validiert'],
+      fr: ['Bilan détaillé terme par terme', '(surfacique)', '(linéique)', '(ponctuel)', 'Qualification des moteurs numériques', 'non validé sur cas de référence', 'Registre des faces', 'reconnue (modèle)'],
+      en: ['Term-by-term balance', '(surface)', '(linear)', '(point)', 'Qualification of the numerical engines', 'not validated on reference cases', 'Register of faces', 'recognised (model)'],
+      de: ['Bilanz Term für Term', '(flächig)', '(linear)', '(punktuell)', 'Qualifizierung der numerischen Rechenkerne', 'nicht an Referenzfällen validiert', 'Flächenverzeichnis', 'erkannt (Modell)'],
     };
     for (const lang of ['fr', 'en', 'de'] as const) {
       const all = buildThermalReport(input(lang, 'compact', false)).pages.map((p) => textOf(p.svg)).join(' ').replace(/\s+/g, ' ');

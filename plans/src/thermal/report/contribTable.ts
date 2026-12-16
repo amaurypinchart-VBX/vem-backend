@@ -3,6 +3,8 @@
 import type { Block, Cell } from '../../structure/report/doc';
 import { GREY, SIZE, VERDICT_COLORS } from '../../structure/report/doc';
 import type { Contribution } from '../core/contributions';
+import type { FaceRow } from '../core/faceRegister';
+import { registerTotals } from '../core/faceRegister';
 import { balanceOf, contributionH } from '../core/contributions';
 import { ENGINE_QUALIFICATION } from '../core/validation';
 import type { Lang } from './i18n';
@@ -73,5 +75,33 @@ export function qualificationBlocks(lang: Lang): Block[] {
         return [e.name, { text: CL.qualStatus[q.status], color: q.status === 'validated-reference' ? VERDICT_COLORS.ok : VERDICT_COLORS.limit }, `${e.checks}. ${e.boundary}.`, q.status === 'validated-reference' ? '—' : e.missing];
       }),
     },
+  ];
+}
+
+/** Registre des faces (lot 2) : un tableau + les totaux, dans la langue du rapport. */
+export function faceRegisterBlocks(lang: Lang, faces: FaceRow[]): Block[] {
+  const F = CONTRIB_LABELS[lang].register;
+  const A = CONTRIB_LABELS[lang].adjacent;
+  const N = (v: number | undefined, d = 2) => nb(lang, v, d);
+  const t = registerTotals(faces);
+  const COLOR: Record<FaceRow['source'], string> = { reconnue: '#1d4ed8', saisie: '#15803d', 'supposee-fermee': '#b45309', 'a-qualifier': VERDICT_COLORS.incomplete };
+  return [
+    { t: 'para', text: F.intro, size: SIZE.small },
+    {
+      t: 'table',
+      cols: F.cols.map((title, k) => ({ title, w: [1.6, 0.8, 0.8, 0.8, 0.8, 1.4, 0.5, 1.2, 1.2][k], align: k >= 2 && k <= 4 ? ('end' as const) : k === 6 ? ('end' as const) : undefined })),
+      rows: faces.map((f) => [
+        f.label,
+        F.element[f.element],
+        N(f.gross),
+        f.openings ? N(f.openings) : '—',
+        N(f.net),
+        f.party ? `${A[f.adjacent]} (${F.party})` : A[f.adjacent],
+        f.bMissing ? { text: F.bToEnter, color: VERDICT_COLORS.incomplete } : N(f.b, 2),
+        { text: F.source[f.source], color: COLOR[f.source] },
+        F.openings[f.openingsState],
+      ]),
+    },
+    { t: 'para', text: F.totals(N(t.gross, 1), N(t.openings, 1), N(t.net, 1), N(t.reference, 1)), size: SIZE.small },
   ];
 }

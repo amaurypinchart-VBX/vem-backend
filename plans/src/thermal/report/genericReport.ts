@@ -9,7 +9,7 @@ import { studyStatuses } from '../core/statuses';
 import { projectText } from '../core/audit';
 import { genericContributions } from '../core/contributions';
 import { CONTRIB_LABELS } from './contribI18n';
-import { contributionBlocks, qualificationBlocks } from './contribTable';
+import { contributionBlocks, faceRegisterBlocks, qualificationBlocks } from './contribTable';
 import { A4, BRAND, GREY, INK, PAGE, RULE, SIZE, VERDICT_COLORS, paginate, r2, renderPage, svgLine, svgRect, svgText, tocEntries, verdictIcon, watermarkSvg, wordmark } from '../../structure/report/doc';
 import { textWidth, wrapText } from '../../structure/report/metrics';
 import type { Verdict } from '../core/records';
@@ -262,6 +262,9 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
     h2('3.3', G.openings);
     table(cols(G.openCols, [1, 1, 0.8, 1.4, 1, 1.2], [2, 4]), r.openings.map((o) => [o.id, o.edge, String(o.count), `${N(o.w / 1000, 2)} × ${N(o.h / 1000, 2)}`, N(o.U, 2), o.from]));
   }
+  // registre des faces (lot 2)
+  h2(r.openings.length ? '3.4' : '3.3', CONTRIB_LABELS[lang].register.title);
+  blocks.push(...faceRegisterBlocks(lang, r.faces));
 
   // 4 parois (calcul de chaque paroi type)
   h1('4', G.parts);
