@@ -426,8 +426,30 @@ export interface StudyQuestion {
   answers: string[];
 }
 
+/** Terme surfacique d'une face de l'enveloppe (lot 3) : U, A, b, mitoyen ou non, type de mur. */
+export interface SurfaceTerm {
+  id: string;
+  element: EnvelopeElement;
+  moduleId?: string;
+  sideId?: string;
+  /** m² */
+  area: number;
+  U?: number;
+  /** facteur de réduction (box non chauffée voisine, local non chauffé, bâtiment chauffé décrit) */
+  b: number;
+  /** contre un bâtiment chauffé (hors surface de référence) */
+  party: boolean;
+  wall?: string;
+  /** contre une box non chauffée de l'installation */
+  unheatedBox?: boolean;
+  /** surface saisie à la main (remplace le modèle) */
+  entered?: boolean;
+}
+
 export interface StudyResult {
   inputKey: string;
+  /** termes surfaciques face par face (lot 3) */
+  surfaceTerms?: SurfaceTerm[];
   /** questions à régler (une par valeur à vérifier, avec l'action pour y répondre) */
   questions?: StudyQuestion[];
   /** hypothèses confirmées dans l'étude et appliquées (texte français, pour l'écran ; le rapport le refait par langue) */
@@ -802,6 +824,27 @@ export function studyElements(list: PointElement[], build: ViewboxBuild, lookup:
 }
 
 /** Calcule toute l'étude. */
+/** Lot 3 : la formule de H_T écrit toujours les trois familles (surfacique, linéique, ponctuel), même à zéro. */
+export const HT_FORMULA = 'H_T = Σ b·U·A + Σ b·ψ·l + Σ b·χ';
+
+/** H par famille tiré des postes (les postes d'information, contre un bâtiment chauffé, en font partie avec leur H). */
+export function htFamilies(postes: Poste[]): { surface: number; linear: number; point: number } {
+  const f = { surface: 0, linear: 0, point: 0 };
+  for (const p of postes) {
+    if (p.H === undefined || !Number.isFinite(p.H)) continue;
+    if (p.unit === 'pt') f.point += p.H;
+    else if (p.kind === 'bridge') f.linear += p.H;
+    else f.surface += p.H;
+  }
+  return f;
+}
+
+/** « H_T = 120,4 (surfacique) + 30,1 (linéique) + 2,0 (ponctuel) = 152,5 W/K » — les mots dans la langue voulue. */
+export function htWithValues(postes: Poste[], H: number, fmt: (v: number) => string, words: [string, string, string] = ['surfacique', 'linéique', 'ponctuel']): string {
+  const f = htFamilies(postes);
+  return `H_T = ${fmt(f.surface)} (${words[0]}) + ${fmt(f.linear)} (${words[1]}) + ${fmt(f.point)} (${words[2]}) = ${fmt(H)} W/K`;
+}
+
 export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, lib0: ThermalLibrary, opts: RunOptions = {}): StudyResult {
   const lib = studyLibrary(settings, lib0);
   const lookup = materialLookup(lib);
@@ -1375,6 +1418,21 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   }
   for (const p of postes) if (p.H !== undefined && Number.isFinite(H)) p.share = p.H / H;
   postes.sort((a, b) => (b.H ?? 0) - (a.H ?? 0));
+  // lot 3 : termes surfaciques face par face (U, A, b, ce qu'il y a derrière) — le bilan détaillé et la formule en
+  // sont tirés ; deux faces à b différents restent séparées
+  const UofSurface = (e: EnvelopeElement, sideId?: string) =>
+    e === 'wall' ? (sideWall(settings, sideId) === settings.wall ? Uwall : wallTypes.get(sideWall(settings, sideId))?.U) : e === 'roof' ? Uroof : e === 'floor' ? Ufloor : e === 'door' ? Udoor : glazingU;
+  const surfaceTerms: SurfaceTerm[] = [];
+  for (const e of ELEMS) {
+    if (settings.overrides.areas?.[e] !== undefined) {
+      if (area(e) > 0) surfaceTerms.push({ id: `${e}:saisi`, element: e, area: area(e), ...(UofSurface(e) !== undefined ? { U: UofSurface(e) } : {}), b: 1, party: false, ...(e === 'wall' ? { wall: settings.wall } : {}), entered: true });
+      continue;
+    }
+    for (const x of env.surfaces.filter((y) => y.element === e)) {
+      const U = UofSurface(e, x.sideId);
+      surfaceTerms.push({ id: x.id, element: e, moduleId: x.moduleId, ...(x.sideId ? { sideId: x.sideId } : {}), area: x.area, ...(U !== undefined ? { U } : {}), b: (x.b ?? 1) * sideB(settings, x.sideId), party: party(x), ...(e === 'wall' ? { wall: sideWall(settings, x.sideId) } : {}), ...(x.b !== undefined && x.b !== 1 ? { unheatedBox: true } : {}) });
+    }
+  }
 
   // exigence d'une autre affaire (dossier d'un autre projet, étude importée) : gardée, jamais appliquée
   const reqApplies = requirementApplies(settings.requirement, settings.project);
@@ -1418,8 +1476,8 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       key: 'thermal.HT',
       title: 'Coefficient de transmission de l’enveloppe',
       clause: 'EN ISO 13789:2017 (dimensions extérieures)',
-      formula: 'H_T = Σ b·U·A + Σ ψ·l',
-      withValues: `H_T = ${postes.filter((p) => p.H !== undefined).map((p) => num(p.H as number, 1)).join(' + ')} = ${num(H, 1)} W/K`,
+      formula: HT_FORMULA,
+      withValues: htWithValues(postes, H, (v) => num(v, 1)),
       result: H,
     });
     records.push({
@@ -1477,6 +1535,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const allQuestions = [...matList, ...questions, ...notes];
   return {
     inputKey: studyKey(env, settings),
+    surfaceTerms,
     ...(allQuestions.length ? { questions: allQuestions } : {}),
     ...(confirmed.length ? { confirmed } : {}),
     vapour,

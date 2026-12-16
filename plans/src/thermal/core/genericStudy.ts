@@ -403,7 +403,7 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
   const quality: GenericStudyResult['quality'] = incomplete ? 'incomplete' : toVerify.length ? 'suggested' : 'ok';
   const verdict = thermalVerdict(eta, quality);
   if (Number.isFinite(H)) {
-    records.push({ key: 'thermal.HT', title: 'Coefficient de transmission de l’enveloppe', clause: 'EN ISO 13789:2017 (dimensions extérieures)', formula: 'H_T = Σ b·U·A + Σ ψ·l', withValues: `H_T = ${num(Hsurfaces, 1)} + ${num(Hbridges, 1)} = ${num(H, 1)} W/K`, result: H });
+    records.push({ key: 'thermal.HT', title: 'Coefficient de transmission de l’enveloppe', clause: 'EN ISO 13789:2017 (dimensions extérieures)', formula: 'H_T = Σ b·U·A + Σ b·ψ·l + Σ b·χ', withValues: `H_T = ${num(Hsurfaces, 1)} + ${num(Hbridges, 1)} + 0 = ${num(H, 1)} W/K`, result: H });
     records.push({ key: 'thermal.Umean', title: 'U moyen de l’enveloppe (ponts thermiques compris)', clause: 'EN ISO 13789:2017', formula: 'U = H_T / A', withValues: `U = ${num(H, 1)} / ${num(area, 1)} = ${num(Umean as number, 3)} W/m²K ≤ ${num(target, 2)} ?`, result: Umean, limit: target, eta });
   }
   const postes = [

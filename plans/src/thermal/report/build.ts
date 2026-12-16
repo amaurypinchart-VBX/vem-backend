@@ -15,7 +15,7 @@ import type { Envelope, EnvelopeElement } from '../core/envelope';
 import type { Cap, JunctionClass } from '../core/presets';
 import type { DetailResult, DetailSpec } from '../core/detail';
 import type { LocationResult, StudyResult, ThermalStudySettings } from '../core/study';
-import { DOOR_CLASSES, sideB, stackMode, studyLibrary, wallConstruction, withLining, withPose } from '../core/study';
+import { DOOR_CLASSES, HT_FORMULA, htWithValues, sideB, stackMode, studyLibrary, wallConstruction, withLining, withPose } from '../core/study';
 import { buildWithWall } from '../core/wallDraw';
 import type { WallRecipe } from '../core/wallRecipe';
 import { recipeName } from '../core/wallRecipe';
@@ -43,6 +43,9 @@ import { BILAN_LABELS, requirementTextIn } from './bilanI18n';
 import { GLOBAL_VERDICT, STATUS_LABELS } from './statusI18n';
 import { studyStatuses } from '../core/statuses';
 import { projectText } from '../core/audit';
+import { studyContributions } from '../core/contributions';
+import { CONTRIB_LABELS, contribLabel } from './contribI18n';
+import { contributionBlocks, qualificationBlocks } from './contribTable';
 
 
 type P2 = [number, number];
@@ -984,8 +987,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     key: 'thermal.HT',
     title: L.rec.HT,
     clause: L.rec.clauseHT,
-    formula: 'H_T = Σ b·U·A + Σ ψ·l',
-    withValues: `H_T = ${postes.filter((p) => p.H !== undefined).map((p) => N(p.H as number, 1)).join(' + ')} = ${N(r.H, 1)} W/K`,
+    formula: HT_FORMULA,
+    withValues: htWithValues(r.postes, r.H ?? NaN, (v) => N(v, 1), CONTRIB_LABELS[lang].words),
     result: r.H,
   };
   const recU: CalcRecord = {
@@ -1010,6 +1013,10 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       r.requirements.rows.map((x) => [RQ.row(x.key, N(x.limit, 2)), x.value !== undefined ? N(x.value, 3) : '—', N(x.limit, 2), N(x.eta, 2), { text: RQ.verdict[x.verdict], color: VERDICT_COLORS[x.verdict] }]),
     );
   }
+
+  // bilan détaillé terme par terme (lot 3) : chaque terme élémentaire, les trois familles, les contrôles
+  h2('8.3', CONTRIB_LABELS[lang].title);
+  blocks.push(...contributionBlocks(lang, studyContributions(r), (c) => contribLabel(lang, c, wallNameOf)));
 
   // ─── 9 solutions ───
   h1('9', L.s.solutions);
@@ -1094,6 +1101,9 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     h2(`10.${++sub}`, L.s.warnings);
     blocks.push({ t: 'bullets', items: env.warnings.map((w) => warningIn(lang, w)), size: SIZE.small, color: GREY });
   }
+  // qualification des moteurs numériques (lot 3) : rien n'est « validé sur référence » sans rapport de test
+  h2(`10.${++sub}`, CONTRIB_LABELS[lang].qualTitle);
+  blocks.push(...qualificationBlocks(lang));
   blocks.push({ t: 'callout', verdict: 'incomplete', title: L.watermark, lines: [L.t.reserve] });
 
   // ─── annexe ───

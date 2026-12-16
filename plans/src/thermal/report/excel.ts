@@ -15,6 +15,8 @@ import { STATUS_LABELS } from './statusI18n';
 import { studyStatuses } from '../core/statuses';
 import { projectText } from '../core/audit';
 import { BILAN_LABELS, requirementRowIn, requirementTextIn } from './bilanI18n';
+import { balanceOf, contributionH, studyContributions } from '../core/contributions';
+import { CONTRIB_LABELS, contribLabel, contribState } from './contribI18n';
 
 const STYLES: Record<string, XStyle> = {
   title: { bold: true, size: 14 },
@@ -32,6 +34,9 @@ const SHEETS: Record<Lang, { summary: string; parts: string; bridges: string; lo
   en: { summary: 'Summary', parts: 'Elements', bridges: 'Thermal bridges', locations: 'Locations', caps: 'Caps', rooms: 'Rooms', risk: 'risk', ok: 'ok', value: 'Value', item: 'Quantity' },
   de: { summary: 'Zusammenfassung', parts: 'Bauteile', bridges: 'Wärmebrücken', locations: 'Stellen', caps: 'Kappen', rooms: 'Räume', risk: 'Risiko', ok: 'ok', value: 'Wert', item: 'Größe' },
 };
+
+const CONV_HEAD: Record<Lang, string> = { fr: 'Convention', en: 'Convention', de: 'Maßbezug' };
+const BJUST_HEAD: Record<Lang, string> = { fr: 'Justification de b', en: 'Reason for b', de: 'Begründung von b' };
 
 const r = (v: number | undefined, d = 3) => (v === undefined || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d);
 
@@ -166,5 +171,37 @@ export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: Thermal
     for (const row of res.montage) layerRows.push([c(MONTAGE_ROW_LABELS[lang][row.id]), c(row.product ?? ''), c(r(row.m, 1)), c(row.units ?? null), c(row.units !== undefined ? LR.units[row.unit ?? 'roll'] : '')]);
   }
   const layersSheet: XSheet = { name: LR.sheet, columns: [70, 22, 8, 10, 22], freezeRows: 1, rows: layerRows };
-  return writeXlsx(res.sheets?.length ? [summary, parts, bridges, locations, caps, rooms, layersSheet] : [summary, parts, bridges, locations, caps, rooms], STYLES);
+  // bilan détaillé terme par terme (lot 3) : même liste que le rapport et l'écran
+  const CL = CONTRIB_LABELS[lang];
+  const cs = studyContributions(res);
+  const bal = balanceOf(cs);
+  const unitQ = { surface: 'm²', linear: 'm', point: 'pt' } as const;
+  const termRows: XCell[][] = [[...CL.cols.map(h), h(CONV_HEAD[lang]), h(BJUST_HEAD[lang]), h(CL.checksTitle)]];
+  for (const f of ['surface', 'linear', 'point'] as const) {
+    for (const t of cs.filter((x) => x.family === f)) {
+      const H = contributionH(t);
+      termRows.push([
+        c(contribLabel(lang, t)),
+        c(CL.family[f]),
+        c(r(t.qty, f === 'point' ? 0 : 2)),
+        c(r(t.coef)),
+        c(t.multiplicity),
+        c(r(t.b, 3)),
+        c(CL.adjacent[t.adjacent]),
+        c(t.methodKey ? CL.method[t.methodKey] : t.method),
+        c(H === undefined ? null : r(H, 3)),
+        c(`${contribState(lang, t)}${t.status && t.status !== 'ok' ? ` · ${CL.status[t.status]}` : ''} (${unitQ[f]})`),
+        c(CL.convention[t.convention]),
+        c(t.bSource ?? ''),
+        c(t.flags.map((x) => CL.flags[x]).join(' ; ')),
+      ]);
+    }
+    termRows.push([{ v: CL.subtotal(CL.family[f]), s: 'bold' } as XCell, c(''), c(''), c(''), c(''), c(''), c(''), c(''), { v: r(bal.families[f].H, 3), s: 'total' } as XCell, c(''), c(''), c(''), c('')]);
+  }
+  termRows.push([{ v: CL.total, s: 'bold' } as XCell, c(''), c(''), c(''), c(''), c(''), c(''), c(''), { v: r(bal.H, 3), s: 'total' } as XCell, c(''), c(''), c(''), c('')]);
+  const fv = (v?: number) => (v === undefined ? '?' : nb(lang, v, 2));
+  termRows.push([c(bal.formula)]);
+  termRows.push([c(`H_T = ${fv(bal.families.surface.H)} (${CL.words[0]}) + ${fv(bal.families.linear.H)} (${CL.words[1]}) + ${fv(bal.families.point.H)} (${CL.words[2]}) = ${fv(bal.H)} W/K`)]);
+  const termsSheet: XSheet = { name: CL.sheet, columns: [44, 12, 10, 10, 6, 8, 18, 28, 10, 22, 20, 40, 50], freezeRows: 1, rows: termRows };
+  return writeXlsx(res.sheets?.length ? [summary, parts, termsSheet, bridges, locations, caps, rooms, layersSheet] : [summary, parts, termsSheet, bridges, locations, caps, rooms], STYLES);
 }

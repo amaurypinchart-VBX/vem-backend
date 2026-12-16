@@ -115,6 +115,19 @@ describe('rapport thermique', () => {
       }
     }
   });
+  it('bilan détaillé (lot 3) : les trois familles dans la formule et le tableau, qualification des moteurs (fr / en / de)', () => {
+    const words = {
+      fr: ['Bilan détaillé terme par terme', '(surfacique)', '(linéique)', '(ponctuel)', 'Qualification des moteurs numériques', 'non validé sur cas de référence'],
+      en: ['Term-by-term balance', '(surface)', '(linear)', '(point)', 'Qualification of the numerical engines', 'not validated on reference cases'],
+      de: ['Bilanz Term für Term', '(flächig)', '(linear)', '(punktuell)', 'Qualifizierung der numerischen Rechenkerne', 'nicht an Referenzfällen validiert'],
+    };
+    for (const lang of ['fr', 'en', 'de'] as const) {
+      const all = buildThermalReport(input(lang, 'compact', false)).pages.map((p) => textOf(p.svg)).join(' ').replace(/\s+/g, ' ');
+      for (const w of words[lang]) expect(all, `${lang}: ${w}`).toContain(w);
+      expect(all).toContain('Σ b·U·A + Σ b·ψ·l + Σ b·χ');
+      expect(all).not.toContain('validé sur référence ✓');
+    }
+  });
   it('bâtiment chauffé voisin décrit : b dans le bilan, la façade et les réserves (fr / en / de)', () => {
     const f = env.facades.find((x) => x.moduleId === 'VBX-01')!;
     const s2: ThermalStudySettings = { ...settings, sides: { [f.id]: { exposure: 'heated' } }, heatedNeighbour: { label: 'Sporthalle', gap: 'closed', gapMm: 75, theta: 18 } };

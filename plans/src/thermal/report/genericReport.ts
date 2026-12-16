@@ -7,6 +7,9 @@ import type { Block, Cell, LaidPage, TableCol } from '../../structure/report/doc
 import { GLOBAL_VERDICT, STATUS_LABELS } from './statusI18n';
 import { studyStatuses } from '../core/statuses';
 import { projectText } from '../core/audit';
+import { genericContributions } from '../core/contributions';
+import { CONTRIB_LABELS } from './contribI18n';
+import { contributionBlocks, qualificationBlocks } from './contribTable';
 import { A4, BRAND, GREY, INK, PAGE, RULE, SIZE, VERDICT_COLORS, paginate, r2, renderPage, svgLine, svgRect, svgText, tocEntries, verdictIcon, watermarkSvg, wordmark } from '../../structure/report/doc';
 import { textWidth, wrapText } from '../../structure/report/metrics';
 import type { Verdict } from '../core/records';
@@ -340,9 +343,18 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
   // 9 bilan
   h1('9', G.bilan);
   for (const rec of r.records.filter((x) => x.key === 'thermal.HT' || x.key === 'thermal.Umean')) blocks.push({ t: 'record', rec, labels: L.record });
+  // bilan détaillé terme par terme (lot 3)
+  h2('9.1', CONTRIB_LABELS[lang].title);
+  blocks.push(
+    ...contributionBlocks(lang, genericContributions(r), (c) =>
+      c.family === 'linear' ? `${GJ_LABEL[lang][c.kind as GenericJunctionKind] ?? c.label} — ${cname(c.wall)}` : c.kind === 'glazing' || c.kind === 'door' ? `${L.elements[c.kind]} ${c.id.split(':').pop()}` : `${L.elements[(c.kind ?? 'wall') as 'wall']} — ${cname(c.wall)}`,
+    ),
+  );
 
   // 10 à vérifier
   h1('10', G.verify);
+  para(CONTRIB_LABELS[lang].qualTitle, { bold: true });
+  blocks.push(...qualificationBlocks(lang));
   if (r.missing.length) {
     para(G.missing, { bold: true });
     blocks.push({ t: 'bullets', items: r.missing, size: SIZE.small });

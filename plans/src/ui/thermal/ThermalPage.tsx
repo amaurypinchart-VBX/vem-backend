@@ -36,6 +36,8 @@ import { ElementsCard } from './ElementsCard';
 import { LayersCard } from './LayersCard';
 import { RequirementFields } from './RequirementFields';
 import { BilanPartsTable } from './BilanPartsTable';
+import { ContributionsTable } from './ContributionsTable';
+import { studyContributions } from '../../thermal/core/contributions';
 import { StatusPanel } from './StatusPanel';
 import { STATUS_ICON, studyStatuses } from '../../thermal/core/statuses';
 import { STATUS_LABELS } from '../../thermal/report/statusI18n';
@@ -1431,6 +1433,7 @@ function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; setti
               : 'verdict sur l’objectif interne du U moyen (aucune exigence réglée : choisir un « jeu connu » ou saisir le texte applicable ci-dessus).'}
           </div>
           <BilanPartsTable r={r} target={settings.target.value} />
+          <ContributionsTable cs={studyContributions(r)} />
           <div className="row">
             {r.verdictBasis === 'requirement' ? 'Objectif interne (indicateur) : ' : ''}U moyen de l’enveloppe, ponts thermiques compris ≤
             <input type="number" step={0.01} style={{ width: 80 }} value={settings.target.value} onChange={(e) => set((s) => ({ ...s, target: { ...s.target, value: Number(e.target.value), source: 'saisi dans l’étude' } }))} data-testid="target" />

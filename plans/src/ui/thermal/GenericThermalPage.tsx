@@ -8,6 +8,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, ThermalStudyRecord, VemUser } from '../../api/vem';
 import { PROJECT_ID, vem } from '../../api/vem';
+import { ContributionsTable } from './ContributionsTable';
+import { genericContributions } from '../../thermal/core/contributions';
 import { StatusPanel } from './StatusPanel';
 import { THERMAL_ENGINE_VERSION, importStudyFile, studyFile } from '../../thermal/core/audit';
 import type { GenericStudyResult, GenericStudySettings } from '../../thermal/core/genericStudy';
@@ -480,6 +482,7 @@ function ResultsTab({ s, r, lib }: { s: GenericStudySettings; r: GenericStudyRes
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <StatusPanel r={{ ...genericStatusInput(r), engine: r.engine }} identity={{ project: s.project, revision: s.revision, origin: s.origin }} migrations={s.migrations} testid="generic-status" />
+      <ContributionsTable cs={genericContributions(r)} testid="generic-terms" />
       <div className="card">
         <div className="card-head">
           <h2>Bilan</h2>
