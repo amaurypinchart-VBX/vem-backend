@@ -199,6 +199,15 @@ Ses réponses : plancher **1 ou 2 multiplex** selon les cas, **posés directemen
 - Les fiches techniques / DoP des produits réellement achetés (QuadCore exact, panneaux de toiture, portes, Nidaplast).
 - Le texte de l'exigence de Berne et les tableaux MuKEn / ordonnance bernoise / SIA 380/1 avec leur source.
 
+## Dossier G+P du permis de Berne (16.12.2026)
+
+`ANALYSE_Energienachweis_GP_Neufeld.md` : l'Energienachweis de Grolimund + Partner (24.08.2024), le rapport de l'office de
+l'énergie AUE (19.12.2024), le permis (25.07.2025) et le LV du contrat (K02001) relus et comparés au module. Réponse à la
+question 1 du 30.11.2026 par les documents : le LV dit « Für die gesamte Gebäudehülle gilt in allen Bereichen ein min. U-Wert
+von 0.2 W/m2K » (U de chaque paroi au sens de G+P, ponts à part dans le bilan SIA 380/1 — lecture à confirmer par écrit avec
+le client). La halle est autorisée 5 ans, donc avec les exigences d'un bâtiment neuf, contrôlées par une preuve par système
+(QH ≤ QH,li). Lots A–F proposés, rien de commencé.
+
 ## Questions encore ouvertes
 
 - Section et épaisseur des solives de plancher (60 × 80 ou 60 × 100, paroi ?), ce qu'il y a sous le plancher (plinthe ouverte / fermée), section exacte des gîtes de toiture.
