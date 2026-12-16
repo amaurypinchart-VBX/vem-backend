@@ -140,21 +140,9 @@ export const BILAN_LABELS: Record<Lang, BilanLabels> = {
 
 /** Nom, référence et lecture des jeux de départ dans la langue du rapport (un jeu saisi garde son texte). */
 const SEED_TEXT: Record<string, Partial<Record<Lang, { name: string; ref: string; note?: string }>>> = {
-  'REQ-BERNE-LV-K02001': {
-    en: {
-      name: 'Bern (Gymnasium Neufeld) — contract LV K02001: U ≤ 0.20 W/m²K walls, roof, floor',
-      ref: 'LV K02001 (specification of the AGG, appendix to the contract), p. 5',
-      note: 'Reading adopted, to be confirmed by the AGG (Q1): maximum U of each opaque element, repetitive framing included (2D period U), thermal bridges counted separately; doors and windows outside this requirement (the permit file takes them at U 1.0 and Uw 1.48–2.15).',
-    },
-    de: {
-      name: 'Bern (Gymnasium Neufeld) — Vertrag LV K02001: U ≤ 0,20 W/m²K Wände, Dach, Boden',
-      ref: 'LV K02001 (Leistungsverzeichnis des AGG, Vertragsbeilage), S. 5',
-      note: 'Gewählte Auslegung, vom AGG zu bestätigen (Q1): maximaler U-Wert jedes opaken Bauteils, regelmässige Unterkonstruktion eingeschlossen (U der 2D-Periode), Wärmebrücken separat; Türen und Fenster nicht Teil dieser Anforderung (das Baugesuchsdossier rechnet sie mit U 1,0 und Uw 1,48–2,15).',
-    },
-  },
   'REQ-OBJECTIF-ENVELOPPE': {
-    en: { name: 'Project target (Bern): mean U of the envelope ≤ 0.20 W/m²K', ref: 'A. Pinchart 30.11.2026' },
-    de: { name: 'Projektziel (Bern): mittlerer U-Wert der Hülle ≤ 0,20 W/m²K', ref: 'A. Pinchart 30.11.2026' },
+    en: { name: 'Viewbox internal target: mean U of the envelope ≤ 0.20 W/m²K', ref: 'A. Pinchart 30.11.2026' },
+    de: { name: 'Internes Viewbox-Ziel: mittlerer U-Wert der Hülle ≤ 0,20 W/m²K', ref: 'A. Pinchart 30.11.2026' },
   },
 };
 

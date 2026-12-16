@@ -40,6 +40,9 @@ import type { SheetItem } from '../core/layerSheet';
 import { STACK_BAND, STACK_GAP, effectivePose, placedBands } from '../core/presets';
 import { bilanOf } from '../core/bilanParts';
 import { BILAN_LABELS, requirementTextIn } from './bilanI18n';
+import { GLOBAL_VERDICT, STATUS_LABELS } from './statusI18n';
+import { studyStatuses } from '../core/statuses';
+import { projectText } from '../core/audit';
 
 
 type P2 = [number, number];
@@ -341,19 +344,39 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   // ─── 1 synthèse ───
   h1('1', L.s.summary);
   para(L.t.intro(heated.length, levels, defaultTextIn(lang, s.climate.place)));
-  blocks.push({ t: 'callout', verdict, title: verdictSentence[verdict], lines: reasons.length ? reasons : [L.t.comparedQuantity(N(target, 2))] });
-  para(byReq && reqText ? BL.basisReq(reqText.name) : BL.basisTarget, { size: SIZE.small, color: GREY });
-  para(L.t.statusTitle, { bold: true });
+  // lot 1 : quatre statuts séparés (cible, entrées, humidité, procédure) et la conclusion globale en tête
+  const SL = STATUS_LABELS[lang];
+  const st = studyStatuses(r);
   blocks.push({
-    t: 'bullets',
-    items: [
-      ...(byReq && reqText ? [BL.statusRequirement(reqText.name, verdict)] : []),
-      L.t.statusObjective(r.targetVerdict, N(target, 2)),
-      L.t.statusRegulatory,
-      L.t.statusMoisture(risky.length + fieldRisk.length),
+    t: 'callout',
+    verdict: GLOBAL_VERDICT[st.global.level],
+    title: `${SL.head.global} : ${SL.global(st.global)}`,
+    lines: [
+      `${SL.head.target} — ${SL.level[st.target.level]} : ${SL.target(st.target, N)}`,
+      `${SL.head.inputs} — ${SL.level[st.inputs.level]} : ${SL.inputs(st.inputs)}`,
+      `${SL.head.moisture} — ${SL.level[st.moisture.level]} : ${SL.moisture(st.moisture)}`,
+      `${SL.head.regulatory} — ${SL.level[st.regulatory.level]} : ${SL.regulatory}`,
     ],
   });
+  para(`${verdictSentence[verdict]}. ${byReq && reqText ? BL.basisReq(reqText.name) : BL.basisTarget}`, { size: SIZE.small, color: GREY });
+  para(L.t.statusTitle, { bold: true });
+  blocks.push({ t: 'bullets', items: reasons.length ? reasons : [L.t.comparedQuantity(N(target, 2))] });
   para(L.t.statusProvisional, { size: SIZE.small, color: GREY });
+  // identification du calcul : affaire, révision du modèle, version du moteur (de l'affaire jusqu'à la grandeur affichée)
+  para(SL.identity.title, { bold: true });
+  blocks.push({
+    t: 'kv',
+    rows: [
+      [SL.identity.project, s.project?.number || s.project?.name ? projectText(s.project) : `${inp.project.number || '—'} — ${inp.project.name || '—'}`],
+      [SL.identity.variant, inp.version],
+      [SL.identity.revision, s.revision ? `${s.revision.label ?? s.revision.id}${s.revision.at ? ` (${fmtDate(new Date(s.revision.at))})` : ''}` : `${inp.model.fileName} (${inp.model.date})`],
+      [SL.identity.engine, r.engine ?? '—'],
+      [SL.identity.date, fmtDate(inp.date)],
+      ...(s.origin ? ([[SL.identity.origin, projectText(s.origin)]] as Array<[string, string]>) : []),
+      ...(s.migrations?.length ? ([[SL.identity.migrations, s.migrations.map((m) => m.id).join(', ')]] as Array<[string, string]>) : []),
+    ],
+    labelWidth: 70,
+  });
   h2('1.1', L.t.keyFigures);
   const kv: Array<[string, string]> = [
     ...(byReq && reqText ? ([[BL.kvRequirement, `${reqText.name} — ${RQ.verdict[verdict]}`]] as Array<[string, string]>) : []),
@@ -1164,16 +1187,21 @@ function renderCover(inp: ThermalReportInput, L: ThermalLabels, verdict: Verdict
     y += 4.6 + (lines.length - 1) * 3.8;
   }
   y += 2;
-  const c = VERDICT_COLORS[verdict];
-  const head =
+  // lot 1 : la couverture porte la conclusion globale (cible + entrées + humidité), la cible en première ligne
+  const gst = studyStatuses(inp.result);
+  const gv = GLOBAL_VERDICT[gst.global.level];
+  const SLc = STATUS_LABELS[inp.lang];
+  const c = VERDICT_COLORS[gv];
+  const targetHead =
     inp.result.verdictBasis === 'requirement' && s.requirement
       ? `${BILAN_LABELS[inp.lang].verdictSentence[verdict]} — ${BILAN_LABELS[inp.lang].coverReq(N(inp.result.Umean, 3), N(s.target.value, 2))}`
       : `${L.verdictSentence[verdict]} — U ${N(inp.result.Umean, 3)} / ${N(s.target.value, 2)} W/m²K`;
-  const lines = reasons.slice(0, 4).flatMap((r) => wrapText(r, right - x - 20, 2.6)).slice(0, 6);
+  const head = `${SLc.head.global} : ${SLc.level[gst.global.level]}`;
+  const lines = [targetHead, SLc.global(gst.global), ...reasons.slice(0, 3)].flatMap((r) => wrapText(r, right - x - 20, 2.6)).slice(0, 7);
   const boxH = 13 + lines.length * 3.5;
   p.push(svgRect(x, y, right - x, boxH, '#ffffff', c, 0.5, 1.5));
   p.push(`<rect x="${r2(x)}" y="${r2(y)}" width="${r2(right - x)}" height="${r2(boxH)}" rx="1.5" fill="${c}" fill-opacity="0.07"/>`);
-  p.push(verdictIcon(verdict, x + 8, y + 7, 8));
+  p.push(verdictIcon(gv, x + 8, y + 7, 8));
   p.push(svgText(x + 15, y + 8.6, head, { size: textWidth(head, 5, true) > right - x - 20 ? 4 : 5, bold: true, color: c }));
   lines.forEach((l, k) => p.push(svgText(x + 15, y + 13.5 + k * 3.5, l, { size: 2.6, color: INK })));
   y += boxH + 6;

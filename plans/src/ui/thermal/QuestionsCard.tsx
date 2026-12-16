@@ -6,6 +6,7 @@
 import { shortNote, verifiedNote } from '../../thermal/library/sourceNote';
 import { useState } from 'react';
 import type { ConfirmId, StudyQuestion, StudyResult, ThermalStudySettings } from '../../thermal/core/study';
+import { GEOMETRIC_CONFIRMATIONS } from '../../thermal/core/study';
 import { neighbourText } from '../../thermal/core/study';
 import { NeighbourForm } from './SidesCard';
 import type { Source } from '../../thermal/core/types';
@@ -38,6 +39,9 @@ const CONFIRM_UNIT: Record<ConfirmId, string> = { glazing: ' W/m²K', 'door-clas
 
 type Setter = (f: (s: ThermalStudySettings) => ThermalStudySettings) => void;
 
+/** révision du modèle au moment d'une confirmation (lot 1) */
+const revisionOf = (s: ThermalStudySettings) => (s.revision ? { revision: s.revision.id, ...(s.revision.label ? { revisionLabel: s.revision.label } : {}) } : {});
+
 export function QuestionsCard({ result, settings, set, state, onGo }: { result: StudyResult; settings: ThermalStudySettings; set: Setter; state: ThermalLibraryState; onGo: (s: GoStep) => void }) {
   const questions = result.questions ?? [];
   const confirmedIds = Object.keys(settings.confirmed ?? {}) as ConfirmId[];
@@ -64,7 +68,9 @@ export function QuestionsCard({ result, settings, set, state, onGo }: { result: 
                   <li key={id} data-testid={`confirmed-${id}`}>
                     {CONFIRM_LABEL[id]}
                     {c?.value !== undefined ? ` : ${fmtNumber(c.value, id === 'stack' ? 0 : 2)}${CONFIRM_UNIT[id]}` : ''}
-                    {id === 'adiabatic' && settings.heatedNeighbour ? ` (${neighbourText(settings.heatedNeighbour)})` : ''} — {c?.by ?? '?'}, {c?.at ? c.at.slice(0, 10).split('-').reverse().join('.') : ''}{' '}
+                    {id === 'adiabatic' && settings.heatedNeighbour ? ` (${neighbourText(settings.heatedNeighbour)})` : ''} — {c?.by ?? '?'}, {c?.at ? c.at.slice(0, 10).split('-').reverse().join('.') : ''}
+                    {c?.revisionLabel || c?.revision ? `, révision ${c.revisionLabel ?? c.revision}` : ', révision non notée (confirmation antérieure au 16.12.2026)'}
+                    {c?.revision && settings.revision && c.revision !== settings.revision.id && GEOMETRIC_CONFIRMATIONS.has(id) ? <b> — à revoir : faite sur une autre révision du modèle</b> : null}{' '}
                     <button
                       className="btn small"
                       onClick={() =>
@@ -146,7 +152,7 @@ function NeighbourAnswer({ area, settings, set, who, id }: { area?: number; sett
                 ...s,
                 heatedNeighbour: n,
                 // lame d'air ouverte : la façade compte comme dehors, plus rien à confirmer
-                ...(n.gap !== 'open' ? { confirmed: { ...(s.confirmed ?? {}), adiabatic: { at: new Date().toISOString(), by: who, ...(area !== undefined ? { value: area } : {}) } } } : {}),
+                ...(n.gap !== 'open' ? { confirmed: { ...(s.confirmed ?? {}), adiabatic: { at: new Date().toISOString(), by: who, ...(area !== undefined ? { value: area } : {}), ...revisionOf(s), what: `${CONFIRM_LABEL.adiabatic} (${neighbourText(n)})` } } } : {}),
               }));
               setOpen(false);
             }}
@@ -277,7 +283,9 @@ function ConfirmAnswer({ a, settings, set, who, id }: { a: Extract<StudyQuestion
         else if (a.id === 'door-pose') next = { ...next, door: { ...next.door, psi: value } };
         else if (a.id === 'stack') next = { ...next, build: { ...next.build, stack: value === STACK_GAP ? undefined : { ...(next.build.stack ?? {}), gap: value } } };
       }
-      return { ...next, confirmed: { ...(next.confirmed ?? {}), [a.id]: { at: new Date().toISOString(), by: who, ...(value !== undefined ? { value } : {}) } } };
+      // lot 1 : qui, quand, pour quelle révision du modèle, et ce qui a été confirmé en clair
+      const what = `${CONFIRM_LABEL[a.id]}${value !== undefined ? ` : ${fmtNumber(value, a.id === 'stack' ? 0 : 2)}${CONFIRM_UNIT[a.id]}` : ''}`;
+      return { ...next, confirmed: { ...(next.confirmed ?? {}), [a.id]: { at: new Date().toISOString(), by: who, ...(value !== undefined ? { value } : {}), ...revisionOf(s), what } } };
     });
   return (
     <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>

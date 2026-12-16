@@ -17,7 +17,9 @@ export const LIMIT_MARGIN = 0.05;
  */
 export function thermalVerdict(eta: number | undefined, quality: 'ok' | 'suggested' | 'incomplete' = 'ok'): Verdict {
   if (quality === 'incomplete' || eta === undefined || !Number.isFinite(eta)) return 'incomplete';
-  let v: Verdict = eta <= 1 - LIMIT_MARGIN + 1e-9 ? 'ok' : eta <= 1 + 1e-9 ? 'limit' : 'fail';
+  // seuils sur le nombre non arrondi (lot 1) : la tolérance n'absorbe que l'erreur d'arrondi des flottants
+  // (0,19 / 0,20 = 0,9499999999999998), jamais une valeur réellement au-dessus (0,950001 = limite, 1,000001 = dépassé)
+  let v: Verdict = eta <= 1 - LIMIT_MARGIN + 1e-12 ? 'ok' : eta <= 1 + 1e-12 ? 'limit' : 'fail';
   if (quality === 'suggested' && v === 'ok') v = 'limit';
   return v;
 }

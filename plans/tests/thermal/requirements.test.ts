@@ -8,9 +8,9 @@ const src = { kind: 'user' as const, ref: 'texte saisi pour le test', date: '202
 const set = (o: Partial<RequirementSet> = {}): RequirementSet => ({ id: 'T', name: 'Test', source: src, status: 'known', ...o });
 
 describe('exigences', () => {
-  it('jeux de départ : l’objectif de l’étude par défaut, puis l’exigence du contrat de Berne (texte cité)', () => {
-    expect(SEED_REQUIREMENTS).toHaveLength(2);
-    expect(SEED_REQUIREMENTS[1].source.quote).toBeTruthy();
+  it('jeu de départ : l’objectif interne seulement (l’exigence d’une autre affaire n’est jamais proposée)', () => {
+    expect(SEED_REQUIREMENTS).toHaveLength(1);
+    expect(SEED_REQUIREMENTS[0].project).toBeUndefined();
     expect(seedRequirements()[0].umean).toBe(defaultSettings().target.value);
     expect(SEED_REQUIREMENTS[0].umax).toBeUndefined();
   });

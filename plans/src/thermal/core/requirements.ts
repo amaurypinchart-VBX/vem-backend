@@ -6,6 +6,7 @@ import type { Source, Status } from './types';
 import type { Verdict } from './records';
 import { num, thermalVerdict, worstVerdict } from './records';
 import { DEFAULT_TARGET } from './target';
+import type { ProjectRef } from './audit';
 
 export type RequirementElement = 'wall' | 'roof' | 'floor' | 'window' | 'door';
 
@@ -26,6 +27,12 @@ export interface RequirementSet {
   /** facteur de température minimal (moisissure) */
   fRsiMin?: number;
   note?: string;
+  /**
+   * affaire à laquelle ce jeu appartient (contrat, cahier des charges d'un projet) : absent = saisi pour l'étude où il
+   * est réglé. Un jeu d'une autre affaire n'est jamais appliqué (`audit.ts` requirementApplies) — pas de
+   * rapprochement par ville ni par intitulé.
+   */
+  project?: ProjectRef;
 }
 
 export interface RequirementValues {
@@ -88,42 +95,22 @@ export function seedRequirements(): RequirementSet[] {
   return [
     {
       id: 'REQ-OBJECTIF-ENVELOPPE',
-      name: `Objectif du projet (Berne) : U moyen de l’enveloppe ≤ ${num(t.value, 2)} W/m²K`,
+      name: `Objectif interne Viewbox : U moyen de l’enveloppe ≤ ${num(t.value, 2)} W/m²K`,
       country: 'CH',
       source: { kind: 'user', ref: t.source ?? 'A. Pinchart 30.11.2026', date: '2026-11-30', by: 'A. Pinchart' },
       status: 'known',
       umean: t.value,
-      note: 'Objectif donné par le client du projet ; le texte réglementaire bernois (MuKEn / SIA 380/1) reste à saisir avec sa source.',
+      note: 'Objectif interne donné par A. Pinchart le 30.11.2026 (pré-étude Viewbox 6083RBERNSGE) : ce n’est ni une exigence réglementaire, ni la limite d’une autre affaire.',
     },
   ];
 }
 
 /**
- * Exigence du contrat de Berne (Gymnasium Neufeld, vestiaires provisoires) : cahier des charges LV K02001 de l'AGG,
- * annexe du contrat, p. 5 — texte lu dans le document (dossier G+P du permis, A. Pinchart 16.12.2026). Le texte dit
- * « min. U-Wert » : lu comme un U maximal. Ce que couvre « in allen Bereichen » (portes, fenêtres ? ponts compris ?)
- * n'est pas écrit : lecture retenue = U de chaque paroi opaque, ossature répétitive comprise (U de période 2D), ponts
- * thermiques à part ; statut « à vérifier » (verdict « limite » au mieux) tant que l'AGG ne l'a pas confirmé (question
- * Q1 de `docs/thermique/ANALYSE_Energienachweis_GP_Neufeld.md`).
+ * Jeux proposés dans « jeu connu » : l'objectif interne seulement. L'exigence du cahier des charges LV K02001
+ * (Gymnasium Neufeld, dossier Grolimund + Partner B8592) a été retirée le 16.12.2026 : c'est une autre affaire, sa
+ * limite n'est pas celle d'une étude Viewbox (`audit.ts` GP_NEUFELD ; une étude qui l'avait la garde, non appliquée).
  */
-export const BERNE_LV_REQUIREMENT: RequirementSet = {
-  id: 'REQ-BERNE-LV-K02001',
-  name: 'Berne (Gymnasium Neufeld) — contrat LV K02001 : U ≤ 0,20 W/m²K murs, toiture, plancher',
-  country: 'CH-BE',
-  source: {
-    kind: 'spec',
-    ref: 'LV K02001 (cahier des charges de l’AGG, annexe du contrat), p. 5',
-    quote: 'Für die gesamte Gebäudehülle gilt in allen Bereichen ein min. U-Wert von 0.2 W/m2K (Abweichung zum Energiegesetz nur für temporäre Bauten)',
-    page: '5',
-    date: '2026-12-16',
-    note: 'lu dans le dossier du permis transmis par A. Pinchart',
-  },
-  status: 'suggested',
-  umax: { wall: 0.2, roof: 0.2, floor: 0.2 },
-  note: 'Lecture retenue, à confirmer par l’AGG (Q1) : U maximal de chaque paroi opaque, ossature répétitive comprise (U de période 2D), ponts thermiques comptés à part ; portes et fenêtres hors de cette exigence (le dossier du permis les prend à U 1,0 et Uw 1,48–2,15).',
-};
-
-export const SEED_REQUIREMENTS: RequirementSet[] = [...seedRequirements(), BERNE_LV_REQUIREMENT];
+export const SEED_REQUIREMENTS: RequirementSet[] = seedRequirements();
 
 /** Partie du bilan contrôlée par une ligne d'exigence (« parois », « ponts », « portes et vitrages », « ensemble »). */
 export type BilanPartKey = 'opaque' | 'bridges' | 'openings' | 'envelope';
@@ -160,5 +147,6 @@ export function cleanRequirementSet(x: unknown): RequirementSet | null {
     ...(n(o.psiMax) !== undefined ? { psiMax: n(o.psiMax) } : {}),
     ...(n(o.fRsiMin) !== undefined ? { fRsiMin: n(o.fRsiMin) } : {}),
     ...(typeof o.note === 'string' && o.note ? { note: o.note } : {}),
+    ...(o.project && typeof o.project === 'object' ? { project: o.project as ProjectRef } : {}),
   };
 }

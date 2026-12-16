@@ -8,8 +8,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, ThermalStudyRecord, VemUser } from '../../api/vem';
 import { PROJECT_ID, vem } from '../../api/vem';
+import { StatusPanel } from './StatusPanel';
+import { THERMAL_ENGINE_VERSION, importStudyFile, studyFile } from '../../thermal/core/audit';
 import type { GenericStudyResult, GenericStudySettings } from '../../thermal/core/genericStudy';
-import { defaultGenericSettings, genericJunctionDetail } from '../../thermal/core/genericStudy';
+import { defaultGenericSettings, genericJunctionDetail, genericStatusInput } from '../../thermal/core/genericStudy';
 import type { GenericBuilding, GenericFloorKind, GenericOpening, P2 } from '../../thermal/core/genericBuilding';
 import { edgesOf, rectOutline } from '../../thermal/core/genericBuilding';
 import { GENERIC_JUNCTION_LABEL, type GenericJunctionKind } from '../../thermal/core/genericJunction';
@@ -477,6 +479,7 @@ function ResultsTab({ s, r, lib }: { s: GenericStudySettings; r: GenericStudyRes
   const cname = (k?: string) => (k ? (lib.constructions.get(k)?.name ?? k) : '—');
   return (
     <div style={{ display: 'grid', gap: 12 }}>
+      <StatusPanel r={{ ...genericStatusInput(r), engine: r.engine }} identity={{ project: s.project, revision: s.revision, origin: s.origin }} migrations={s.migrations} testid="generic-status" />
       <div className="card">
         <div className="card-head">
           <h2>Bilan</h2>
@@ -786,7 +789,9 @@ export function GenericThermalPage({ onBack }: { onBack: () => void }) {
     firstSave.current = true;
     setStudyId(st.id);
     setName(st.name);
-    setS(loadGeneric(st.settings));
+    // lot 1 : l'étude porte l'identifiant de son affaire (jamais rapprochée d'une autre par ville ou intitulé)
+    const g = loadGeneric(st.settings);
+    setS({ ...g, project: { ...(g.project ?? {}), id: PROJECT_ID } });
   };
   useEffect(() => {
     (async () => {
@@ -869,6 +874,47 @@ export function GenericThermalPage({ onBack }: { onBack: () => void }) {
         <button className="btn small" onClick={() => void create()} data-testid="generic-study-new">
           ＋ Nouvelle étude
         </button>
+        {studyId && (
+          <button
+            className="btn small ghost"
+            title="Fichier de l’étude avec son affaire, sa révision et la version du moteur"
+            onClick={() => {
+              const f = studyFile(s, { project: { ...(s.project ?? {}), id: PROJECT_ID }, studyId, variant: name, ...(s.revision ? { revision: s.revision } : {}), engine: THERMAL_ENGINE_VERSION, date: new Date().toISOString() });
+              const url = URL.createObjectURL(new Blob([JSON.stringify(f, null, 1)], { type: 'application/json' }));
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'etude'}.vem-thermique.json`;
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 2000);
+            }}
+            data-testid="generic-study-export"
+          >
+            ⬇ Exporter
+          </button>
+        )}
+        <label className="btn small ghost" title="Crée une nouvelle étude dans cette affaire ; une étude d’une autre affaire garde son origine, ses exigences ne s’appliquent pas, ses confirmations sont retirées">
+          ⬆ Importer
+          <input
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            data-testid="generic-study-import"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              try {
+                const imp = importStudyFile<GenericStudySettings>(JSON.parse(await file.text()), { id: PROJECT_ID });
+                const st = await vem.createThermalStudy(PROJECT_ID, { modelVersionId: null, name: `${file.name.replace(/\.vem-thermique\.json$|\.json$/i, '')}${imp.sameProject ? '' : ' (importée)'}`, settings: { ...loadGeneric(imp.settings), project: imp.settings.project, ...(imp.settings.origin ? { origin: imp.settings.origin } : {}), ...(imp.settings.migrations ? { migrations: imp.settings.migrations } : {}) } as unknown as Record<string, unknown> });
+                setStudies((x) => [st, ...x]);
+                open(st);
+                if (imp.warnings.length) setError(imp.warnings.join(' ; '));
+              } catch (err) {
+                setError(`Import impossible : ${(err as Error).message}`);
+              }
+            }}
+          />
+        </label>
         {studyId && <input value={name} onChange={(e) => setName(e.target.value)} style={{ width: 260 }} data-testid="generic-study-name" />}
         {result && (
           <span className={`badge ${result.verdict === 'ok' ? 'ok' : result.verdict === 'limit' ? 'orange' : 'ko'}`} data-testid="generic-headline">

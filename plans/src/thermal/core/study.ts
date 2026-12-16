@@ -4,6 +4,8 @@
 // doublages, épaisseurs) classées par impact et par prix. Pur : tourne dans un Worker et dans les tests.
 import type { CalcRecord, Verdict } from './records';
 import { num, thermalVerdict } from './records';
+import type { ForeignValue, MigrationTrace, ProjectRef, RevisionRef } from './audit';
+import { THERMAL_ENGINE_VERSION, confirmationNeedsReview, projectText, requirementApplies } from './audit';
 import type { Construction } from './types';
 import type { DetailRegion, DetailResult, DetailSpec, MaterialLookup } from './detail';
 import { computeDetail, materialsSig } from './detail';
@@ -181,8 +183,21 @@ export interface ThermalStudySettings {
   roofJointsTaped?: boolean;
   /** exigences (T17) : U max par paroi, U moyen, ψ max, fRsi min, avec leur source ; réglée = verdict principal (lot A) */
   requirement?: RequirementSet;
-  /** données d'un contrat connu appliquées (lot C : `projectPresets.ts`), pour l'affichage ; sans effet sur le calcul */
-  projectPreset?: { id: 'berne-lv-k02001'; at: string };
+  /**
+   * affaire VEM de l'étude (id, numéro) — posée par l'écran ; une exigence ou une valeur d'une autre affaire n'est
+   * jamais appliquée (`audit.ts`). Deux affaires ne se rapprochent jamais par la ville ni par l'intitulé.
+   */
+  project?: ProjectRef;
+  /** révision du modèle (version d'export SketchUp) ou du plan sur laquelle l'étude est calculée */
+  revision?: RevisionRef;
+  /** étude importée d'une autre affaire : affaire d'origine */
+  origin?: ProjectRef;
+  /** valeurs reprises d'un document d'une autre affaire (jamais validées ; « à vérifier » tant qu'elles restent) */
+  foreign?: ForeignValue[];
+  /** migrations appliquées aux réglages enregistrés (état d'origine gardé) */
+  migrations?: MigrationTrace[];
+  /** ancien préréglage « contrat de Berne » (retiré le 16.12.2026 : autre affaire) — relu par la migration seulement */
+  projectPreset?: { id: string; at: string };
   /**
    * orientation (lot B, dossier SIA 380/1) : angle en degrés, sens horaire, du haut du plan (axe vert +Y de SketchUp)
    * vers le nord géographique ; absent = 0 (le nord de SketchUp par défaut). Sans effet sur le calcul.
@@ -374,7 +389,15 @@ export interface Confirmation {
   by?: string;
   /** valeur confirmée (Uw, U porte, ψ de pose, vide entre niveaux…) */
   value?: number;
+  /** révision du modèle / du plan au moment de la confirmation (id, libellé) */
+  revision?: string;
+  revisionLabel?: string;
+  /** ce qui a été confirmé, en clair (« Uw du vitrage 1,1 W/m²K, fiche X ») */
+  what?: string;
 }
+
+/** Hypothèses qui dépendent de la géométrie : une confirmation faite sur une autre révision est à revoir. */
+export const GEOMETRIC_CONFIRMATIONS = new Set<ConfirmId>(['adiabatic', 'open-facade', 'stack']);
 
 /** Ce qu'on peut faire pour répondre à une question du Bilan. */
 export type QuestionAction =
@@ -408,7 +431,15 @@ export interface StudyResult {
   /** questions à régler (une par valeur à vérifier, avec l'action pour y répondre) */
   questions?: StudyQuestion[];
   /** hypothèses confirmées dans l'étude et appliquées (texte français, pour l'écran ; le rapport le refait par langue) */
-  confirmed?: Array<{ id: ConfirmId; text: string }>;
+  confirmed?: Array<{ id: ConfirmId; text: string; by?: string; at?: string; revision?: string; revisionLabel?: string; value?: number; what?: string }>;
+  /** version du moteur qui a produit ce résultat (`audit.ts` THERMAL_ENGINE_VERSION) */
+  engine?: string;
+  /** lignes « à vérifier » dont dépend le bilan énergétique (H, U moyen) */
+  energyToVerify?: string[];
+  /** lignes « à vérifier » qui ne touchent que l'humidité (condensation, sd, joints, humidité des locaux) */
+  moistureToVerify?: string[];
+  /** hors périmètre : ce que l'étude n'applique pas (exigence d'une autre affaire…) — à part de « à vérifier » */
+  outOfScope?: string[];
   /** ponts ponctuels calculés en 3D (option « points3d ») */
   points?: PointResult[];
   /** W/K des ponts ponctuels (déjà dans H) */
@@ -614,7 +645,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 /** Fingerprint des entrées (résultat « périmé » quand elles changent). */
 export function studyKey(env: Envelope, s: ThermalStudySettings): string {
-  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides, ...(s.confirmed ? [s.confirmed] : []), ...(s.requirement ? [{ requirement: s.requirement }] : []), ...(s.heatedNeighbour ? [{ neighbour: s.heatedNeighbour }] : [])]);
+  const str = JSON.stringify([env.totals, env.lengths, s.build, s.wall, s.customWalls ?? [], s.points3d ?? false, s.pointElements ?? [], s.sides ?? {}, s.lining, s.wallPose ?? null, s.capsOutside ?? false, stackMode(s), s.stackBand ?? STACK_BAND, s.vapourSd ?? {}, s.caps, s.capsAt ?? {}, s.customCaps ?? [], s.shapes ?? {}, s.door, s.glazingU, s.zones, s.climate, s.target, s.overrides, ...(s.confirmed ? [s.confirmed] : []), ...(s.requirement ? [{ requirement: s.requirement }] : []), ...(s.heatedNeighbour ? [{ neighbour: s.heatedNeighbour }] : []), ...(s.project ? [{ project: s.project }] : []), ...(s.revision ? [{ revision: s.revision.id }] : []), ...(s.foreign?.length ? [{ foreign: s.foreign }] : [])]);
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
   return h.toString(36);
@@ -776,6 +807,16 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   const lookup = materialLookup(lib);
   const missing: string[] = [];
   const toVerify: string[] = [];
+  // lot 1 : une ligne « à vérifier » qui ne touche que l'humidité (Glaser, sd, joints de l'alu, humidité des locaux) ne
+  // plafonne pas le verdict énergétique ; une ligne qui ne touche que l'exigence ne plafonne pas l'objectif interne
+  const moistureOnly = new Set<string>();
+  const requirementOnly = new Set<string>();
+  const verifyMoisture = (t: string) => {
+    toVerify.push(t);
+    moistureOnly.add(t);
+  };
+  // hors périmètre : ce que l'étude ne traite pas ou n'applique pas (gardé à part, jamais compté comme « à vérifier »)
+  const outOfScope: string[] = [];
   const warnings: string[] = [...env.warnings];
   const records: CalcRecord[] = [];
   // questions du Bilan : matériaux à confirmer (clé → où ils comptent, lignes « à vérifier »), autres questions
@@ -793,13 +834,24 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     if (!questions.some((q) => q.id === id)) questions.push({ id, text, action, answers, ...(where ? { where } : {}) });
   };
   const confirmed: Array<{ id: ConfirmId; text: string }> = [];
+  const reviewed = new Set<ConfirmId>();
   const isConfirmed = (id: ConfirmId, value?: number) => {
     const c = settings.confirmed?.[id];
-    return !!c && (value === undefined || c.value === undefined || Math.abs(c.value - value) < 1e-9);
+    if (!c || !(value === undefined || c.value === undefined || Math.abs(c.value - value) < 1e-9)) return false;
+    // hypothèse liée à la géométrie confirmée sur une autre révision du modèle / du plan : à revoir
+    if (confirmationNeedsReview(c, settings.revision, GEOMETRIC_CONFIRMATIONS.has(id))) {
+      reviewed.add(id);
+      return false;
+    }
+    return true;
   };
   const confirmedText = (id: ConfirmId, text: string) => {
     const c = settings.confirmed?.[id];
-    confirmed.push({ id, text: `${text} — confirmé${c?.by ? ` par ${c.by}` : ''}${c?.at ? ` le ${c.at.slice(0, 10).split('-').reverse().join('.')}` : ''}` });
+    confirmed.push({
+      id,
+      text: `${text} — confirmé${c?.by ? ` par ${c.by}` : ''}${c?.at ? ` le ${c.at.slice(0, 10).split('-').reverse().join('.')}` : ''}${c?.revisionLabel || c?.revision ? ` (révision ${c.revisionLabel ?? c.revision})` : ''}`,
+      ...(c ? { by: c.by, at: c.at, ...(c.revision ? { revision: c.revision } : {}), ...(c.revisionLabel ? { revisionLabel: c.revisionLabel } : {}), ...(c.value !== undefined ? { value: c.value } : {}), ...(c.what ? { what: c.what } : {}) } : {}),
+    });
   };
   const sb = studyBuild(settings, lib, opts.cache);
   const build = sb.build;
@@ -894,7 +946,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       }
       if (uf.wetGround && eps === 0) {
         const t = 'vide sous plancher fermé sans ouverture au-dessus d’un sol humide : risque de condensation sous le plancher — ventiler la plinthe et poser une bâche au sol';
-        toVerify.push(t);
+        verifyMoisture(t);
         ask('underfloor-wet', t, { kind: 'goto', step: 'parts' });
       }
     }
@@ -920,7 +972,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     const whereV = v.element === 'wall' ? 'Murs' : v.element === 'roof' ? 'Toiture' : 'Plancher';
     if (v.result.missing.length) {
       const t = `condensation dans ${nm} : ${v.result.missing.join(', ')} à saisir (fiche du produit)`;
-      toVerify.push(t);
+      verifyMoisture(t);
       // une question par couche sans sd (clé de matériau / produit) : le sd se saisit sur place
       for (const l of v.layers)
         if (l.sd === undefined && !l.tight && l.key) {
@@ -932,11 +984,11 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
         }
     } else if (v.monthly && !v.monthly.none && !v.monthly.dries) {
       const t = `condensation dans ${nm} qui ne sèche pas en un an (${num(v.monthly.left, 0)} g/m² restent ${v.monthly.maxPlane})`;
-      toVerify.push(t);
+      verifyMoisture(t);
       ask(`glaser-dry:${v.element}`, t, { kind: 'goto', step: 'parts' });
     } else if (!v.monthly && v.result.planes.length) {
       const t = `condensation possible dans ${nm} (${v.result.planes[0].name}) aux conditions de calcul, ${num(v.result.perDay, 1)} g/m² par jour : à vérifier mois par mois avec le climat du lieu`;
-      toVerify.push(t);
+      verifyMoisture(t);
       ask(`glaser-month:${v.element}`, t, { kind: 'goto', step: 'envelope' });
     }
     // isolant compté étanche par ses parements aluminium : seulement si les joints sont fermés
@@ -944,7 +996,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
       for (const l of v.layers)
         if (l.tight && l.key && lib.materials.get(l.key)?.family === 'insulation') {
           const t = `${nm} : « ${l.name} » compté étanche à la vapeur (parements aluminium) — joints entre plaques et le long des gîtes à fermer au ruban aluminium`;
-          toVerify.push(t);
+          verifyMoisture(t);
           ask(`taped:${v.element}`, t, { kind: 'taped' });
         }
     if (v.result.planes.length) {
@@ -987,7 +1039,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     if (m.alerts.includes('gas-heater')) t = `${m.id} : chauffage à combustion sans évacuation — ${num(m.G, 0)} g d'eau par heure dans la box (humidité ${num(m.rh * 100, 0)} %) ; chauffer à l'électricité ou évacuer les fumées`;
     else if (m.alerts.includes('saturated') || m.alerts.includes('no-ventilation')) t = `${m.id} : humidité calculée ${num(m.rh * 100, 0)} % (saturation) — ventilation insuffisante pour l'occupation saisie`;
     if (t) {
-      toVerify.push(t);
+      verifyMoisture(t);
       ask(`moisture:${m.id}`, t, { kind: 'goto', step: 'envelope' });
     }
   }
@@ -1324,17 +1376,33 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   for (const p of postes) if (p.H !== undefined && Number.isFinite(H)) p.share = p.H / H;
   postes.sort((a, b) => (b.H ?? 0) - (a.H ?? 0));
 
-  if (settings.requirement && settings.requirement.status !== 'known')
-    toVerify.push(
-      `exigence « ${settings.requirement.name || 'sans nom'} » : ${settings.requirement.status === 'missing' ? 'texte de référence à saisir' : 'lecture du texte à confirmer (cocher « vérifié sur le texte » à l’étape 4 une fois confirmée)'}`,
-    );
+  // exigence d'une autre affaire (dossier d'un autre projet, étude importée) : gardée, jamais appliquée
+  const reqApplies = requirementApplies(settings.requirement, settings.project);
+  if (settings.requirement && !reqApplies) {
+    const t = `exigence « ${settings.requirement.name || 'sans nom'} » de l’affaire ${projectText(settings.requirement.project)} : autre affaire, non appliquée (gardée pour mémoire)`;
+    outOfScope.push(t);
+    warnings.push(t);
+  }
+  if (settings.requirement && reqApplies && settings.requirement.status !== 'known') {
+    const t = `exigence « ${settings.requirement.name || 'sans nom'} » : ${settings.requirement.status === 'missing' ? 'texte de référence à saisir' : 'lecture du texte à confirmer (cocher « vérifié sur le texte » à l’étape 4 une fois confirmée)'}`;
+    toVerify.push(t);
+    requirementOnly.add(t);
+  }
+  // valeurs reprises d'un document d'une autre affaire : jamais validées, à remplacer par une source du projet
+  for (const f of settings.foreign ?? []) toVerify.push(`${f.note} — valeur reprise d’un document de l’affaire ${projectText(f.project)} (${f.path}) : à remplacer par une donnée de ce projet`);
+  for (const id of reviewed) {
+    const c = settings.confirmed?.[id];
+    toVerify.push(`hypothèse « ${id} » confirmée sur la révision ${c?.revisionLabel ?? c?.revision ?? '?'} du modèle : la géométrie a pu changer — à revoir pour la révision ${settings.revision?.label ?? settings.revision?.id ?? ''}`.trim());
+  }
   const Hsurfaces = H0 + Hglazing + Hdoor;
   const incomplete = missing.length > 0 || !Number.isFinite(H);
-  const quality: StudyResult['quality'] = incomplete ? 'incomplete' : toVerify.length ? 'suggested' : 'ok';
+  // qualité des entrées du bilan énergétique : seulement les lignes dont H dépend (pas l'humidité, pas l'exigence)
+  const energyVerify = toVerify.filter((t) => !moistureOnly.has(t) && !requirementOnly.has(t));
+  const quality: StudyResult['quality'] = incomplete ? 'incomplete' : energyVerify.length ? 'suggested' : 'ok';
   const eta = Umean !== undefined && Number.isFinite(Umean) ? Umean / target : undefined;
   const verdict0 = thermalVerdict(eta, quality);
   // exigences saisies (T17) : U de chaque paroi, U moyen, pire ψ, pire fRsi des endroits
-  const requirements = settings.requirement
+  const requirements = settings.requirement && reqApplies
     ? checkRequirements(settings.requirement, {
         U: { wall: Math.max(Uwall ?? NaN, ...[...wallTypes.values()].map((t) => t.U ?? -Infinity)), roof: Uroof, floor: Ufloor, window: area('glazing') > 0 ? glazingU : undefined, door: Adoor > 0 ? Udoor : undefined },
         Umean: Umean !== undefined && Number.isFinite(Umean) ? Umean : undefined,
@@ -1434,6 +1502,10 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     verdictBasis: requirements ? 'requirement' : 'target',
     targetVerdict: verdict0,
     quality,
+    engine: THERMAL_ENGINE_VERSION,
+    energyToVerify: [...new Set(energyVerify)],
+    moistureToVerify: [...new Set(toVerify.filter((t) => moistureOnly.has(t)))],
+    ...(outOfScope.length ? { outOfScope } : {}),
     doorNeeded,
     doorRecommended,
     missing: [...new Set(missing)],

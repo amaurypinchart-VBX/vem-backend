@@ -1,0 +1,78 @@
+// Les quatre statuts en tête du bilan (lot 1, 16.12.2026) : la cible (objectif interne ou exigence du contrat de
+// cette affaire), la qualité des entrées, l'humidité, la procédure réglementaire — séparés, jamais fondus en un seul
+// « atteint ». La conclusion globale n'est favorable que si la cible est atteinte, les entrées vérifiées et aucun
+// endroit sous le minimum de facteur de température : un η de 0,90 avec sept endroits à risque reste défavorable.
+// Écran, PDF et Excel lisent la même chose (`studyStatuses`). Pur ; sert aussi au bâtiment saisi.
+import type { Verdict } from './records';
+
+export type StatusLevel = 'favourable' | 'reserved' | 'unfavourable' | 'undetermined' | 'not-checked';
+
+export interface StatusInput {
+  verdict: Verdict;
+  verdictBasis?: 'requirement' | 'target';
+  targetVerdict?: Verdict;
+  eta?: number;
+  quality: 'ok' | 'suggested' | 'incomplete';
+  missing: string[];
+  toVerify: string[];
+  /** lignes « à vérifier » dont dépend le bilan énergétique (absent = toutes celles qui ne touchent pas l'humidité) */
+  energyToVerify?: string[];
+  moistureToVerify?: string[];
+  outOfScope?: string[];
+  notVerified?: string[];
+  locations?: Array<{ mould?: { ok: boolean } }>;
+  fields?: Array<{ mould?: { ok: boolean } }>;
+}
+
+export interface StudyStatuses {
+  target: { level: StatusLevel; verdict: Verdict; basis: 'requirement' | 'target'; eta?: number; exceeded: boolean };
+  inputs: { level: StatusLevel; missing: number; toVerify: number; outOfScope: number; notVerified: number };
+  moisture: { level: StatusLevel; risky: number; checked: number; toVerify: number };
+  regulatory: { level: StatusLevel };
+  global: { level: Exclude<StatusLevel, 'not-checked'>; because: Array<'target' | 'inputs' | 'moisture'> };
+}
+
+const LEVEL_OF: Record<Verdict, StatusLevel> = { ok: 'favourable', limit: 'reserved', fail: 'unfavourable', incomplete: 'undetermined' };
+
+export function studyStatuses(r: StatusInput): StudyStatuses {
+  const basis = r.verdictBasis ?? 'target';
+  const tv = basis === 'requirement' ? r.verdict : (r.targetVerdict ?? r.verdict);
+  const target = { level: LEVEL_OF[tv], verdict: tv, basis, ...(r.eta !== undefined ? { eta: r.eta } : {}), exceeded: tv === 'fail' };
+  const moistureList = r.moistureToVerify ?? [];
+  const energy = r.energyToVerify ?? r.toVerify.filter((t) => !moistureList.includes(t));
+  const inputs = {
+    level: (r.missing.length || r.quality === 'incomplete' ? 'undetermined' : energy.length ? 'reserved' : 'favourable') as StatusLevel,
+    missing: r.missing.length,
+    toVerify: energy.length,
+    outOfScope: r.outOfScope?.length ?? 0,
+    notVerified: r.notVerified?.length ?? 0,
+  };
+  const checked = [...(r.locations ?? []), ...(r.fields ?? [])].filter((x) => x.mould);
+  const risky = checked.filter((x) => !x.mould?.ok).length;
+  const moisture = {
+    level: (risky ? 'unfavourable' : !checked.length ? 'undetermined' : moistureList.length ? 'reserved' : 'favourable') as StatusLevel,
+    risky,
+    checked: checked.length,
+    toVerify: moistureList.length,
+  };
+  const because: StudyStatuses['global']['because'] = [];
+  let level: StudyStatuses['global']['level'];
+  if (target.level === 'undetermined' || inputs.level === 'undetermined') {
+    level = 'undetermined';
+    if (target.level === 'undetermined') because.push('target');
+    if (inputs.level === 'undetermined') because.push('inputs');
+  } else if (target.level === 'unfavourable' || moisture.level === 'unfavourable') {
+    level = 'unfavourable';
+    if (target.level === 'unfavourable') because.push('target');
+    if (moisture.level === 'unfavourable') because.push('moisture');
+  } else if (target.level === 'reserved' || inputs.level === 'reserved' || moisture.level !== 'favourable') {
+    level = 'reserved';
+    if (target.level === 'reserved') because.push('target');
+    if (inputs.level === 'reserved') because.push('inputs');
+    if (moisture.level !== 'favourable') because.push('moisture');
+  } else level = 'favourable';
+  return { target, inputs, moisture, regulatory: { level: 'not-checked' }, global: { level, because } };
+}
+
+/** Repère visuel d'un niveau (écran, Excel). */
+export const STATUS_ICON: Record<StatusLevel, string> = { favourable: '✅', reserved: '⚠️', unfavourable: '❌', undetermined: '⛔', 'not-checked': '◻' };

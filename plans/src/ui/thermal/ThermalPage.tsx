@@ -36,8 +36,10 @@ import { ElementsCard } from './ElementsCard';
 import { LayersCard } from './LayersCard';
 import { RequirementFields } from './RequirementFields';
 import { BilanPartsTable } from './BilanPartsTable';
-import { ContractCard } from './ContractCard';
-import type { ContractUndo } from './ContractCard';
+import { StatusPanel } from './StatusPanel';
+import { STATUS_ICON, studyStatuses } from '../../thermal/core/statuses';
+import { STATUS_LABELS } from '../../thermal/report/statusI18n';
+import { clearForeign, migrateThermalSettings } from '../../thermal/core/migrate';
 import { SideControls, SidesCard } from './SidesCard';
 import { WallTrialCard } from './WallTrialCard';
 import { useWallAi } from './wallAi';
@@ -143,7 +145,6 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
   const [autoRes, setAutoRes] = useState<(AutoCapsResult & { rescue?: MouldRescue }) | null>(null);
   // réglages d'avant « Capoter là où il y a un risque » (bouton « ↩ Annuler »)
   const [capsUndo, setCapsUndo] = useState<ThermalStudySettings | null>(null);
-  const [contractUndo, setContractUndo] = useState<ContractUndo | null>(null);
   // box ou côté cliqué sur le plan de l'étape 1
   const [pick, setPick] = useState<PlanPick | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -166,7 +167,10 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
         }
         if (!alive) return;
         setStudyId(st.id);
-        setSettings(loadSettings(st.settings));
+        // lot 1 : migration tracée (aucune valeur changée en silence), affaire et révision du modèle de cette étude
+        const { settings: migrated } = migrateThermalSettings(loadSettings(st.settings));
+        const revision = { id: model.id, label: `${model.fileName}`, at: model.createdAt };
+        setSettings({ ...migrated, project: { ...(migrated.project ?? {}), id: PROJECT_ID }, revision });
       } catch (e) {
         setError(`Étude non chargée : ${(e as Error).message}`);
       } finally {
@@ -177,6 +181,22 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
       alive = false;
     };
   }, [model]);
+
+  // numéro et nom de l'affaire VEM (identification du calcul ; jamais un rapprochement par ville ou intitulé)
+  useEffect(() => {
+    if (!loaded || !PROJECT_ID) return;
+    let alive = true;
+    vem
+      .project(PROJECT_ID)
+      .then((p) => {
+        if (!alive || !p) return;
+        setSettings((s) => (s.project?.number === (p.internalNumber ?? undefined) && s.project?.name === p.name ? s : { ...s, project: { id: PROJECT_ID, ...(p.internalNumber ? { number: p.internalNumber } : {}), name: p.name } }));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [loaded]);
 
   const catMap = useMemo(() => new Map(SEED_CATALOGUE.map((c) => [c.ref, c])), []);
   const topology = useMemo(
@@ -417,7 +437,6 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
               <h2>Locaux et climat</h2>
             </div>
             <div className="card-body">
-              <ContractCard settings={settings} set={set} moduleIds={topology.modules.map((m) => m.id)} undo={contractUndo} setUndo={setContractUndo} />
               <Climate settings={settings} set={set} search={climateSearch} />
               <table className="list" style={{ marginTop: 10 }} data-testid="zones">
                 <thead>
@@ -644,7 +663,7 @@ function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; b
   return (
     <span style={{ position: 'relative' }}>
       <button className={`badge ${r.verdict === 'ok' ? 'ok' : r.verdict === 'limit' ? 'orange' : 'ko'}`} style={{ fontSize: 13, padding: '4px 10px', cursor: 'pointer', border: 'none' }} onClick={() => setOpen((o) => !o)} data-testid="thermal-headline" title="Pourquoi ?">
-        {r.verdictBasis === 'requirement' ? `Exigence ${VERDICT_LABEL[r.verdict]} · U moyen ${n2(r.Umean, 3)} / objectif interne ${n2(target, 2)}` : `U moyen ${n2(r.Umean, 3)} / objectif ${n2(target, 2)} W/m²K · ${VERDICT_LABEL[r.verdict]}`}
+        {STATUS_ICON[studyStatuses(r).global.level]} {r.verdictBasis === 'requirement' ? `Exigence ${VERDICT_LABEL[r.verdict]} · U moyen ${n2(r.Umean, 3)} / objectif interne ${n2(target, 2)}` : `U moyen ${n2(r.Umean, 3)} / objectif interne ${n2(target, 2)} W/m²K · ${r.targetVerdict === 'fail' ? '❌ objectif interne dépassé' : VERDICT_LABEL[r.verdict]}`}
         {busy ? ' · calcul…' : ''} ▾
       </button>
       {open && (
@@ -697,13 +716,17 @@ function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; b
             )}
             {r.toVerify.length > 0 && (
               <div className="hint" style={{ marginTop: 6 }}>
-                {r.toVerify.length} valeur{r.toVerify.length > 1 ? 's' : ''} à vérifier (rendent le verdict « limite » au mieux).{' '}
+                {r.toVerify.length} valeur{r.toVerify.length > 1 ? 's' : ''} à vérifier
+                {r.moistureToVerify?.length ? ` (dont ${r.moistureToVerify.length} pour l’humidité seulement : sans effet sur le bilan énergétique)` : ' (rendent le verdict « limite » au mieux)'}.{' '}
                 <button className="btn small" onClick={() => onGo('bilan')} data-testid="thermal-why-questions">
                   Répondre aux questions
                 </button>
               </div>
             )}
-            {!r.missing.length && r.verdict === 'ok' && <div>{r.verdictBasis === 'requirement' ? 'Exigence respectée, rien ne manque.' : 'Objectif atteint, rien ne manque.'}</div>}
+            {!r.missing.length && r.verdict === 'ok' && <div>{r.verdictBasis === 'requirement' ? 'Exigence respectée, rien ne manque.' : 'Objectif interne atteint, rien ne manque.'}</div>}
+            <div className="hint" style={{ marginTop: 6 }} data-testid="thermal-why-global">
+              Conclusion globale : {STATUS_LABELS.fr.global(studyStatuses(r).global)} — détail des quatre statuts à l’étape 4 Bilan.
+            </div>
           </div>
         </div>
       )}
@@ -1381,6 +1404,7 @@ function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; setti
   void env;
   return (
     <div style={{ display: 'grid', gap: 12 }} data-testid="bilan">
+      <StatusPanel r={r} identity={{ project: settings.project, revision: settings.revision, origin: settings.origin }} foreign={settings.foreign} migrations={settings.migrations} onClearForeign={(path) => set((s) => clearForeign(s, path))} />
       <div className="card">
         <div className="card-head">
           <h2>Objectif</h2>

@@ -569,32 +569,23 @@ const [siaP] = await Promise.all([page.waitForEvent('download', { timeout: 12000
 await siaP.saveAs(SHOTS + 'sia380.pdf');
 const siaPdf = fsx.readFileSync(SHOTS + 'sia380.pdf');
 check(`dossier SIA 380/1 PDF : ${(siaPdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length} pages`, siaPdf.length > 10000);
-// lot C : données du contrat (Gymnasium Neufeld) ; lot A : verdict sur l'exigence, bilan en trois parties ; nord
+// nord ; lot 1 : plus de données d'une autre affaire, quatre statuts, identification du calcul
 await page.getByTestId('thermal-step-envelope').click();
 await page.getByTestId('north').fill('90');
 await page.waitForTimeout(300);
 check('flèche du nord tournée de 90°', /rotate\(90\)/.test((await page.getByTestId('plan-north').getAttribute('transform')) ?? ''));
-const headBefore = await page.getByTestId('thermal-headline').textContent();
-await page.getByTestId('bern-contract').locator('summary').click();
-await page.getByTestId('bern-contract-apply').click();
-await page.getByTestId('bern-contract-changes').waitFor();
-check(`contrat appliqué : ${await page.locator('[data-testid^="bern-change-"]').count()} données listées avec leur source`, (await page.locator('[data-testid^="bern-change-"]').count()) === 6);
-await page.waitForTimeout(800);
+check('aucune carte « contrat » d’une autre affaire', (await page.locator('[data-testid^="bern-contract"]').count()) === 0);
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
-const headReq = await page.getByTestId('thermal-headline').textContent();
-check(`verdict sur l’exigence : « ${headReq.trim()} »`, /^Exigence/.test(headReq.trim()) && /U moyen [\d,]+/.test(headReq));
-check('θe −7 °C du dossier du permis', (await page.getByTestId('climate-thetaE').inputValue()) === '-7');
 await page.getByTestId('thermal-step-bilan').click();
-check('bilan : verdict sur l’exigence', (await page.getByTestId('bilan-verdict').getAttribute('data-basis')) === 'requirement');
-check('bilan en trois parties + ensemble', (await page.locator('[data-testid^="bilan-part-"]').count()) >= 4 && (await page.getByTestId('bilan-part-opaque').getAttribute('data-verdict')) !== 'info');
-check('exigence du contrat : texte cité', /min\. U-Wert/.test(await page.getByTestId('req-quote').textContent()));
-await page.getByTestId('bilan').screenshot({ path: SHOTS + 'thermal-bilan-exigence.png' });
-await page.getByTestId('thermal-step-envelope').click();
-await page.getByTestId('bern-contract-undo').click();
-await page.waitForTimeout(800);
-await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
-check('« Annuler » : retour aux réglages d’avant', !/^Exigence/.test((await page.getByTestId('thermal-headline').textContent()).trim()) && (await page.getByTestId('climate-thetaE').inputValue()) !== '-7');
-void headBefore;
+await page.getByTestId('status-panel').waitFor();
+const glob = await page.getByTestId('status-panel-global').getAttribute('data-level');
+check(`quatre statuts + conclusion globale (${glob})`, (await page.locator('[data-testid^="status-panel-"][data-level]').count()) === 5 && ['favourable', 'reserved', 'unfavourable', 'undetermined'].includes(glob));
+check('procédure réglementaire : non vérifiée', (await page.getByTestId('status-panel-regulatory').getAttribute('data-level')) === 'not-checked');
+await page.getByTestId('status-panel-identity').locator('summary').click();
+check(`version du moteur affichée (${await page.getByTestId('status-panel-engine').textContent()})`, /^\d{4}\.\d{2}\.\d{2}/.test((await page.getByTestId('status-panel-engine').textContent()) ?? ''));
+check(`révision du modèle affichée (${await page.getByTestId('status-panel-revision').textContent()})`, ((await page.getByTestId('status-panel-revision').textContent()) ?? '—') !== '—');
+check('bilan en trois parties + ensemble', (await page.locator('[data-testid^="bilan-part-"]').count()) >= 4);
+await page.getByTestId('bilan').screenshot({ path: SHOTS + 'thermal-bilan-statuts.png' });
 await page.getByText('✓ Enregistré').waitFor({ timeout: 15000 }).catch(() => {});
 check('étude enregistrée', (await page.getByTestId('thermal-page').textContent()).includes('Enregistré'));
 

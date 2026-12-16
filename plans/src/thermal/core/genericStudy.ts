@@ -31,6 +31,9 @@ import { constructionVapour, vapourChecks } from './vapour';
 import type { LayerSheet } from './layerSheet';
 import { layerSheet } from './layerSheet';
 import { RS } from './surface';
+import type { MigrationTrace, ProjectRef, RevisionRef } from './audit';
+import { THERMAL_ENGINE_VERSION, projectText, requirementApplies } from './audit';
+import type { StatusInput } from './statuses';
 
 export interface GenericStudySettings {
   version: 1;
@@ -47,6 +50,11 @@ export interface GenericStudySettings {
   /** profondeur des dormants des fenêtres (mm) — 70 par défaut, à vérifier */
   frameDepth?: number;
   vapourSd?: Record<string, number>;
+  /** lot 1 : affaire, révision du plan, origine d'une étude importée, migrations (voir `audit.ts`) */
+  project?: ProjectRef;
+  revision?: RevisionRef;
+  origin?: ProjectRef;
+  migrations?: MigrationTrace[];
 }
 
 /** Bâtiment d'exemple : rectangle 10 × 6 m, un niveau de 3 m, ossature bois, plancher sur terre-plein. */
@@ -130,7 +138,12 @@ export interface GenericStudyResult {
   Umean?: number;
   eta?: number;
   verdict: Verdict;
+  /** verdict de l'objectif interne (U moyen), sans l'exigence */
+  targetVerdict?: Verdict;
   quality: 'ok' | 'suggested' | 'incomplete';
+  engine?: string;
+  /** hors périmètre (exigence d'une autre affaire…) */
+  outOfScope?: string[];
   requirements?: RequirementCheck;
   vapour: VapourCheck[];
   sheets: LayerSheet[];
@@ -407,7 +420,11 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
     if (xs.some((x) => x === undefined)) return undefined;
     return Math.max(...(xs as number[]));
   };
-  const requirements = s.requirement
+  // exigence d'une autre affaire : gardée pour mémoire, jamais appliquée (lot 1)
+  const outOfScope: string[] = [];
+  const reqApplies = requirementApplies(s.requirement, s.project);
+  if (s.requirement && !reqApplies) outOfScope.push(`exigence « ${s.requirement.name} » de l’affaire ${projectText(s.requirement.project)} : autre affaire, non appliquée`);
+  const requirements = s.requirement && reqApplies
     ? checkRequirements(s.requirement, {
         U: { wall: worstU('wall'), roof: worstU('roof'), floor: worstU('floor'), window: worstU('window'), door: worstU('door') },
         Umean,
@@ -482,7 +499,10 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
     Umean: Umean !== undefined && Number.isFinite(Umean) ? Umean : undefined,
     eta,
     verdict: requirements && requirements.verdict === 'fail' && verdict === 'ok' ? 'fail' : verdict,
+    targetVerdict: verdict,
     quality,
+    engine: THERMAL_ENGINE_VERSION,
+    ...(outOfScope.length ? { outOfScope } : {}),
     ...(requirements ? { requirements } : {}),
     vapour,
     sheets,
@@ -506,4 +526,20 @@ export function genericJunctionDetail(s: GenericStudySettings, lib: ThermalLibra
   if (!inp.wall) return null;
   const gj = genericJunction(j.kind, { wall: inp.wall, other: inp.other, lib, options: inp.options });
   return { spec: gj.spec, d: runDetail(gj.spec, lib, cache, false) };
+}
+
+/** Entrée des quatre statuts (lot 1) pour une étude « bâtiment saisi » : jonctions et parties courantes contrôlées. */
+export function genericStatusInput(r: GenericStudyResult): StatusInput {
+  return {
+    verdict: r.verdict,
+    verdictBasis: 'target',
+    targetVerdict: r.targetVerdict ?? r.verdict,
+    ...(r.eta !== undefined ? { eta: r.eta } : {}),
+    quality: r.quality,
+    missing: r.missing,
+    toVerify: r.toVerify,
+    ...(r.outOfScope ? { outOfScope: r.outOfScope } : {}),
+    locations: r.junctions.filter((j) => j.mould).map((j) => ({ mould: { ok: !!j.mould?.ok } })),
+    fields: r.fields.filter((f) => f.ok !== undefined).map((f) => ({ mould: { ok: !!f.ok } })),
+  };
 }

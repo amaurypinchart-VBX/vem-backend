@@ -4,10 +4,14 @@
 // raccords, humidité (surfaces, parties courantes, Glaser, couches à mettre en œuvre), exigences, bilan, à vérifier.
 // Vocabulaire neutre (pas de « box », « rives », « capots »). Chaque chiffre vient du résultat du calcul. Pur.
 import type { Block, Cell, LaidPage, TableCol } from '../../structure/report/doc';
+import { GLOBAL_VERDICT, STATUS_LABELS } from './statusI18n';
+import { studyStatuses } from '../core/statuses';
+import { projectText } from '../core/audit';
 import { A4, BRAND, GREY, INK, PAGE, RULE, SIZE, VERDICT_COLORS, paginate, r2, renderPage, svgLine, svgRect, svgText, tocEntries, verdictIcon, watermarkSvg, wordmark } from '../../structure/report/doc';
 import { textWidth, wrapText } from '../../structure/report/metrics';
 import type { Verdict } from '../core/records';
 import type { GenericStudyResult, GenericStudySettings } from '../core/genericStudy';
+import { genericStatusInput } from '../core/genericStudy';
 import type { GenericJunctionKind } from '../core/genericBuilding';
 import type { ThermalLibrary } from '../library/merge';
 import type { DetailResult, DetailSpec } from '../core/detail';
@@ -181,7 +185,29 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
 
   // 1 synthèse
   h1('1', G.summary);
-  blocks.push({ t: 'callout', verdict, title: G[`verdict_${verdict}`], lines: reasons });
+  // lot 1 : quatre statuts et conclusion globale (mêmes règles que l'étude Viewbox), puis les chiffres
+  const SL = STATUS_LABELS[lang];
+  const st = studyStatuses(genericStatusInput(r));
+  blocks.push({
+    t: 'callout',
+    verdict: GLOBAL_VERDICT[st.global.level],
+    title: `${SL.head.global} : ${SL.global(st.global)}`,
+    lines: [
+      `${SL.head.target} — ${SL.level[st.target.level]} : ${SL.target(st.target, N)}`,
+      `${SL.head.inputs} — ${SL.level[st.inputs.level]} : ${SL.inputs(st.inputs)}`,
+      `${SL.head.moisture} — ${SL.level[st.moisture.level]} : ${SL.moisture(st.moisture)}`,
+      `${SL.head.regulatory} — ${SL.level[st.regulatory.level]} : ${SL.regulatory}`,
+    ],
+  });
+  blocks.push({ t: 'bullets', items: reasons });
+  blocks.push({
+    t: 'kv',
+    rows: [
+      [SL.identity.project, s.project?.number || s.project?.name ? projectText(s.project) : '—'],
+      [SL.identity.engine, r.engine ?? '—'],
+      ...(s.origin ? ([[SL.identity.origin, projectText(s.origin)]] as Array<[string, string]>) : []),
+    ],
+  });
   blocks.push({
     t: 'kv',
     rows: [
