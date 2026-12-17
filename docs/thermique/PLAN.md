@@ -227,6 +227,22 @@ l'analyse avec la marge du permis sont à refaire sur le bon modèle si besoin (
   AE approchée, contrôle Σ = H_T) → Excel + PDF depuis l'étape Rapport, enregistrables dans le projet ; nord réglable à
   l'étape 1 (`settings.north`, flèche sur le plan).
 
+## Concept « Viewbox et halls Spantech » — lots 1 à 8 (16–17.12.2026)
+
+Inventaire détaillé (fichiers, tests exécutés, écrans, rapport, limites, pièces manquantes) :
+`docs/thermique/INVENTAIRE_Concept_Lots_1-8.md`.
+
+- **Séparation des affaires** : la carte « Données d'un contrat connu : Gymnasium Neufeld » (lot C ci-dessus) et
+  l'exigence LV K02001 ont été **retirées** au lot 1 — c'était l'affaire G+P B8592, pas l'étude Viewbox 6083RBERNSGE.
+  Les anciennes études gardent leurs valeurs, marquées « reprises d'une autre affaire, à remplacer ».
+- Lots faits : 1 affaire / révision / quatre statuts · 2 registre des faces, baies, plan calibré · 3 bilan terme par
+  terme, qualification des moteurs · 4 composeur commun, sandwich, cas de sol · 5 halls / tentes · 6 humidité (fRsi
+  sans arrondi, douches, combustion) · 7 scénarios sur un état figé, prix, capots nuls / membranes · 8 juridiction,
+  « besoin de chauffage non calculé », dérogation demandée ≠ accordée, justificatifs et fichiers tiers contrôlés.
+- Pièces qui manquent toujours : EN ISO 10211 annexe C (validation), texte d'EN ISO 13370, textes des régimes locaux
+  (SIA 380/1 et procédures cantonales, PEB / EPB, RE2020, GEG), un vrai justificatif tiers (Lesosai…) pour confirmer
+  la lecture, U des bandes translucides et ψ de faîtage des halls, eau dégagée par douche, sd des produits réels.
+
 ## Questions encore ouvertes
 
 - Section et épaisseur des solives de plancher (60 × 80 ou 60 × 100, paroi ?), ce qu'il y a sous le plancher (plinthe ouverte / fermée), section exacte des gîtes de toiture.
