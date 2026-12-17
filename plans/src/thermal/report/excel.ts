@@ -12,6 +12,7 @@ import { THERMAL_LABELS, nb } from './i18n';
 import { KIND_NAMES, LAYERS_REPORT, MONTAGE_ROW_LABELS, sheetText } from './layersI18n';
 import { bilanOf } from '../core/bilanParts';
 import { STATUS_LABELS } from './statusI18n';
+import { regulatoryTextIn } from './jurisdictionI18n';
 import { studyStatuses } from '../core/statuses';
 import { projectText } from '../core/audit';
 import { BILAN_LABELS, requirementRowIn, requirementTextIn } from './bilanI18n';
@@ -50,7 +51,7 @@ export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: Thermal
   const byReq = res.verdictBasis === 'requirement' && !!s.requirement;
   const bl = bilanOf(res, s.target.value);
   const SL = STATUS_LABELS[lang];
-  const st = studyStatuses(res);
+  const st = studyStatuses({ ...res, jurisdiction: s.jurisdiction, project: s.project });
   const summary: XSheet = {
     name: S.summary,
     columns: [60, 18, 12, 40, 16],
@@ -63,7 +64,7 @@ export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: Thermal
       [c(SL.head.target), c(SL.level[st.target.level]), c(''), c(SL.target(st.target, (v, d) => nb(lang, v, d ?? 2)))],
       [c(SL.head.inputs), c(SL.level[st.inputs.level]), c(''), c(SL.inputs(st.inputs))],
       [c(SL.head.moisture), c(SL.level[st.moisture.level]), c(''), c(SL.moisture(st.moisture))],
-      [c(SL.head.regulatory), c(SL.level[st.regulatory.level]), c(''), c(SL.regulatory)],
+      [c(SL.head.regulatory), c(SL.level[st.regulatory.level]), c(''), c(regulatoryTextIn(lang, st.regulatory, s.jurisdiction, (v, d) => nb(lang, v, d ?? 2)))],
       [c(SL.identity.project), c(projectText(s.project))],
       [c(SL.identity.revision), c(s.revision ? `${s.revision.label ?? s.revision.id}` : '—')],
       [c(SL.identity.engine), c(res.engine ?? '—')],

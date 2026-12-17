@@ -5,6 +5,7 @@
 import type { CalcRecord, Verdict } from './records';
 import { num, thermalVerdict } from './records';
 import type { ForeignValue, MigrationTrace, ProjectRef, RevisionRef } from './audit';
+import type { Jurisdiction } from './jurisdiction';
 import { THERMAL_ENGINE_VERSION, confirmationNeedsReview, projectText, requirementApplies } from './audit';
 import type { Construction } from './types';
 import type { DetailRegion, DetailResult, DetailSpec, MaterialLookup } from './detail';
@@ -199,6 +200,8 @@ export interface ThermalStudySettings {
   foreign?: ForeignValue[];
   /** migrations appliquées aux réglages enregistrés (état d'origine gardé) */
   migrations?: MigrationTrace[];
+  /** lot 8 : juridiction, procédure, dérogation, justificatifs tiers (aucun effet sur le calcul) */
+  jurisdiction?: Jurisdiction;
   /** ancien préréglage « contrat de Berne » (retiré le 16.12.2026 : autre affaire) — relu par la migration seulement */
   projectPreset?: { id: string; at: string };
   /**

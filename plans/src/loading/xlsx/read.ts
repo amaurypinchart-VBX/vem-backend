@@ -10,6 +10,8 @@ export interface Cell {
   v: CellValue;
   /** couleur de fond ARGB (« FFDDEBF7 ») ou null */
   fill: string | null;
+  /** cellule d'erreur de formule (t="e" : #REF!, #DIV/0!…) */
+  error?: true;
 }
 
 export interface Sheet {
@@ -113,7 +115,7 @@ function parseSheet(name: string, xml: string, shared: string[], fills: (string 
     }
     const fill = fills[Number(a.s ?? 0)] ?? null;
     if (v === null && !fill) continue;
-    (rows[r] ??= [])[c] = { v, fill };
+    (rows[r] ??= [])[c] = a.t === 'e' ? { v, fill, error: true } : { v, fill };
   }
   for (let i = 0; i < rows.length; i++) rows[i] ??= [];
   return { name, rows };

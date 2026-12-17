@@ -5,6 +5,7 @@
 // Vocabulaire neutre (pas de « box », « rives », « capots »). Chaque chiffre vient du résultat du calcul. Pur.
 import type { Block, Cell, LaidPage, TableCol } from '../../structure/report/doc';
 import { GLOBAL_VERDICT, STATUS_LABELS } from './statusI18n';
+import { JUR_LABELS, jurisdictionBlocks, regulatoryTextIn } from './jurisdictionI18n';
 import { studyStatuses } from '../core/statuses';
 import { projectText } from '../core/audit';
 import { genericContributions } from '../core/contributions';
@@ -207,7 +208,7 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
   h1('1', G.summary);
   // lot 1 : quatre statuts et conclusion globale (mêmes règles que l'étude Viewbox), puis les chiffres
   const SL = STATUS_LABELS[lang];
-  const st = studyStatuses(genericStatusInput(r));
+  const st = studyStatuses({ ...genericStatusInput(r), jurisdiction: s.jurisdiction, project: s.project });
   blocks.push({
     t: 'callout',
     verdict: GLOBAL_VERDICT[st.global.level],
@@ -216,7 +217,7 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
       `${SL.head.target} — ${SL.level[st.target.level]} : ${SL.target(st.target, N)}`,
       `${SL.head.inputs} — ${SL.level[st.inputs.level]} : ${SL.inputs(st.inputs)}`,
       `${SL.head.moisture} — ${SL.level[st.moisture.level]} : ${SL.moisture(st.moisture)}`,
-      `${SL.head.regulatory} — ${SL.level[st.regulatory.level]} : ${SL.regulatory}`,
+      `${SL.head.regulatory} — ${SL.level[st.regulatory.level]} : ${regulatoryTextIn(lang, st.regulatory, s.jurisdiction, N)}`,
     ],
   });
   blocks.push({ t: 'bullets', items: reasons });
@@ -394,6 +395,9 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
 
   // 10 à vérifier
   h1('10', G.verify);
+  // lot 8 : procédure réglementaire et justificatif local
+  para(JUR_LABELS[lang].section, { bold: true });
+  blocks.push(...jurisdictionBlocks(lang, st.regulatory, s.jurisdiction, N, SIZE.small));
   para(CONTRIB_LABELS[lang].qualTitle, { bold: true });
   blocks.push(...qualificationBlocks(lang));
   if (r.missing.length || r.moistureMissing?.length) {

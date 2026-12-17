@@ -503,6 +503,16 @@ await page.getByTestId('thermal-step-solutions').click();
 await page.getByTestId('levers-search').click();
 await page.getByTestId('levers').waitFor({ timeout: 180000 });
 check('solutions classées par importance', (await page.locator('[data-testid^="lever-apply-"]').count()) > 3);
+// lot 7 : état initial figé ; sans tous les prix, pas de classement « moins cher »
+await page.getByTestId('baseline-freeze').click();
+await page.getByTestId('baseline-info').waitFor();
+check('état initial figé', /figé|fig/.test((await page.getByTestId('baseline-info').textContent()) ?? ''));
+await page.getByTestId('levers-sort').selectOption('price');
+check('prix manquants : classement financier indisponible', (await page.getByTestId('levers-price-unavailable').count()) === 1);
+await page.getByTestId('levers-sort').selectOption('impact');
+await page.getByTestId('plan-price').click();
+await page.getByTestId('plan-price-unavailable').waitFor({ timeout: 180000 });
+check('plan « moins cher » refusé sans tous les prix', (await page.getByTestId('plan-apply').count()) === 0);
 await page.getByTestId('plan-impact').click();
 await page.getByTestId('plan').waitFor({ timeout: 180000 });
 await page.screenshot({ path: SHOTS + 'thermal-study-solutions.png', fullPage: true });
@@ -533,6 +543,8 @@ await page.waitForTimeout(800);
 await page.waitForFunction(() => !document.querySelector('[data-testid="thermal-headline"]')?.textContent?.includes('calcul…'), null, { timeout: 120000 });
 const u3m = num((await page.getByTestId('thermal-headline').textContent()).match(/U moyen ([\d,]+)/)[1]);
 check(`plan appliqué : U moyen ${u3m} < ${u2m}`, u3m < u2m);
+await page.getByTestId('baseline-row-H').waitFor({ timeout: 30000 });
+check(`comparaison à l’état figé : ${(await page.getByTestId('baseline-row-H').textContent()).replace(/\s+/g, ' ')}`, /−|-/.test((await page.getByTestId('baseline-row-H').textContent()) ?? ''));
 // rapport (T8)
 await page.getByTestId('thermal-step-report').click();
 await page.getByTestId('report-step').waitFor();
@@ -585,6 +597,42 @@ await page.getByTestId('status-panel-identity').locator('summary').click();
 check(`version du moteur affichée (${await page.getByTestId('status-panel-engine').textContent()})`, /^\d{4}\.\d{2}\.\d{2}/.test((await page.getByTestId('status-panel-engine').textContent()) ?? ''));
 check(`révision du modèle affichée (${await page.getByTestId('status-panel-revision').textContent()})`, ((await page.getByTestId('status-panel-revision').textContent()) ?? '—') !== '—');
 check('bilan en trois parties + ensemble', (await page.locator('[data-testid^="bilan-part-"]').count()) >= 4);
+// lot 8 : besoin de chauffage non calculé ; juridiction choisie à la main ; demande de dérogation ≠ accord
+check('besoin de chauffage non calculé (statuts)', (await page.getByTestId('status-panel-annual').getAttribute('data-state')) === 'not-calculated' && /besoin de chauffage non calculé/.test(await page.getByTestId('status-panel-annual').textContent()));
+await page.getByTestId('jurisdiction').waitFor();
+await page.getByTestId('jurisdiction-country').selectOption('CH');
+await page.getByTestId('jurisdiction-region').selectOption('BE');
+await page.getByTestId('jurisdiction-commune').fill('Bern');
+await page.getByTestId('jurisdiction-regime').selectOption('sia380-1');
+await page.getByTestId('jurisdiction-derog-requested').check();
+await page.waitForTimeout(300);
+check('dérogation demandée : « pas accordée »', (await page.getByTestId('status-panel-derogation').getAttribute('data-state')) === 'requested' && /pas accordée/.test(await page.getByTestId('status-panel-derogation').textContent()));
+await page.getByTestId('jurisdiction-derog-decision').check();
+await page.getByTestId('jurisdiction-derog-by').fill('Bauinspektorat (essai)');
+await page.waitForTimeout(300);
+check('accord sans date ni référence : toujours pas accordée', (await page.getByTestId('jurisdiction-derog-state').getAttribute('data-state')) === 'granted-incomplete');
+await page.getByTestId('jurisdiction-derog-at').fill('2026-12-10');
+await page.getByTestId('jurisdiction-derog-ref').fill('BI-ESSAI-1');
+await page.waitForTimeout(300);
+check('accord avec autorité, date et référence : accordée', (await page.getByTestId('status-panel-derogation').getAttribute('data-state')) === 'granted');
+// justificatif tiers (essai) : canton contradictoire et formule en erreur repérés avec leur cellule
+{
+  const { zipSync, strToU8 } = await import('fflate');
+  const row = (r, cells) => `<row r="${r}">${cells.map(([ref, t, v]) => (t === 'e' ? `<c r="${ref}" t="e"><f>1/0</f><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t>${v}</t></is></c>`)).join('')}</row>`;
+  const sheet = `<worksheet><sheetData>${row(1, [['A1', 's', 'Projekt-Nr.'], ['B1', 's', 'B9999']])}${row(2, [['A2', 's', 'Kanton'], ['B2', 's', 'Zürich']])}${row(3, [['A3', 's', 'Energiebezugsfläche AE'], ['B3', 'e', '#DIV/0!']])}</sheetData></worksheet>`;
+  const xlsx = zipSync({
+    '[Content_Types].xml': strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'),
+    'xl/workbook.xml': strToU8('<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Nachweis" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+    'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
+    'xl/worksheets/sheet1.xml': strToU8(sheet),
+  });
+  await page.getByTestId('jurisdiction-dossier-file').setInputFiles({ name: 'nachweis-essai.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(xlsx) });
+  await page.getByTestId('jurisdiction-findings').waitFor({ timeout: 30000 });
+  const kinds = await page.locator('[data-testid="jurisdiction-findings"] li').evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')));
+  check(`justificatif tiers : ${kinds.join(', ')}`, kinds.includes('canton-conflict') && kinds.includes('formula-error') && kinds.includes('other-project'));
+  check('formule en erreur repérée avec sa cellule (Nachweis!B3)', /Nachweis!B3/.test(await page.getByTestId('jurisdiction-findings').textContent()));
+}
+await page.getByTestId('jurisdiction').screenshot({ path: SHOTS + 'thermal-jurisdiction.png' });
 await page.getByTestId('bilan').screenshot({ path: SHOTS + 'thermal-bilan-statuts.png' });
 await page.getByText('✓ Enregistré').waitFor({ timeout: 15000 }).catch(() => {});
 check('étude enregistrée', (await page.getByTestId('thermal-page').textContent()).includes('Enregistré'));

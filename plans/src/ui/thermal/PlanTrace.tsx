@@ -7,6 +7,7 @@ import type { P2 } from '../../thermal/core/genericBuilding';
 import type { Calibration } from '../../thermal/core/planCalibration';
 import { calibrate, measure, outlineFromClicks, snapOrtho } from '../../thermal/core/planCalibration';
 import { fmtNumber } from '../../thermal/core/units';
+import { checkPdfPage, checkPlanFile, checkPlanImage } from '../../thermal/core/fileChecks';
 
 interface Underlay {
   url: string;
@@ -21,8 +22,20 @@ async function pdfPage(file: File, page: number): Promise<Underlay> {
   const worker = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default as string;
   pdfjs.GlobalWorkerOptions.workerSrc = worker;
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
-  const doc = await task.promise;
-  const p = await doc.getPage(Math.min(Math.max(1, page), doc.numPages));
+  let doc;
+  try {
+    doc = await task.promise;
+  } catch (e) {
+    const name = (e as { name?: string }).name;
+    throw new Error(name === 'PasswordException' ? 'PDF protégé par un mot de passe' : `PDF illisible (${(e as Error).message})`);
+  }
+  try {
+    checkPdfPage(page, doc.numPages);
+  } catch (e) {
+    await task.destroy();
+    throw e;
+  }
+  const p = await doc.getPage(page);
   const vp = p.getViewport({ scale: 2 });
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(vp.width);
@@ -38,6 +51,12 @@ async function imageOf(file: File): Promise<Underlay> {
   const img = new Image();
   img.src = url;
   await img.decode();
+  try {
+    checkPlanImage(img.naturalWidth, img.naturalHeight);
+  } catch (e) {
+    URL.revokeObjectURL(url);
+    throw e;
+  }
   return { url, w: img.naturalWidth, h: img.naturalHeight, file: file.name };
 }
 
@@ -59,7 +78,9 @@ export function PlanTrace({ levels, onOutline }: { levels: Array<{ id: string; n
   const load = async (f: File, pg = page) => {
     setMsg('Lecture du plan…');
     try {
-      const x = /\.pdf$/i.test(f.name) || f.type === 'application/pdf' ? await pdfPage(f, pg) : await imageOf(f);
+      // lot 8 : type reconnu par le contenu, taille, page existante — sinon une raison claire
+      const kind = checkPlanFile({ name: f.name, size: f.size, head: new Uint8Array(await f.slice(0, 8).arrayBuffer()) });
+      const x = kind === 'pdf' ? await pdfPage(f, pg) : await imageOf(f);
       setU(x);
       setFile(f);
       setCal(null);

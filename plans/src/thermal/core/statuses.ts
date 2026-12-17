@@ -4,6 +4,9 @@
 // endroit sous le minimum de facteur de température : un η de 0,90 avec sept endroits à risque reste défavorable.
 // Écran, PDF et Excel lisent la même chose (`studyStatuses`). Pur ; sert aussi au bâtiment saisi.
 import type { Verdict } from './records';
+import type { ProjectRef } from './audit';
+import type { Jurisdiction, JurisdictionStatus } from './jurisdiction';
+import { jurisdictionStatus } from './jurisdiction';
 
 export type StatusLevel = 'favourable' | 'reserved' | 'unfavourable' | 'undetermined' | 'not-checked';
 
@@ -25,13 +28,16 @@ export interface StatusInput {
   notVerified?: string[];
   locations?: Array<{ mould?: { ok: boolean } }>;
   fields?: Array<{ mould?: { ok: boolean } }>;
+  /** lot 8 : juridiction choisie (n'influence aucun autre statut : la procédure reste « non vérifiée ») */
+  jurisdiction?: Jurisdiction;
+  project?: ProjectRef;
 }
 
 export interface StudyStatuses {
   target: { level: StatusLevel; verdict: Verdict; basis: 'requirement' | 'target'; eta?: number; exceeded: boolean };
   inputs: { level: StatusLevel; missing: number; toVerify: number; outOfScope: number; notVerified: number };
   moisture: { level: StatusLevel; risky: number; checked: number; toVerify: number; missing: number };
-  regulatory: { level: StatusLevel };
+  regulatory: { level: StatusLevel; jurisdiction: JurisdictionStatus; annualValue?: { value: number; unit: string; label: string; source: string } };
   global: { level: Exclude<StatusLevel, 'not-checked'>; because: Array<'target' | 'inputs' | 'moisture'> };
 }
 
@@ -77,7 +83,14 @@ export function studyStatuses(r: StatusInput): StudyStatuses {
     if (inputs.level === 'reserved') because.push('inputs');
     if (moisture.level !== 'favourable') because.push('moisture');
   } else level = 'favourable';
-  return { target, inputs, moisture, regulatory: { level: 'not-checked' }, global: { level, because } };
+  const js = jurisdictionStatus(r.jurisdiction, r.project);
+  const a = r.jurisdiction?.annual;
+  const regulatory: StudyStatuses['regulatory'] = {
+    level: 'not-checked',
+    jurisdiction: js,
+    ...(js.annual === 'external' && a ? { annualValue: { value: a.value, unit: a.unit, label: a.label, source: `${a.file}, ${a.where}` } } : {}),
+  };
+  return { target, inputs, moisture, regulatory, global: { level, because } };
 }
 
 /** Repère visuel d'un niveau (écran, Excel). */

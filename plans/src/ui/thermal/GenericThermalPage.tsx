@@ -14,8 +14,10 @@ import { PlanTrace } from './PlanTrace';
 import type { GenericAdjacent } from '../../thermal/core/faceRegister';
 import { genericContributions } from '../../thermal/core/contributions';
 import { StatusPanel } from './StatusPanel';
+import { JurisdictionCard } from './JurisdictionCard';
 import { migrateGenericSettings } from '../../thermal/core/migrate';
 import { THERMAL_ENGINE_VERSION, importStudyFile, studyFile } from '../../thermal/core/audit';
+import { parseStudyFile } from '../../thermal/core/fileChecks';
 import type { GenericStudyResult, GenericStudySettings } from '../../thermal/core/genericStudy';
 import { defaultGenericSettings, genericJunctionDetail, genericStatusInput } from '../../thermal/core/genericStudy';
 import type { GenericBuilding, GenericFloorKind, GenericOpening, P2 } from '../../thermal/core/genericBuilding';
@@ -652,12 +654,20 @@ function PsiOverrides({ s, set }: { s: GenericStudySettings; set: Set }) {
   );
 }
 
+/** AE approchée (m²) : aire des contours des niveaux + sols des halls (contour extérieur, à vérifier selon le régime). */
+function genericAE(s: GenericStudySettings): number {
+  const shoelace = (o: Array<[number, number]>) => Math.abs(o.reduce((a, p, i) => a + p[0] * o[(i + 1) % o.length][1] - o[(i + 1) % o.length][0] * p[1], 0)) / 2;
+  const levels = s.building.levels.reduce((a, l) => a + shoelace(l.outline as Array<[number, number]>), 0) / 1e6;
+  const halls = (s.building.halls ?? []).reduce((a, h) => a + (h.length * h.span) / 1e6, 0);
+  return levels + halls;
+}
+
 function ResultsTab({ s, r, lib }: { s: GenericStudySettings; r: GenericStudyResult; lib: ReturnType<typeof useThermalLibrary>['lib'] }) {
   const [detail, setDetail] = useState<{ key: string; spec: DetailSpec; title: string } | null>(null);
   const cname = (k?: string) => (k ? (lib.constructions.get(k)?.name ?? k) : '—');
   return (
     <div style={{ display: 'grid', gap: 12 }}>
-      <StatusPanel r={{ ...genericStatusInput(r), engine: r.engine }} identity={{ project: s.project, revision: s.revision, origin: s.origin }} migrations={s.migrations} testid="generic-status" />
+      <StatusPanel r={{ ...genericStatusInput(r), engine: r.engine, jurisdiction: s.jurisdiction, project: s.project }} identity={{ project: s.project, revision: s.revision, origin: s.origin }} migrations={s.migrations} testid="generic-status" />
       <FaceRegisterTable faces={r.faces} testid="generic-faces" />
       <ContributionsTable cs={genericContributions(r)} testid="generic-terms" />
       <div className="card">
@@ -1087,7 +1097,7 @@ export function GenericThermalPage({ onBack }: { onBack: () => void }) {
               e.target.value = '';
               if (!file) return;
               try {
-                const imp = importStudyFile<GenericStudySettings>(JSON.parse(await file.text()), { id: PROJECT_ID });
+                const imp = importStudyFile<GenericStudySettings>(parseStudyFile(await file.text(), file.size), { id: PROJECT_ID });
                 const st = await vem.createThermalStudy(PROJECT_ID, { modelVersionId: null, name: `${file.name.replace(/\.vem-thermique\.json$|\.json$/i, '')}${imp.sameProject ? '' : ' (importée)'}`, settings: { ...loadGeneric(imp.settings), project: imp.settings.project, ...(imp.settings.origin ? { origin: imp.settings.origin } : {}), ...(imp.settings.migrations ? { migrations: imp.settings.migrations } : {}) } as unknown as Record<string, unknown> });
                 setStudies((x) => [st, ...x]);
                 open(st);
@@ -1131,6 +1141,17 @@ export function GenericThermalPage({ onBack }: { onBack: () => void }) {
           {tab === 'building' && <BuildingTab s={s} set={set} lib={lib} result={result} />}
           {tab === 'parts' && <PartsTab s={s} set={set} lib={lib} result={result} canEdit={state.canEdit} save={(c) => state.save('construction', c)} />}
           {tab === 'results' && (result ? <ResultsTab s={s} r={result} lib={lib} /> : <div className="hint">Calcul en cours…</div>)}
+          {tab === 'results' && result && (
+            <JurisdictionCard
+              j={s.jurisdiction}
+              onChange={(f) => set((x) => ({ ...x, jurisdiction: f(x.jurisdiction ?? {}) }))}
+              project={s.project}
+              who={`${state.me?.firstName ?? ''} ${state.me?.lastName ?? ''}`.trim() || 'utilisateur'}
+              AE={genericAE(s)}
+              Ath={result.area}
+              testid="generic-jurisdiction"
+            />
+          )}
           {tab === 'report' && result && <ReportTab s={s} r={result} lib={lib} studyId={studyId} studyName={name} />}
         </>
       )}

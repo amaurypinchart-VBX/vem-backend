@@ -32,6 +32,7 @@ import type { LayerSheet } from './layerSheet';
 import { layerSheet } from './layerSheet';
 import { RS } from './surface';
 import type { MigrationTrace, ProjectRef, RevisionRef } from './audit';
+import type { Jurisdiction } from './jurisdiction';
 import { THERMAL_ENGINE_VERSION, projectText, requirementApplies } from './audit';
 import type { StatusInput } from './statuses';
 import type { FaceRow, OpeningsState } from './faceRegister';
@@ -60,6 +61,8 @@ export interface GenericStudySettings {
   revision?: RevisionRef;
   origin?: ProjectRef;
   migrations?: MigrationTrace[];
+  /** lot 8 : juridiction, procédure, dérogation, justificatifs tiers (aucun effet sur le calcul) */
+  jurisdiction?: Jurisdiction;
 }
 
 /** Bâtiment d'exemple : rectangle 10 × 6 m, un niveau de 3 m, ossature bois, plancher sur terre-plein. */

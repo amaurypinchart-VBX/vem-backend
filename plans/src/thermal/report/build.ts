@@ -41,6 +41,7 @@ import { STACK_BAND, STACK_GAP, effectivePose, placedBands } from '../core/prese
 import { bilanOf } from '../core/bilanParts';
 import { BILAN_LABELS, requirementTextIn } from './bilanI18n';
 import { GLOBAL_VERDICT, STATUS_LABELS } from './statusI18n';
+import { JUR_LABELS, jurisdictionBlocks, regulatoryTextIn } from './jurisdictionI18n';
 import { studyStatuses } from '../core/statuses';
 import { projectText } from '../core/audit';
 import { studyContributions } from '../core/contributions';
@@ -358,7 +359,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   para(L.t.intro(heated.length, levels, defaultTextIn(lang, s.climate.place)));
   // lot 1 : quatre statuts séparés (cible, entrées, humidité, procédure) et la conclusion globale en tête
   const SL = STATUS_LABELS[lang];
-  const st = studyStatuses(r);
+  const st = studyStatuses({ ...r, jurisdiction: s.jurisdiction, project: s.project });
   blocks.push({
     t: 'callout',
     verdict: GLOBAL_VERDICT[st.global.level],
@@ -367,7 +368,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       `${SL.head.target} — ${SL.level[st.target.level]} : ${SL.target(st.target, N)}`,
       `${SL.head.inputs} — ${SL.level[st.inputs.level]} : ${SL.inputs(st.inputs)}`,
       `${SL.head.moisture} — ${SL.level[st.moisture.level]} : ${SL.moisture(st.moisture)}`,
-      `${SL.head.regulatory} — ${SL.level[st.regulatory.level]} : ${SL.regulatory}`,
+      // lot 8 : juridiction choisie ou à compléter, besoin de chauffage non calculé, dérogation (jamais « accordée » sans preuve)
+      `${SL.head.regulatory} — ${SL.level[st.regulatory.level]} : ${regulatoryTextIn(lang, st.regulatory, s.jurisdiction, N)}`,
     ],
   });
   para(`${verdictSentence[verdict]}. ${byReq && reqText ? BL.basisReq(reqText.name) : BL.basisTarget}`, { size: SIZE.small, color: GREY });
@@ -1133,6 +1135,9 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     h2(`10.${++sub}`, L.s.warnings);
     blocks.push({ t: 'bullets', items: env.warnings.map((w) => warningIn(lang, w)), size: SIZE.small, color: GREY });
   }
+  // lot 8 : procédure réglementaire et justificatif local (préparation des données, pas de signature)
+  h2(`10.${++sub}`, JUR_LABELS[lang].section);
+  blocks.push(...jurisdictionBlocks(lang, st.regulatory, s.jurisdiction, N, SIZE.small));
   // qualification des moteurs numériques (lot 3) : rien n'est « validé sur référence » sans rapport de test
   h2(`10.${++sub}`, CONTRIB_LABELS[lang].qualTitle);
   blocks.push(...qualificationBlocks(lang));

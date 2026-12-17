@@ -9,6 +9,7 @@
 // - une migration ne change aucune valeur en silence et ne met jamais une inconnue à zéro : elle garde l'état d'origine
 //   et sa trace (`MigrationTrace`).
 // Pur, sans import du moteur (réutilisé par l'étude Viewbox et le bâtiment saisi).
+import { checkStudyShape, scanJson } from './fileChecks';
 
 /**
  * Version du moteur de l'étude thermique, imprimée avec chaque résultat (écran, PDF, Excel). À changer quand un
@@ -128,6 +129,7 @@ interface ImportableSettings {
   migrations?: MigrationTrace[];
   origin?: ProjectRef;
   foreign?: ForeignValue[];
+  jurisdiction?: { derogation?: unknown; annual?: unknown; external?: unknown[] };
 }
 
 /**
@@ -136,8 +138,10 @@ interface ImportableSettings {
  * confirmations (faites pour l'autre affaire) sont retirées et tracées. Jamais de fusion avec une étude existante.
  */
 export function importStudyFile<S extends ImportableSettings>(file: unknown, target: ProjectRef, at = new Date().toISOString()): { settings: S; sameProject: boolean; warnings: string[] } {
-  const f = file as Partial<StudyFile<S>> | null;
-  if (!f || f.format !== 'vem-etude-thermique' || f.version !== 1 || !f.settings || !f.identity) throw new Error('Ce fichier n’est pas une étude thermique VEM (format « vem-etude-thermique » v1).');
+  // lot 8 : structure saine (nombres finis, pas de clé dangereuse, profondeur) et forme attendue avant toute lecture
+  scanJson(file);
+  checkStudyShape(file);
+  const f = file as StudyFile<S>;
   const s = JSON.parse(JSON.stringify(f.settings)) as S;
   const from = f.identity.project;
   if (sameProject(from, target)) return { settings: { ...s, project: { ...target } }, sameProject: true, warnings: [] };
@@ -151,6 +155,17 @@ export function importStudyFile<S extends ImportableSettings>(file: unknown, tar
     trace.push({ id: `import-confirmations-${at}`, at, text: `confirmations faites pour l’affaire ${projectText(from)} retirées à l’import`, before: s.confirmed });
     warnings.push('confirmations de l’autre affaire retirées : à refaire pour celle-ci');
     delete s.confirmed;
+  }
+  // lot 8 : dérogation, besoin annuel et justificatifs tiers appartiennent à l'autre affaire — jamais repris
+  const j = s.jurisdiction;
+  if (j && (j.derogation || j.annual || (j.external && j.external.length))) {
+    trace.push({ id: `import-jurisdiction-${at}`, at, text: `dérogation, besoin annuel et justificatifs de l’affaire ${projectText(from)} retirés à l’import`, before: { derogation: j.derogation, annual: j.annual, external: j.external } });
+    warnings.push('dérogation, besoin de chauffage externe et justificatifs tiers de l’autre affaire retirés');
+    const { derogation: _d, annual: _a, external: _e, ...rest } = j;
+    void _d;
+    void _a;
+    void _e;
+    s.jurisdiction = rest;
   }
   trace.push({ id: `import-${at}`, at, text: `importée de l’affaire ${projectText(from)} dans ${projectText(target)}` });
   return { settings: { ...s, project: { ...target }, origin: { ...from }, migrations: trace }, sameProject: false, warnings };

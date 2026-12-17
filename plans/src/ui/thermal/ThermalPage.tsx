@@ -16,7 +16,7 @@ import { buildEnvelope } from '../../thermal/core/envelope';
 import type { FacadePartKind } from '../../thermal/core/envelope';
 import { FACADE_COLORS, FACADE_LABELS, facadeRuns, facadeStrips, facadesSvg } from '../../thermal/report/facades';
 import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study';
-import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, envelopeStackGap, junctionSpec, neighbourText, stackMode, studyBuild, studyLibrary } from '../../thermal/core/study';
+import { BRIDGE_LABEL, DOOR_CLASSES, ELEMENT_LABEL, defaultSettings, envelopeStackGap, junctionSpec, neighbourText, stackMode, studyBuild, studyKey, studyLibrary } from '../../thermal/core/study';
 import type { Construction } from '../../thermal/core/types';
 import { WallComposerDialog, WallSection, recipeOf, wallLegend } from './WallComposer';
 import type { ThermalLibraryState } from './useThermalLibrary';
@@ -40,6 +40,8 @@ import { ContributionsTable } from './ContributionsTable';
 import { FaceRegisterTable } from './FaceRegisterTable';
 import { studyContributions } from '../../thermal/core/contributions';
 import { StatusPanel } from './StatusPanel';
+import { JurisdictionCard } from './JurisdictionCard';
+import { heatedAE } from '../../thermal/core/jurisdiction';
 import { STATUS_ICON, studyStatuses } from '../../thermal/core/statuses';
 import { STATUS_LABELS } from '../../thermal/report/statusI18n';
 import { clearForeign, migrateThermalSettings } from '../../thermal/core/migrate';
@@ -255,11 +257,13 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
       clearTimeout(t);
     };
   }, [env, settings, lib, loaded, active]);
-  // les solutions ne valent que pour les réglages où elles ont été cherchées
+  // les solutions ne valent que pour les réglages où elles ont été cherchées (calcul, prix, verrous) — figer l'état
+  // initial ou remplir la juridiction ne les efface pas (lots 7 / 8 : aucun effet sur le calcul)
+  const solutionsKey = useMemo(() => (env ? `${studyKey(env, settings)}|${JSON.stringify([settings.prices ?? {}, settings.locks ?? {}, settings.currency])}` : ''), [env, settings]);
   useEffect(() => {
     setLevers(null);
     setPlan(null);
-  }, [env, settings]);
+  }, [solutionsKey]);
 
   // enregistrement automatique
   useEffect(() => {
@@ -599,6 +603,16 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
       {step === 'caps' && <MyCapsCard settings={settings} set={set} lib={studyLibrary(settings, lib)} result={result} onDetail={(cls, cap) => openDetail(cls, cap)} />}
 
       {step === 'bilan' && result && <BilanCard r={result} settings={settings} set={set} env={env} questions={<QuestionsCard result={result} settings={settings} set={set} state={state} onGo={setStep} />} />}
+      {step === 'bilan' && result && (
+        <JurisdictionCard
+          j={settings.jurisdiction}
+          onChange={(f) => set((s) => ({ ...s, jurisdiction: f(s.jurisdiction ?? {}) }))}
+          project={settings.project}
+          who={`${state.me?.firstName ?? ''} ${state.me?.lastName ?? ''}`.trim() || 'utilisateur'}
+          AE={topology ? heatedAE(topology.modules.map((m) => ({ id: m.id, outline: m.outline as Array<[number, number]> })), settings.zones) : undefined}
+          Ath={result.area}
+        />
+      )}
 
       {step === 'solutions' && result && (
         <SolutionsCard
@@ -1422,7 +1436,7 @@ function BilanCard({ r, settings, set, env, questions }: { r: StudyResult; setti
   void env;
   return (
     <div style={{ display: 'grid', gap: 12 }} data-testid="bilan">
-      <StatusPanel r={r} identity={{ project: settings.project, revision: settings.revision, origin: settings.origin }} foreign={settings.foreign} migrations={settings.migrations} onClearForeign={(path) => set((s) => clearForeign(s, path))} />
+      <StatusPanel r={{ ...r, jurisdiction: settings.jurisdiction, project: settings.project }} identity={{ project: settings.project, revision: settings.revision, origin: settings.origin }} foreign={settings.foreign} migrations={settings.migrations} onClearForeign={(path) => set((s) => clearForeign(s, path))} />
       <div className="card">
         <div className="card-head">
           <h2>Objectif</h2>

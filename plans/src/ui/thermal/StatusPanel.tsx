@@ -5,11 +5,13 @@ import type { StudyStatuses } from '../../thermal/core/statuses';
 import { STATUS_ICON, studyStatuses } from '../../thermal/core/statuses';
 import type { StatusInput } from '../../thermal/core/statuses';
 import { STATUS_LABELS } from '../../thermal/report/statusI18n';
+import { JUR_LABELS, regulatoryItems } from '../../thermal/report/jurisdictionI18n';
 import type { ForeignValue, MigrationTrace, ProjectRef, RevisionRef } from '../../thermal/core/audit';
 import { projectText } from '../../thermal/core/audit';
 import { fmtNumber } from '../../thermal/core/units';
 
 const T = STATUS_LABELS.fr;
+const J = JUR_LABELS.fr;
 const n = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
 const CLS: Record<string, string> = { favourable: 'ok', reserved: '', unfavourable: 'blocking', undetermined: 'blocking', 'not-checked': '' };
 
@@ -33,8 +35,10 @@ export function StatusPanel({
     ['target', T.head.target, T.target(st.target, n)],
     ['inputs', T.head.inputs, T.inputs(st.inputs)],
     ['moisture', T.head.moisture, T.moisture(st.moisture)],
-    ['regulatory', T.head.regulatory, T.regulatory],
+    ['regulatory', T.head.regulatory, J.base],
   ];
+  const js = st.regulatory.jurisdiction;
+  const regItems = regulatoryItems('fr', st.regulatory, r.jurisdiction, n);
   return (
     <div className="card" data-testid={testid}>
       <div className="card-head">
@@ -55,7 +59,18 @@ export function StatusPanel({
                   <b>{head}</b>
                   <div className="hint">{T.level[(st[k] as { level: keyof typeof T.level }).level]}</div>
                 </td>
-                <td>{text}</td>
+                <td>
+                  {text}
+                  {k === 'regulatory' && (
+                    <ul style={{ margin: '4px 0 0 18px' }} data-testid={`${testid}-jurisdiction`}>
+                      {regItems.map((x) => (
+                        <li key={x.kind} data-testid={`${testid}-${x.kind}`} data-state={x.kind === 'annual' ? js.annual : x.kind === 'derogation' ? js.derogation : undefined}>
+                          {x.kind === 'annual' ? <b>{x.text}</b> : x.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

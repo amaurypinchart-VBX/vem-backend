@@ -63,6 +63,9 @@ await waitCalc();
 check('vide sanitaire sans hauteur : incomplet', (await headline()).includes('incomplet'));
 await page.getByTestId('generic-floor-h').fill('500');
 await page.getByTestId('generic-floor-eps').fill('0.003');
+// lot 4 : λ du sol jamais supposé — saisi avec sa source (essai)
+await page.getByTestId('generic-floor-lambda').fill('2');
+await page.getByTestId('generic-floor-lambda-source').fill('essai e2e (valeur synthétique)');
 // baie sur le côté sud
 await page.getByTestId('generic-plan').locator('[data-edge="L0:0"]').click();
 await page.getByTestId('generic-add-opening').click();
@@ -83,6 +86,14 @@ for (const k of ['corner-out', 'wall-roof', 'wall-floor-crawl', 'wall-intermedia
 const colRow = (await page.getByTestId('junction-column-in-wall').first().textContent()) ?? '';
 check('poteau acier dans le mur : ψ > 0', /\d,\d{3}/.test(colRow));
 check('raccords d’étanchéité à l’air listés', (await page.getByTestId('generic-raccords').count()) === 1);
+// lot 8 : besoin de chauffage non calculé, juridiction à compléter, demande de dérogation ≠ accord
+check('besoin de chauffage non calculé (bâtiment saisi)', (await page.getByTestId('generic-status-annual').getAttribute('data-state')) === 'not-calculated');
+await page.getByTestId('generic-jurisdiction-country').selectOption('FR');
+await page.getByTestId('generic-jurisdiction-regime').selectOption('re2020');
+await page.getByTestId('generic-jurisdiction-derog-requested').check();
+await page.waitForTimeout(300);
+check('dérogation demandée, pas accordée (bâtiment saisi)', (await page.getByTestId('generic-status-derogation').getAttribute('data-state')) === 'requested');
+check('juridiction : régime RE2020 affiché, reste à compléter', /RE2020/.test(await page.getByTestId('generic-status-jurisdiction').textContent()) && /juridiction à compléter/.test(await page.getByTestId('generic-status-jurisdiction').textContent()));
 check('fiche des couches des murs', (await page.locator('[data-testid="sheet-wall"]').count()) >= 1);
 await page.getByTestId('junction-wall-roof-detail').click();
 await page.locator('[data-testid="detail-psi"], [data-testid="detail-result"]').first().waitFor({ timeout: 60000 }).catch(() => {});

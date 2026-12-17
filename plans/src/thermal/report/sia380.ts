@@ -20,6 +20,7 @@ import { zoneConditions } from '../core/zones';
 import { recipeName } from '../core/wallRecipe';
 import type { WallRecipe } from '../core/wallRecipe';
 import { CONSTRUCTION_NAMES } from './build';
+import { heatedAE } from '../core/jurisdiction';
 
 type P2 = [number, number];
 
@@ -153,7 +154,6 @@ export function sectorOf(az: number): string {
   return SECTORS[Math.round(az / 45) % 8];
 }
 
-const polyArea = (p: P2[]) => Math.abs(p.reduce((s, a, i) => s + a[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * a[1], 0)) / 2;
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 /** Nom d'un matériau / produit en allemand. */
@@ -271,7 +271,7 @@ export function sia380Dossier(inp: SiaInput): SiaDossier {
 
   // ─── chiffres clés ───
   const heated = inp.modules.filter((m) => s.zones[m.id]?.heated !== false);
-  const AE = sum(heated.map((m) => polyArea(m.outline))) / 1e6;
+  const AE = heatedAE(inp.modules, s.zones);
   const Ath = sum(areas.filter((a) => a.inAth).map((a) => a.area));
   const rooms = new Map<string, { use: string; theta: number; count: number }>();
   for (const m of heated) {
