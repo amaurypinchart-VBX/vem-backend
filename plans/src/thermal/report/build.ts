@@ -23,7 +23,7 @@ import type { LeverResult, Plan } from '../core/levers';
 import type { ThermalLibrary } from '../library/merge';
 import { computeConstruction } from '../core/layers';
 import { ZONE_USES, fRsiMin, thetaSiMould, zoneConditions } from '../core/zones';
-import { capCodes } from '../core/caps';
+import { capCodes, fmtCapLength, fabricatedCap } from '../core/caps';
 import { CAP_VIEWS, CapPlanDrawing, capPlanPages, capTextIn, capViewsUsed, locationLabelIn, viewLevels } from './capPlan';
 import type { PlanModule } from './capPlan';
 import { CAP_LABELS } from './capPlan';
@@ -47,6 +47,7 @@ import { studyContributions } from '../core/contributions';
 import { CONTRIB_LABELS, contribLabel } from './contribI18n';
 import { contributionBlocks, faceRegisterBlocks, qualificationBlocks } from './contribTable';
 import { compareFRsi, fmtFRsi, fmtFRsiGap } from '../core/fRsiCompare';
+import { compareToBaseline, figuresOf } from '../core/scenarios';
 
 
 type P2 = [number, number];
@@ -106,6 +107,13 @@ const HUM: Record<Lang, { ok: string; mould: string; dew: string; showers: (room
   fr: { ok: 'au-dessus du minimum', mould: 'moisissure', dew: 'condensation', showers: (r) => `${r} : douches — eau dégagée par douche à saisir (g par douche, avec sa source) ; l’humidité intérieure de ce local n’est pas déterminable sans elle`, limits: 'Humidité calculée (EN ISO 13788 annexe A) : bilan de vapeur moyen en régime permanent — pas de pointes (après les douches, à l’ouverture des portes), pas d’inertie hygroscopique, air supposé bien mélangé ; une douche se ventile et se dimensionne à part.' },
   en: { ok: 'above the minimum', mould: 'mould', dew: 'condensation', showers: (r) => `${r}: showers — water released per shower to enter (g per shower, with its source); the indoor humidity of this room cannot be determined without it`, limits: 'Calculated humidity (EN ISO 13788 annex A): mean steady-state vapour balance — no peaks (after showers, when doors open), no hygroscopic inertia, air assumed well mixed; a shower is ventilated and sized separately.' },
   de: { ok: 'über dem Mindestwert', mould: 'Schimmel', dew: 'Tauwasser', showers: (r) => `${r}: Duschen — Wasserabgabe pro Dusche einzugeben (g pro Dusche, mit Quelle); ohne sie ist die Raumluftfeuchte dieses Raums nicht bestimmbar`, limits: 'Berechnete Raumluftfeuchte (EN ISO 13788 Anhang A): mittlere stationäre Dampfbilanz — keine Spitzen (nach dem Duschen, beim Öffnen der Türen), keine hygroskopische Trägheit, Luft als gut durchmischt angenommen; eine Dusche wird separat gelüftet und bemessen.' },
+};
+
+// lot 7 : scénarios comparés à l'état figé, classement par prix indisponible
+const SCN: Record<Lang, { title: string; cols: string[]; rows: Record<'H' | 'Umean' | 'Hbridges' | 'risky', string>; frozen: (d: string) => string; noPrice: (n: number, list: string) => string }> = {
+  fr: { title: 'Scénario comparé à l’état initial figé', cols: ['Grandeur', 'État figé', 'Étude actuelle', 'Écart'], rows: { H: 'H_T (W/K)', Umean: 'U moyen (W/m²K)', Hbridges: 'Ponts thermiques (W/K)', risky: 'Endroits sous le minimum (humidité)' }, frozen: (d) => `État initial figé le ${d} ; chaque scénario lui est comparé, pas à l’état précédent.`, noPrice: (n, list) => `Classement par prix indisponible : ${n} prix manquant${n > 1 ? 's' : ''} (${list}).` },
+  en: { title: 'Scenario compared with the frozen initial state', cols: ['Quantity', 'Frozen state', 'Current study', 'Difference'], rows: { H: 'H_T (W/K)', Umean: 'Mean U (W/m²K)', Hbridges: 'Thermal bridges (W/K)', risky: 'Locations below the minimum (moisture)' }, frozen: (d) => `Initial state frozen on ${d}; each scenario is compared with it, not with the previous state.`, noPrice: (n) => `Ranking by price not available: ${n} price${n > 1 ? 's' : ''} missing.` },
+  de: { title: 'Szenario im Vergleich zum eingefrorenen Ausgangszustand', cols: ['Größe', 'Eingefroren', 'Aktuelle Studie', 'Differenz'], rows: { H: 'H_T (W/K)', Umean: 'Mittlerer U-Wert (W/m²K)', Hbridges: 'Wärmebrücken (W/K)', risky: 'Stellen unter dem Minimum (Feuchte)' }, frozen: (d) => `Ausgangszustand eingefroren am ${d}; jedes Szenario wird damit verglichen, nicht mit dem vorherigen Zustand.`, noPrice: (n) => `Rangfolge nach Preis nicht verfügbar: ${n} ${n > 1 ? 'Preise fehlen' : 'Preis fehlt'}.` },
 };
 
 const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel: (t: number, from: number) => string; door: (u: string) => string; glazing: (u: string) => string; under: (t: number) => string; lining: (t: number) => string; ceiling: (t: number) => string; roofAbove: (t: number) => string }> = {
@@ -305,7 +313,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     return lang !== 'fr' && rc && !rc.name?.trim() ? recipeName(rc, (k) => nameOf(lib, k, lang).replace(/\s*\((générique|generisch|generic)[^)]*\)/i, ''), lang) : (CONSTRUCTION_NAMES[key]?.[lang as 'en' | 'de'] ?? c.name);
   };
   const wallName = wc ? wallNameOf(s.wall) : s.wall;
-  const capped = r.locations.filter((l) => l.cap).length;
+  const capped = r.locations.filter((l) => fabricatedCap(l)).length;
   const risky = r.locations.filter((l) => l.mould && !l.mould.ok);
   const codes = capCodes(r.locations);
   const heated = inp.modules.filter((m) => s.zones[m.id]?.heated !== false);
@@ -924,7 +932,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
   else {
     table(
       L.t.capsCols.map((t, k) => ({ title: t, w: k === 1 ? 4 : 0.8, align: k >= 2 ? ('end' as const) : undefined })),
-      codes.map((c) => [{ text: c.code, bold: true, color: '#16a34a' }, `${L.classes[c.cls]} — ${capTextIn(lang, c.cls, c.cap)}`, String(c.count), N(c.length, 1)]),
+      codes.map((c) => [{ text: c.code, bold: true, color: '#16a34a' }, `${L.classes[c.cls]} — ${capTextIn(lang, c.cls, c.cap)}`, String(c.count), fmtCapLength(c.length, (v, d) => N(v, d), 1)]),
     );
     let k7 = 0;
     for (const view of capViewsUsed(r.locations)) {
@@ -1050,7 +1058,19 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       useful.slice(0, inp.variant === 'detailed' ? 40 : 12).map((l) => [leverLabelIn(lang, l.lever, lib, s), `${N(l.lever.qty, 1)} ${unit(l.lever.unit)}`, N(l.dH, 1), N(l.Umean, 3), money(l.cost)]),
     );
   }
+  if (inp.plan?.unavailable?.length) para(SCN[lang].noPrice(inp.plan.unavailable.length, inp.plan.unavailable.join(' ; ')), { color: VERDICT_COLORS.incomplete });
   if (!(inp.plan && inp.plan.steps.length) && !useful.length) para(L.t.noSolutions, { color: GREY });
+  // lot 7 : étude actuelle comparée à l'état initial figé
+  if (s.baseline) {
+    const SC = SCN[lang];
+    para(SC.title, { bold: true });
+    para(SC.frozen(fmtDate(new Date(s.baseline.at))), { size: SIZE.small, color: GREY });
+    const dec = { H: 1, Umean: 3, Hbridges: 1, risky: 0 } as const;
+    table(
+      SC.cols.map((t, k) => ({ title: t, w: k === 0 ? 3 : 1, align: k ? ('end' as const) : undefined })),
+      compareToBaseline(s.baseline, figuresOf(r)).map((x) => [SC.rows[x.key], N(x.before, dec[x.key]), N(x.after, dec[x.key]), x.delta === undefined ? '—' : `${x.delta > 0 ? '+' : ''}${N(x.delta, dec[x.key])}`]),
+    );
+  }
 
   // ─── 10 non vérifié ───
   h1('10', L.s.notVerified);

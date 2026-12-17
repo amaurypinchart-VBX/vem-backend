@@ -8,7 +8,7 @@ import type { ModuleTopo, P2, Topology } from '../../loading/topology/types';
 import type { Cap, JunctionClass, ViewboxBuild } from './presets';
 import { STACK_FILL, floorInsBottom, roofChannelInsBottom, roofInsBottom, roofLevels, stackBandFaces, stackLevels, wallInnerFace } from './presets';
 import type { LocationResult } from './study';
-import { capCodes } from './caps';
+import { capCodes, isMembraneCap } from './caps';
 
 type V3 = [number, number, number];
 
@@ -154,7 +154,11 @@ export function capsForSketchup(topo: Topology, locations: LocationResult[], bui
   for (const l of locations) {
     if (!l.cap) continue;
     const code = codeOf.get(l.id);
-    if (!code) continue;
+    if (!code) {
+      // lot 7 : longueur nulle ou membrane — rien à fabriquer, rien à dessiner dans SketchUp
+      skipped.push({ location: l.id, label: l.label, reason: isMembraneCap(l.cap) ? 'membrane : pas un capot à fabriquer' : 'longueur nulle : rien à fabriquer' });
+      continue;
+    }
     const rects = capRects(l.cls, l.cap, build);
     let frame: Frame | null = null;
     let why = '';

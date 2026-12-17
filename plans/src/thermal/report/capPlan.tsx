@@ -8,7 +8,7 @@ import { FONT_SANS } from '../../sheets/template';
 import type { Cap, JunctionClass } from '../core/presets';
 import type { LocationResult } from '../core/study';
 import type { CapCode } from '../core/caps';
-import { UNRESOLVED_HINT, capCodes, capText } from '../core/caps';
+import { UNRESOLVED_HINT, capCodes, capText, fabricatedCap, fmtCapLength } from '../core/caps';
 
 type P2 = [number, number];
 export type CapView = 'facade' | 'roof' | 'floor' | 'stack';
@@ -246,7 +246,8 @@ export interface PlanModule {
 }
 
 export type LocState = 'capped' | 'risk' | 'none';
-export const locState = (l: Pick<LocationResult, 'cap' | 'mould'>): LocState => (l.mould && !l.mould.ok ? 'risk' : l.cap ? 'capped' : 'none');
+// lot 7 : seul un capot à fabriquer (longueur > 0, pas une membrane) compte comme « capoté » sur le plan
+export const locState = (l: Pick<LocationResult, 'cap' | 'mould' | 'length'>): LocState => (l.mould && !l.mould.ok ? 'risk' : fabricatedCap(l) ? 'capped' : 'none');
 
 export interface DrawingProps {
   modules: PlanModule[];
@@ -369,7 +370,7 @@ export function CapPlanDrawing({ modules, locations, codes, view, frame, text, d
 
 /** Vues à mettre dans le PDF : celles qui ont un capot ou un risque. */
 export function capViewsUsed(locations: LocationResult[]): CapView[] {
-  return CAP_VIEWS.filter((v) => locations.some((l) => v.classes.includes(l.cls) && (l.cap || (l.mould && !l.mould.ok)))).map((v) => v.key);
+  return CAP_VIEWS.filter((v) => locations.some((l) => v.classes.includes(l.cls) && (fabricatedCap(l) || (l.mould && !l.mould.ok)))).map((v) => v.key);
 }
 
 export interface CapPlanInfo {
@@ -467,7 +468,7 @@ export function capPlanPages(modules: PlanModule[], locations: LocationResult[],
           {c.count}
         </text>,
         <text key={`m${c.code}`} fontFamily={FONT_SANS} x={colX + cols[3]} y={y} fontSize={t} fill="#111827">
-          {N(c.length)}
+          {fmtCapLength(c.length, N, 1)}
         </text>,
       );
       for (const p of parts) {
@@ -498,11 +499,11 @@ export function capPlanPages(modules: PlanModule[], locations: LocationResult[],
     // endroits par code (pour retrouver un endroit sur place)
     y += 2;
     line(L.list, { bold: true });
-    const byLoc = pageLocs.filter((l) => l.cap);
+    const byLoc = pageLocs.filter((l) => fabricatedCap(l));
     const maxRows = Math.max(0, Math.floor((PAGE.h - m - 52 - y) / (t * 1.2)));
     const codeOf = new Map<string, string>();
     for (const c of codes) for (const id of c.ids) codeOf.set(id, c.code);
-    byLoc.slice(0, maxRows).forEach((l) => line(`${codeOf.get(l.id) ?? ''}  ${locationLabelIn(lang, l)} — ${N(l.length, 2)} m`, { size: t * 0.85, key: `loc-${l.id}` }));
+    byLoc.slice(0, maxRows).forEach((l) => line(`${codeOf.get(l.id) ?? ''}  ${locationLabelIn(lang, l)} — ${fmtCapLength(l.length, N, 2)} m`, { size: t * 0.85, key: `loc-${l.id}` }));
     if (byLoc.length > maxRows) line(L.more(byLoc.length - maxRows), { size: t * 0.85, color: '#475569' });
     // notes
     y = Math.max(y + 2, PAGE.h - m - 44);

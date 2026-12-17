@@ -67,6 +67,8 @@ import { Records } from './ConstructionsPanel';
 import { compareFRsi, fRsiSentence, fmtFRsi } from '../../thermal/core/fRsiCompare';
 import { MoistureExtras } from './MoistureExtras';
 import { MOISTURE_METHOD_LIMITS } from '../../thermal/core/moisture';
+import type { ScenarioRow } from '../../thermal/core/scenarios';
+import { changedSinceBaseline, clearBaseline, compareToBaseline, figuresOf, freezeBaseline } from '../../thermal/core/scenarios';
 
 type Step = 'envelope' | 'parts' | 'caps' | 'bilan' | 'solutions' | 'report';
 const STEPS: Array<[Step, string]> = [
@@ -169,7 +171,7 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
         if (!st) {
           const prev = viewboxStudies[0];
           const base = loadSettings(prev?.settings);
-          st = await vem.createThermalStudy(PROJECT_ID, { modelVersionId: model.id, settings: { ...base, zones: {}, capsAt: {} } as unknown as Record<string, unknown> });
+          st = await vem.createThermalStudy(PROJECT_ID, { modelVersionId: model.id, settings: { ...base, zones: {}, capsAt: {}, baseline: undefined } as unknown as Record<string, unknown> });
         }
         if (!alive) return;
         setStudyId(st.id);
@@ -1551,12 +1553,16 @@ function SolutionsCard({
   onApplyPlan: (p: Plan) => void;
 }) {
   const [sort, setSort] = useState<'impact' | 'price'>('impact');
-  const list = levers ? [...levers].sort((a, b) => (sort === 'price' ? (a.costPerWK ?? Infinity) - (b.costPerWK ?? Infinity) || b.dH - a.dH : b.dH - a.dH)) : null;
+  // lot 7 : classement par prix seulement si chaque solution a son prix (sinon il n'est pas fait)
+  const noPrice = levers ? [...new Set(levers.filter((l) => l.cost === undefined).map((l) => l.lever.priceLabel))] : [];
+  const byPrice = sort === 'price' && !noPrice.length;
+  const list = levers ? [...levers].sort((a, b) => (byPrice ? (a.costPerWK as number) - (b.costPerWK as number) || b.dH - a.dH : b.dH - a.dH)) : null;
   const priceKeys = levers ? [...new Map(levers.map((l) => [l.lever.priceKey, l.lever])).values()] : [];
   const cur = settings.currency;
   const lockLabel: Record<string, string> = { walls: 'Murs', roof: 'Toiture', floor: 'Plancher', doors: 'Portes', bridges: 'Ponts thermiques (capots)' };
   return (
     <div style={{ display: 'grid', gap: 12 }} data-testid="solutions">
+      <BaselineCard settings={settings} r={r} set={set} plan={plan} />
       <div className="card">
         <div className="card-head">
           <h2>Qu’est-ce que je peux changer ?</h2>
@@ -1593,11 +1599,18 @@ function SolutionsCard({
           <div className="card-head">
             <h2>Plan proposé</h2>
             <div style={{ flex: 1 }} />
-            <button className="btn primary small" onClick={() => onApplyPlan(plan)} data-testid="plan-apply">
-              ✔ Appliquer ce plan
-            </button>
+            {plan.steps.length > 0 && (
+              <button className="btn primary small" onClick={() => onApplyPlan(plan)} data-testid="plan-apply">
+                ✔ Appliquer ce plan
+              </button>
+            )}
           </div>
           <div className="card-body">
+            {plan.unavailable && (
+              <div className="error-box" data-testid="plan-price-unavailable">
+                Classement par prix indisponible : prix manquants pour {plan.unavailable.join(' ; ')}. Saisir ces prix (« Prix unitaires » ci-dessous, après « Chercher les solutions ») ou utiliser le plan par importance.
+              </div>
+            )}
             <ol style={{ paddingLeft: 18 }}>
               {plan.steps.map((s, i) => (
                 <li key={i} style={{ marginBottom: 4 }}>
@@ -1606,10 +1619,10 @@ function SolutionsCard({
                 </li>
               ))}
             </ol>
-            <div className={`badge ${plan.reached ? 'ok' : 'ko'}`}>
+            {!plan.unavailable && <div className={`badge ${plan.reached ? 'ok' : 'ko'}`}>
               {plan.reached ? `Objectif atteint : U moyen ${n2(plan.Umean, 3)}` : `Objectif pas atteint avec ce qui peut être changé (U moyen ${n2(plan.Umean, 3)}) — enlève un verrou ou ajoute une solution`}
               {plan.cost !== undefined ? ` · ${fmtNumber(plan.cost, 0)} ${cur}${plan.priceMissing ? ' + postes sans prix' : ''}` : ''}
-            </div>
+            </div>}
           </div>
         </div>
       )}
@@ -1627,6 +1640,11 @@ function SolutionsCard({
             </label>
           </div>
           <div className="card-body">
+            {sort === 'price' && noPrice.length > 0 && (
+              <div className="error-box" style={{ marginBottom: 6 }} data-testid="levers-price-unavailable">
+                Classement par prix indisponible : {noPrice.length} prix manquant{noPrice.length > 1 ? 's' : ''} ({noPrice.join(' ; ')}). Liste gardée par importance.
+              </div>
+            )}
             <table className="list">
               <thead>
                 <tr>
@@ -1703,6 +1721,71 @@ function SolutionsCard({
       <div className="hint">
         Conditions de base : {useOf(undefined).label} {useOf(undefined).theta} °C sauf usage choisi par box ; fRsi minimum d’un bureau{' '}
         {fmtNumber(fRsiMin(20, 0.5, settings.climate.thetaE, settings.climate.thetaEMould ?? settings.climate.thetaE).fMould, 2)}.
+      </div>
+    </div>
+  );
+}
+
+/** Lot 7 : état initial figé — chaque scénario (étude courante, plan proposé) lui est comparé. */
+function BaselineCard({ settings, r, set, plan }: { settings: ThermalStudySettings; r: StudyResult; set: (f: (s: ThermalStudySettings) => ThermalStudySettings) => void; plan: Plan | null }) {
+  const b = settings.baseline;
+  const label: Record<ScenarioRow['key'], [string, number, string]> = { H: ['H_T', 1, 'W/K'], Umean: ['U moyen', 3, 'W/m²K'], Hbridges: ['Ponts thermiques', 1, 'W/K'], risky: ['Endroits sous le minimum (humidité)', 0, ''] };
+  const cell = (v: number | undefined, d: number) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
+  const rows = b ? compareToBaseline(b, figuresOf(r)) : [];
+  const planRows = b && plan && plan.steps.length ? compareToBaseline(b, { verdict: r.verdict, risky: NaN, ...(plan.steps[plan.steps.length - 1].H !== undefined ? { H: plan.steps[plan.steps.length - 1].H } : {}), ...(plan.Umean !== undefined ? { Umean: plan.Umean } : {}) }).filter((x) => x.key === 'H' || x.key === 'Umean') : [];
+  return (
+    <div className="card" data-testid="baseline">
+      <div className="card-head">
+        <h2>État initial et scénarios</h2>
+        <div style={{ flex: 1 }} />
+        <button className="btn small" onClick={() => set((s) => freezeBaseline(s, r, new Date().toISOString()))} data-testid="baseline-freeze">
+          📌 {b ? 'Figer l’état actuel à la place' : 'Figer l’état initial'}
+        </button>
+        {b && (
+          <button className="btn small ghost" onClick={() => set((s) => clearBaseline(s))} data-testid="baseline-clear">
+            Retirer
+          </button>
+        )}
+      </div>
+      <div className="card-body">
+        {!b && <div className="hint">Figer l’état initial avant d’appliquer des solutions : chaque scénario est ensuite comparé à cet état, pas à l’état précédent.</div>}
+        {b && (
+          <>
+            <div className="hint" data-testid="baseline-info">
+              État figé le {new Date(b.at).toLocaleString('fr-BE')}
+              {changedSinceBaseline(settings) ? ' — l’étude a changé depuis (comparaison ci-dessous)' : ' — l’étude n’a pas changé depuis'}
+            </div>
+            <table className="list" style={{ marginTop: 6 }} data-testid="baseline-compare">
+              <thead>
+                <tr>
+                  <th />
+                  <th style={{ textAlign: 'right' }}>État figé</th>
+                  <th style={{ textAlign: 'right' }}>Étude actuelle</th>
+                  <th style={{ textAlign: 'right' }}>Écart</th>
+                  {planRows.length > 0 && <th style={{ textAlign: 'right' }}>Plan proposé (écart)</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((x) => {
+                  const [name, d, unit] = label[x.key];
+                  const pr = planRows.find((p) => p.key === x.key);
+                  return (
+                    <tr key={x.key} data-testid={`baseline-row-${x.key}`}>
+                      <td>{name}</td>
+                      <td style={{ textAlign: 'right' }}>{cell(x.before, d)} {unit}</td>
+                      <td style={{ textAlign: 'right' }}>{cell(x.after, d)} {unit}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {x.delta === undefined ? '—' : `${x.delta > 0 ? '+' : ''}${fmtNumber(x.delta, d)}`}
+                        {x.rel !== undefined && x.key !== 'risky' ? ` (${x.rel > 0 ? '+' : ''}${fmtNumber(x.rel * 100, 0)} %)` : ''}
+                      </td>
+                      {planRows.length > 0 && <td style={{ textAlign: 'right' }}>{pr?.delta === undefined ? '—' : `${pr.delta > 0 ? '+' : ''}${fmtNumber(pr.delta, d)}`}</td>}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </>
+        )}
       </div>
     </div>
   );

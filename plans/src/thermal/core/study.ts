@@ -33,6 +33,7 @@ import { checkRequirements } from './requirements';
 import { RS } from './surface';
 import type { VapourCheck } from './vapour';
 import { vapourChecks, vapourElements } from './vapour';
+import type { FrozenBaseline } from './scenarios';
 
 /** Portes : classes de performance à demander au fournisseur (W/m²K) — pas des produits. */
 export const DOOR_CLASSES = [2.0, 1.6, 1.3, 1.0, 0.8];
@@ -233,6 +234,8 @@ export interface ThermalStudySettings {
   locks: Partial<Record<'walls' | 'roof' | 'floor' | 'doors' | 'bridges', boolean>>;
   /** prix unitaires (€ ou CHF) : capot par m et épaisseur, doublage / isolant par m² et épaisseur, porte par pièce et classe */
   prices: Record<string, number>;
+  /** lot 7 : état initial figé — chaque scénario lui est comparé (hors de la clé de calcul) */
+  baseline?: FrozenBaseline;
   currency: 'CHF' | 'EUR';
 }
 

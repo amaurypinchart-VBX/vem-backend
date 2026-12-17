@@ -262,12 +262,15 @@ export interface Plan {
   cost?: number;
   /** au moins un levier du plan n'a pas de prix */
   priceMissing: boolean;
+  /** lot 7 : classement par prix impossible — prix manquants (libellés des prix à saisir) ; aucun pas n'est proposé */
+  unavailable?: string[];
   settings: ThermalStudySettings;
 }
 
 /**
  * Plan pour atteindre l'objectif : à chaque pas, le levier qui gagne le plus (importance) ou qui coûte le moins par
- * W/K gagné (prix ; sans prix saisi, rangé après ceux qui en ont), un seul par groupe, recalculé avec les précédents.
+ * W/K gagné (prix : seulement si chaque levier en lice a son prix, sinon « classement indisponible » avec la liste des
+ * prix à saisir — lot 7), un seul par groupe, recalculé avec les précédents.
  */
 export function planToTarget(env: Envelope, s0: ThermalStudySettings, lib: ThermalLibrary, mode: 'impact' | 'price', cache: DetailCache, maxSteps = 8): Plan {
   let s = s0;
@@ -283,16 +286,12 @@ export function planToTarget(env: Envelope, s0: ThermalStudySettings, lib: Therm
     if (!cands.length) break;
     const evals = cands.map((l) => ({ l, r: evaluate(env, s, lib, cur, l, cache) })).filter((x) => x.r.dH > 1e-6);
     if (!evals.length) break;
-    evals.sort((a, b) => {
-      if (mode === 'price') {
-        const pa = a.r.costPerWK;
-        const pb = b.r.costPerWK;
-        if (pa !== undefined && pb !== undefined) return pa - pb;
-        if (pa !== undefined) return -1;
-        if (pb !== undefined) return 1;
-      }
-      return b.r.dH - a.r.dH;
-    });
+    // lot 7 : un classement par prix n'a de sens que si chaque levier en lice a son prix — sinon il n'est pas fait
+    if (mode === 'price') {
+      const noPrice = [...new Set(evals.filter((x) => x.r.cost === undefined).map((x) => x.l.priceLabel))];
+      if (noPrice.length) return { steps, reached: false, Umean: cur.Umean, cost: anyPrice ? cost : undefined, priceMissing: true, unavailable: noPrice, settings: s };
+    }
+    evals.sort((a, b) => (mode === 'price' ? (a.r.costPerWK as number) - (b.r.costPerWK as number) || b.r.dH - a.r.dH : b.r.dH - a.r.dH));
     const best = evals[0];
     s = applyLever(s, best.l);
     used.add(best.l.group);

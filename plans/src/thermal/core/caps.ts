@@ -262,11 +262,48 @@ export interface CapCode {
 }
 
 /** Codes du plan des capots (C1, C2…) : un par type de jonction et par capot, dans l'ordre des types. */
-export function capCodes(locations: Array<Pick<LocationResult, 'id' | 'cls' | 'cap' | 'length'>>): CapCode[] {
+/** Matériaux de membrane connus (sans bibliothèque) : un film n'est pas un capot à fabriquer. */
+const MEMBRANE_KEYS = new Set(['EPDM', 'PARE-VAPEUR', 'PARE-PLUIE']);
+
+/** Lot 7 : « capot » en membrane (épaisseur < 1 mm ou matériau de la famille membrane) — pas une pièce à fabriquer. */
+export function isMembraneCap(cap: Cap | null | undefined, lib?: Pick<ThermalLibrary, 'materials'>): boolean {
+  if (!cap) return false;
+  if (cap.t > 0 && cap.t < 1) return true;
+  if (cap.material) {
+    const fam = lib?.materials.get(cap.material)?.family;
+    return fam ? fam === 'membrane' : MEMBRANE_KEYS.has(cap.material);
+  }
+  return false;
+}
+
+/** Endroit capoté qui donne une pièce à fabriquer : longueur > 0 et pas une membrane. */
+export const fabricatedCap = (l: Pick<LocationResult, 'cap' | 'length'>, lib?: Pick<ThermalLibrary, 'materials'>) => !!l.cap && l.length > 0 && !isMembraneCap(l.cap, lib);
+
+/** Endroits capotés laissés hors des pièces à fabriquer : longueur nulle, membrane. */
+export function capExclusions(locations: Array<Pick<LocationResult, 'id' | 'cap' | 'length'>>, lib?: Pick<ThermalLibrary, 'materials'>): { zero: string[]; membrane: string[] } {
+  const zero: string[] = [];
+  const membrane: string[] = [];
+  for (const l of locations) {
+    if (!l.cap) continue;
+    if (isMembraneCap(l.cap, lib)) membrane.push(l.id);
+    else if (!(l.length > 0)) zero.push(l.id);
+  }
+  return { zero, membrane };
+}
+
+/** Longueur affichée : une longueur positive plus petite que la précision n'est jamais montrée « 0,00 ». */
+export function fmtCapLength(m: number, fmt: (v: number, d: number) => string, d = 2): string {
+  const step = 10 ** -d;
+  if (m > 0 && m < step / 2) return `< ${fmt(step, d)}`;
+  return fmt(m, d);
+}
+
+export function capCodes(locations: Array<Pick<LocationResult, 'id' | 'cls' | 'cap' | 'length'>>, lib?: Pick<ThermalLibrary, 'materials'>): CapCode[] {
   const out: CapCode[] = [];
   const order = Object.keys(CAP_VARIANTS) as JunctionClass[];
   for (const cls of order) {
-    for (const l of locations.filter((x) => x.cls === cls && x.cap)) {
+    // lot 7 : une longueur nulle ne crée aucune pièce ; une membrane n'est pas un capot à fabriquer
+    for (const l of locations.filter((x) => x.cls === cls && fabricatedCap(x, lib))) {
       let c = out.find((x) => x.cls === cls && sameCap(x.cap, l.cap));
       if (!c) {
         c = { code: '', cls, cap: l.cap as Cap, text: `${BRIDGE_LABEL[cls]} — ${capText(cls, l.cap)}`, count: 0, length: 0, ids: [] };

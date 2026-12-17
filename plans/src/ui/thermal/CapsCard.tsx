@@ -9,7 +9,7 @@ import { BRIDGE_LABEL } from '../../thermal/core/study';
 import type { Cap, JunctionClass } from '../../thermal/core/presets';
 import type { MouldRescue } from '../../thermal/core/levers';
 import type { AutoCapsResult } from '../../thermal/core/caps';
-import { UNRESOLVED_HINT, capAllowed, capCodes, capKeyOf, capText, capVariants, clearCaps, sameCap, setCapsAt } from '../../thermal/core/caps';
+import { capAllowed, capCodes, capExclusions, capKeyOf, capText, capVariants, clearCaps, fabricatedCap, fmtCapLength, sameCap, setCapsAt, UNRESOLVED_HINT } from '../../thermal/core/caps';
 import type { CapLang, CapView, PlanModule } from '../../thermal/report/capPlan';
 import { CAP_COLORS, CAP_LABELS, CAP_VIEWS, CapPlanDrawing, locState, viewLevels, viewOf } from '../../thermal/report/capPlan';
 import { fmtNumber } from '../../thermal/core/units';
@@ -64,7 +64,7 @@ export function CapsCard({
   const counts = (v: CapView) => {
     const cls = CAP_VIEWS.find((x) => x.key === v)!.classes;
     const here = locs.filter((l) => cls.includes(l.cls));
-    return { capped: here.filter((l) => l.cap).length, risk: here.filter((l) => l.mould && !l.mould.ok).length, all: here.length };
+    return { capped: here.filter((l) => fabricatedCap(l)).length, risk: here.filter((l) => l.mould && !l.mould.ok).length, all: here.length };
   };
   const risk = locs.filter((l) => l.mould && !l.mould.ok).length;
   const pts = modules.flatMap((m) => m.outline);
@@ -193,7 +193,7 @@ export function CapsCard({
                     </td>
                     <td>{c.text}</td>
                     <td style={{ textAlign: 'right' }}>{c.count}</td>
-                    <td style={{ textAlign: 'right' }}>{fmtNumber(c.length, 1)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmtCapLength(c.length, fmtNumber, 1)}</td>
                   </tr>
                 ))}
                 {!codes.length && (
@@ -205,6 +205,16 @@ export function CapsCard({
                 )}
               </tbody>
             </table>
+            {(() => {
+              // lot 7 : endroits capotés sans pièce à fabriquer (longueur nulle, membrane)
+              const ex = capExclusions(locs);
+              return ex.zero.length || ex.membrane.length ? (
+                <div className="hint" style={{ marginTop: 6 }} data-testid="caps-excluded">
+                  {ex.zero.length ? `${ex.zero.length} endroit${ex.zero.length > 1 ? 's' : ''} de longueur nulle : aucune pièce à fabriquer. ` : ''}
+                  {ex.membrane.length ? `${ex.membrane.length} endroit${ex.membrane.length > 1 ? 's' : ''} en membrane : pas un capot (pas de plan de capot, pas de bloc SketchUp).` : ''}
+                </div>
+              ) : null;
+            })()}
             <div className="hint" style={{ marginTop: 6 }}>
               {env.counts.facadeJunctions} jonctions de box en façade · {env.counts.outerCorners + env.counts.innerCorners} angles · rives côté par côté. Capots PIR λ 0,022, débord 50 mm.
             </div>
@@ -279,7 +289,7 @@ function LocationPanel({
           </button>
         </div>
         <div className="hint">
-          {fmtNumber(l.length, 2)} m · ψ {n2(l.psi, 3)} W/mK · H {n2(l.H, 2)} W/K
+          {fmtCapLength(l.length, fmtNumber, 2)} m · ψ {n2(l.psi, 3)} W/mK · H {n2(l.H, 2)} W/K
         </div>
         {l.mould && (
           <div style={{ marginTop: 4 }}>
