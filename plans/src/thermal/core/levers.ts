@@ -431,3 +431,26 @@ export function autoCapsRescue(env: Envelope, s0: ThermalStudySettings, lib: The
   const left = new Set(r.rescue.left.map((l) => l.id));
   return { ...a, settings: r.settings, after: r.result, unresolved: a.unresolved.filter((u) => left.has(u.id)), reached: r.result.Umean !== undefined && r.result.Umean <= r.settings.target.value + 1e-9, rescue: r.rescue };
 }
+
+/** Portée d'une variante de paroi (lot 4) : tout le projet, certaines box, certains côtés (une façade = ses côtés). */
+export type WallScope = { kind: 'project' } | { kind: 'modules'; ids: string[] } | { kind: 'sides'; ids: string[] };
+
+/**
+ * Applique un type de mur à une portée. Projet : le mur de l'étude, plus aucun côté avec son propre mur. Box / côtés :
+ * seuls ces côtés prennent le mur ; ce qu'il y a derrière chaque côté est gardé ; le reste de l'étude ne change pas.
+ */
+export function applyWallScope(s: ThermalStudySettings, wallKey: string, scope: WallScope, facades: Array<{ id: string; moduleId: string }>): ThermalStudySettings {
+  if (scope.kind === 'project') return { ...s, wall: wallKey, sides: wallsEverywhere(s.sides) };
+  const ids = new Set(scope.kind === 'sides' ? scope.ids : facades.filter((f) => scope.ids.includes(f.moduleId)).map((f) => f.id));
+  const sides: NonNullable<ThermalStudySettings['sides']> = { ...(s.sides ?? {}) };
+  for (const id of ids) {
+    const cur = sides[id] ?? {};
+    if (wallKey === s.wall) {
+      const { wall: _w, ...rest } = cur;
+      void _w;
+      if (Object.keys(rest).length) sides[id] = rest;
+      else delete sides[id];
+    } else sides[id] = { ...cur, wall: wallKey };
+  }
+  return { ...s, sides: Object.keys(sides).length ? sides : undefined };
+}

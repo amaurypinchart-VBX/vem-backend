@@ -109,6 +109,8 @@ export interface ThermalProduct {
   layers?: ProductLayer[];
   /** U déclaré (EN 14509 : joints courants compris) par épaisseur ; `rs` = Rsi + Rse de la déclaration (défaut 0,17 = mur) */
   declaredU?: Array<{ t: number; U: number; rs?: number }>;
+  /** lot 4 : domaine de validité du U déclaré (usage mur / toiture, portées, fixations…) tel que la fiche le donne */
+  declaredUDomain?: { use?: 'wall' | 'roof' | 'both'; text?: string; source?: string };
   Ud?: number;
   Uw?: number;
   mu?: number;

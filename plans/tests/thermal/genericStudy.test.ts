@@ -89,7 +89,7 @@ describe('étude d’un bâtiment saisi (T15–T17)', () => {
     const a = runGenericStudy(s, lib, { cache, fast: true });
     expect(a.verdict).toBe('incomplete');
     expect(a.missing.some((m) => /vide sanitaire/.test(m))).toBe(true);
-    s.building.floor = { kind: 'crawl', construction: 'SYS-PLANCHER-BOIS-VIDE-SANITAIRE', h: 500, eps: 0.003 };
+    s.building.floor = { kind: 'crawl', construction: 'SYS-PLANCHER-BOIS-VIDE-SANITAIRE', h: 500, eps: 0.003, lambdaGround: 2, lambdaGroundSource: 'essai' }; // lot 4 : λ du sol demandé
     const b = runGenericStudy(s, lib, { cache, fast: true });
     expect(b.floorU).toBeLessThan(b.U['SYS-PLANCHER-BOIS-VIDE-SANITAIRE']!);
   }, 90000);

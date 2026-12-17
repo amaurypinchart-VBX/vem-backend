@@ -96,10 +96,12 @@ export interface GenericBuilding {
     skirtUw?: number;
     /** vide sanitaire : ouvertures de ventilation par mètre de périmètre (m²/m) */
     eps?: number;
-    /** conductivité du sol (W/mK) */
+    /** conductivité du sol (W/mK) — demandée, jamais supposée (lot 4) */
     lambdaGround?: number;
-    /** local non chauffé : facteur b */
+    lambdaGroundSource?: string;
+    /** local non chauffé : facteur b — demandé, jamais supposé (lot 4) */
     b?: number;
+    bSource?: string;
   };
   roof: { construction: string; /** pente (°) : aire = aire en plan / cos */ pitch?: number };
   walls: {

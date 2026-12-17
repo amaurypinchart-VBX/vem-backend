@@ -137,14 +137,23 @@ function resolveLayerBase(l: ConstructionLayer, index: number, lib: ThermalLibra
       const dec = l.ignoreDeclaredU ? undefined : p.declaredU?.find((x) => Math.abs(x.t - l.thickness) <= 0.5);
       if (dec) {
         const rs = dec.rs ?? 0.17;
+        // lot 4 : un U déclaré pour un mur employé en toiture / plancher (ou l'inverse) sort du domaine de la déclaration
+        const use = p.declaredUDomain?.use;
+        const outOfUse = use && use !== 'both' && ((use === 'wall' && flow !== 'horizontal') || (use === 'roof' && flow === 'horizontal'));
         return {
           ...base,
           name: `${name} ${l.thickness} mm`,
           R: 1 / dec.U - rs,
           how: 'declared-U',
-          status: p.status,
+          status: outOfUse && p.status === 'known' ? 'suggested' : p.status,
           source: p.source,
-          note: `U déclaré ${num(dec.U, 3)} W/m²K (EN 14509, joints courants compris) − Rsi − Rse (${num(rs, 2)})`,
+          note: [
+            `U déclaré ${num(dec.U, 3)} W/m²K (EN 14509, joints courants compris) − Rsi − Rse (${num(rs, 2)})`,
+            p.declaredUDomain?.text ? `domaine de la déclaration : ${p.declaredUDomain.text}` : '',
+            outOfUse ? `hors du domaine de la déclaration : U déclaré pour ${use === 'wall' ? 'un mur' : 'une toiture'}, employé en ${flow === 'horizontal' ? 'mur' : flow === 'up' ? 'toiture' : 'plancher'} (à confirmer par le fabricant)` : '',
+          ]
+            .filter(Boolean)
+            .join(' ; '),
         };
       }
       if (p.layers?.length) {
@@ -160,17 +169,20 @@ function resolveLayerBase(l: ConstructionLayer, index: number, lib: ThermalLibra
           }
           R += t / 1000 / lam;
         }
-        if (ok)
+        if (ok) {
+          // lot 4 : épaisseur sans U déclaré alors que la fiche en donne : jamais interpolé, calcul par les couches à vérifier
+          const declared = p.declaredU?.length && !l.ignoreDeclaredU ? p.declaredU.map((x) => x.t) : [];
           return {
             ...base,
             name: `${name} ${l.thickness} mm`,
             R,
             lambda: d / R,
             how: 'sandwich-layers',
-            status: p.status,
+            status: declared.length && p.status === 'known' ? 'suggested' : p.status,
             source: p.source,
-            note: [note, 'R par les couches du panneau (peaux + âme), sans l’effet des joints'].filter(Boolean).join(' ; '),
+            note: [note, 'R par les couches du panneau (peaux + âme), sans l’effet des joints', declared.length ? `hors des U déclarés (${declared.join(', ')} mm) : U non interpolé` : ''].filter(Boolean).join(' ; '),
           };
+        }
       }
       return { ...base, name, how: 'missing', status: 'missing', note: 'ni U déclaré à cette épaisseur, ni couches avec λ' };
     }

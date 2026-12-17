@@ -8,7 +8,9 @@ import type { StudyResult, ThermalStudySettings } from '../../thermal/core/study
 import { studyLibrary } from '../../thermal/core/study';
 import type { Construction } from '../../thermal/core/types';
 import type { ThermalLibrary } from '../../thermal/library/merge';
-import { wallsEverywhere } from '../../thermal/core/levers';
+import type { WallScope } from '../../thermal/core/levers';
+import { applyWallScope } from '../../thermal/core/levers';
+import { facadeRuns } from '../../thermal/report/facades';
 import { studyAsync } from '../../thermal/worker/studyClient';
 import { fmtNumber } from '../../thermal/core/units';
 import { WallComposerDialog } from './WallComposer';
@@ -34,7 +36,14 @@ export function WallTrialCard({ env, settings, set, lib, result, state }: { env:
   const [compose, setCompose] = useState(false);
   const ai = useWallAi();
   // paroi de la bibliothèque : rien à ajouter ; paroi composée : gardée dans l'étude
-  const withWall = (s: ThermalStudySettings, c: Construction) => ({ ...s, customWalls: lib.constructions.has(c.key) ? s.customWalls : [...(s.customWalls ?? []).filter((x) => x.key !== c.key), c], wall: c.key, sides: wallsEverywhere(s.sides) });
+  // lot 4 : portée de la variante — tout le projet, des box, une façade (ses côtés)
+  const runs = useMemo(() => facadeRuns(env.facades), [env.facades]);
+  const modules = useMemo(() => [...new Set(env.facades.map((f) => f.moduleId))].sort(), [env.facades]);
+  const [scopeKind, setScopeKind] = useState<'project' | 'modules' | 'facade'>('project');
+  const [scopeIds, setScopeIds] = useState<string[]>([]);
+  const scope: WallScope =
+    scopeKind === 'modules' && scopeIds.length ? { kind: 'modules', ids: scopeIds } : scopeKind === 'facade' && scopeIds.length ? { kind: 'sides', ids: runs.filter((r) => scopeIds.includes(r.letter)).flatMap((r) => r.sides) } : { kind: 'project' };
+  const withWall = (s: ThermalStudySettings, c: Construction) => applyWallScope({ ...s, customWalls: lib.constructions.has(c.key) ? s.customWalls : [...(s.customWalls ?? []).filter((x) => x.key !== c.key), c] }, c.key, scope, env.facades);
   const run = async (c: Construction) => {
     setTrials((t) => [{ key: c.key, name: c.name, busy: true, construction: c }, ...t.filter((x) => x.key !== c.key)]);
     try {
@@ -67,8 +76,39 @@ export function WallTrialCard({ env, settings, set, lib, result, state }: { env:
             🧱 Composer une paroi à essayer{ai.enabled ? ' (ou la décrire à l’IA)' : ''}…
           </button>
         </div>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 6 }} data-testid="wall-trial-scope">
+          <span>Appliquer à :</span>
+          <select
+            value={scopeKind}
+            onChange={(e) => {
+              setScopeKind(e.target.value as 'project' | 'modules' | 'facade');
+              setScopeIds([]);
+              setTrials([]);
+            }}
+            data-testid="wall-trial-scope-kind"
+          >
+            <option value="project">tout le projet</option>
+            <option value="modules">des box</option>
+            <option value="facade">des façades</option>
+          </select>
+          {scopeKind !== 'project' &&
+            (scopeKind === 'modules' ? modules : runs.map((r) => r.letter)).map((id) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={scopeIds.includes(id)}
+                  onChange={(e) => {
+                    setScopeIds((x) => (e.target.checked ? [...x, id] : x.filter((y) => y !== id)));
+                    setTrials([]);
+                  }}
+                  data-testid={`wall-trial-scope-${id}`}
+                />{' '}
+                {scopeKind === 'facade' ? `façade ${id}` : id}
+              </label>
+            ))}
+        </div>
         <div className="hint" style={{ marginTop: 4 }}>
-          Tous les murs remplacés (y compris ceux choisis façade par façade), tout recalculé — ponts thermiques des jonctions compris — sans rien changer à l’étude. Actuel : U moyen {fmtNumber(result.Umean ?? NaN, 3)} W/m²K, objectif {fmtNumber(target, 2)}.
+          {scope.kind === 'project' ? 'Tous les murs remplacés (y compris ceux choisis façade par façade)' : `Seuls les côtés choisis (${scope.kind === 'modules' ? scope.ids.join(', ') : `${scope.ids.length} côtés`}) changent`}, tout recalculé — ponts thermiques des jonctions compris — sans rien changer à l’étude. Actuel : U moyen {fmtNumber(result.Umean ?? NaN, 3)} W/m²K, objectif {fmtNumber(target, 2)}.
         </div>
         {trials.length > 0 && (
           <table className="list" style={{ marginTop: 6 }} data-testid="wall-trial-table">
@@ -91,7 +131,7 @@ export function WallTrialCard({ env, settings, set, lib, result, state }: { env:
                   <td>
                     {!t.busy && !t.error && t.construction && (
                       <button className="btn small" onClick={() => set((s) => withWall(s, t.construction as Construction))} data-testid="wall-trial-apply">
-                        Appliquer partout
+                        {scope.kind === 'project' ? 'Appliquer partout' : 'Appliquer à la portée choisie'}
                       </button>
                     )}
                   </td>

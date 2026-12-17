@@ -17,6 +17,7 @@ import type { LayerKind, RecipeLayer, WallRecipe } from '../../thermal/core/wall
 import { BATTEN_KINDS, DEFAULT_BATTENS, DEFAULT_RECIPE, LAYER_DEFAULT_MATERIAL, LAYER_DEFAULT_T, SPACINGS, STEEL_STUDS, TIMBER_STUDS, checkLayers, framedIndex, outsideFrom, toLayered, wallFromRecipe } from '../../thermal/core/wallRecipe';
 import type { WallAdvice } from '../../thermal/core/wallAdvice';
 import { computeConstruction } from '../../thermal/core/layers';
+import { constructionPeriod } from '../../thermal/core/period';
 import { fmtNumber } from '../../thermal/core/units';
 
 function colorOf(lib: ThermalLibrary, key: string | undefined): string {
@@ -185,6 +186,7 @@ export function WallComposerDialog({
   trial,
   aiDescribe,
   useLabel,
+  element = 'wall',
 }: {
   lib: ThermalLibrary;
   initial?: WallRecipe;
@@ -200,8 +202,10 @@ export function WallComposerDialog({
   aiDescribe?: (text: string) => Promise<{ recipe: WallRecipe; questions: string[]; notes?: string }>;
   /** texte du bouton principal (défaut : « Utiliser pour les murs de l'étude ») */
   useLabel?: string;
+  /** lot 4 : même composeur pour une toiture ou un plancher (Rsi selon le sens du flux, période verticale) */
+  element?: 'wall' | 'roof' | 'floor';
 }) {
-  const [r, setR] = useState<WallRecipe>(() => toLayered(initial ?? DEFAULT_RECIPE));
+  const [r, setR] = useState<WallRecipe>(() => ({ ...toLayered(initial ?? DEFAULT_RECIPE), ...(element !== 'wall' ? { element } : {}) }));
   const [busy, setBusy] = useState('');
   const [advice, setAdvice] = useState<{ list: WallAdvice[]; busy: boolean; error?: string }>({ list: [], busy: false });
   const [trialRes, setTrialRes] = useState<{ busy: boolean; text?: string }>({ busy: false });
@@ -229,10 +233,13 @@ export function WallComposerDialog({
   const problems = useMemo(() => checkLayers(r), [r]);
   const preview = useMemo(() => {
     const libC: ThermalLibrary = { ...lib, constructions: new Map(lib.constructions).set(c.key, c) };
-    const b = buildWithWall(BUILD_VIEWBOX, c, libC);
-    const spec = wallPeriod(b);
+    // toiture / plancher : mêmes couches dessinées (légende), période verticale avec le Rsi de son sens de flux
+    const asWall = c.element === 'wall' ? c : { ...c, element: 'wall' as const };
+    const b = buildWithWall(BUILD_VIEWBOX, asWall, libC);
+    const vertical = c.element !== 'wall' ? constructionPeriod(c, libC) : null;
+    const spec = vertical ?? wallPeriod(b);
     let d: ReturnType<typeof computeDetail> | null = null;
-    if (!problems.length)
+    if (!problems.length && (c.element === 'wall' || vertical))
       try {
         d = computeDetail(spec, materialLookup(libC), { skipCondensation: true });
       } catch {
@@ -280,7 +287,7 @@ export function WallComposerDialog({
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 60, overflow: 'auto', padding: 20 }}>
       <div className="card" style={{ maxWidth: 1180, margin: '0 auto' }} data-testid="wall-composer">
         <div className="card-head">
-          <h2>🧱 Composer une paroi</h2>
+          <h2>🧱 Composer {element === 'roof' ? 'une toiture' : element === 'floor' ? 'un plancher' : 'une paroi'}</h2>
           <div style={{ flex: 1 }} />
           <button className="btn small" onClick={onClose} data-testid="wall-compose-close">
             ✕
@@ -551,7 +558,8 @@ export function WallComposerDialog({
                 Épaisseur calculée <b>{fmtNumber(T, 0)} mm</b> (sans lame d’air ventilée ni bardage)
               </div>
               <div>
-                U {fi >= 0 ? 'avec les montants (calcul 2D)' : '(calcul 2D)'} : <b data-testid="wc-u2d">{preview.d?.Ueq !== undefined ? fmtNumber(preview.d.Ueq, 3) : '—'}</b> W/m²K
+                U {fi >= 0 ? 'avec les montants (calcul 2D)' : preview.d ? '(calcul 2D)' : '(EN ISO 6946)'} : <b data-testid="wc-u2d">{preview.d?.Ueq !== undefined ? fmtNumber(preview.d.Ueq, 3) : preview.one.U !== undefined ? fmtNumber(preview.one.U, 3) : '—'}</b> W/m²K
+                {element !== 'wall' ? <span className="hint"> — Rsi {fmtNumber(preview.one.rsi, 2)} ({element === 'roof' ? 'flux vers le haut' : 'flux vers le bas'})</span> : null}
               </div>
               {preview.one.combined && (
                 <div className="hint">

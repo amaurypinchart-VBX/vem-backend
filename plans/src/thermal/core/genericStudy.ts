@@ -53,6 +53,8 @@ export interface GenericStudySettings {
   /** profondeur des dormants des fenêtres (mm) — 70 par défaut, à vérifier */
   frameDepth?: number;
   vapourSd?: Record<string, number>;
+  /** lot 4 : murs, toitures et planchers composés dans l'étude (même composeur) */
+  customConstructions?: Construction[];
   /** lot 1 : affaire, révision du plan, origine d'une étude importée, migrations (voir `audit.ts`) */
   project?: ProjectRef;
   revision?: RevisionRef;
@@ -68,7 +70,7 @@ export function defaultGenericSettings(): GenericStudySettings {
     building: {
       version: 1,
       levels: [{ id: 'N0', name: 'Rez-de-chaussée', outline: rectOutline(10000, 6000), height: 3000, use: 'bureau' }],
-      floor: { kind: 'ground', construction: 'SYS-PLANCHER-TP-XPS100' },
+      floor: { kind: 'ground', construction: 'SYS-PLANCHER-TP-XPS100', lambdaGround: 2, lambdaGroundSource: 'exemple — à remplacer par la nature du sol du site' },
       roof: { construction: 'SYS-TOIT-CHEVRONS-200' },
       walls: { construction: 'SYS-MUR-OSSATURE-BOIS-160' },
       openings: [],
@@ -220,7 +222,9 @@ function groupKey(s: GenericStudySettings, j: GenericJunction): string {
   return [j.kind, j.wall, j.other ?? '', op, j.column ?? ''].join('|');
 }
 
-export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, opts: { cache?: GenericDetailCache; fast?: boolean } = {}): GenericStudyResult {
+export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, opts: { cache?: GenericDetailCache; fast?: boolean } = {}): GenericStudyResult {
+  // lot 4 : compositions faites dans l'étude (murs, toitures, planchers du composeur commun)
+  const lib: ThermalLibrary = s.customConstructions?.length ? { ...lib0, constructions: new Map([...lib0.constructions, ...s.customConstructions.map((c) => [c.key, c] as const)]) } : lib0;
   const b = s.building;
   const env = genericEnvelope(b);
   const missing: string[] = [];
@@ -267,13 +271,16 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
     const Rf = Math.max(0, 1 / UfloorC - r0.rsi - r0.rse);
     const wallT = (cons(b.walls.construction)?.layers.reduce((a, l) => a + l.thickness, 0) ?? 300) / 1000;
     const g = env.ground;
-    if (b.floor.kind === 'ground') {
+    // lot 4 : sol (EN ISO 13370) — λ du sol demandé, jamais supposé ; changer de cas redemande les données
+    const lambdaMissing = (b.floor.kind === 'ground' || b.floor.kind === 'crawl') && !(b.floor.lambdaGround !== undefined && b.floor.lambdaGround > 0);
+    if (lambdaMissing) missing.push(`plancher ${b.floor.kind === 'ground' ? 'sur terre-plein' : 'sur vide sanitaire'} : λ du sol à saisir (EN ISO 13370, selon la nature du sol du site)`);
+    if (b.floor.kind === 'ground' && !lambdaMissing) {
       const sl = slabOnGround({ area: g.area, perimeter: g.perimeter, wallThickness: wallT, Rf, lambdaGround: b.floor.lambdaGround });
       floorU = sl.U;
       floorUg = sl.U;
       records.push(sl.record);
-      toVerify.push('plancher sur terre-plein : EN ISO 13370 (formules saisies sans relecture du texte), λ du sol ' + num(b.floor.lambdaGround ?? 2, 1) + ' W/mK');
-    } else if (b.floor.kind === 'crawl') {
+      toVerify.push('plancher sur terre-plein : EN ISO 13370 (formules saisies sans relecture du texte), λ du sol ' + num(b.floor.lambdaGround as number, 1) + ' W/mK' + (b.floor.lambdaGroundSource ? ` (${b.floor.lambdaGroundSource})` : ' (source à noter)'));
+    } else if (b.floor.kind === 'crawl' && !lambdaMissing) {
       if (!b.floor.h || b.floor.eps === undefined) {
         missing.push('vide sanitaire : hauteur du plancher au-dessus du sol et ouvertures de ventilation à saisir');
       } else {
@@ -286,10 +293,13 @@ export function runGenericStudy(s: GenericStudySettings, lib: ThermalLibrary, op
       const o = outsideFloor({ Rf });
       floorU = UfloorC;
       records.push(o.record);
-    } else {
+    } else if (b.floor.kind === 'unheated') {
       floorU = UfloorC;
-      floorB = b.floor.b ?? 0.5;
-      if (b.floor.b === undefined) toVerify.push('plancher sur local non chauffé : facteur b 0,5 supposé (à saisir)');
+      if (b.floor.b === undefined || !(b.floor.b >= 0 && b.floor.b <= 1)) missing.push('plancher sur local non chauffé : facteur b à saisir (EN ISO 13789 § 6.5) — jamais supposé');
+      else {
+        floorB = b.floor.b;
+        toVerify.push(`plancher sur local non chauffé : b ${num(b.floor.b, 2)}${b.floor.bSource ? ` (${b.floor.bSource})` : ' (source à noter)'}`);
+      }
     }
   }
 

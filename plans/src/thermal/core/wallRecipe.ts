@@ -61,6 +61,8 @@ export interface WallRecipe {
   cladding: Cladding;
   /** nom donné à la main */
   name?: string;
+  /** lot 4 : même composeur pour les toitures et les planchers (absent = mur) */
+  element?: 'wall' | 'roof' | 'floor';
 }
 
 /** Sections courantes proposées (largeur × profondeur, mm). */
@@ -186,7 +188,7 @@ export function recipeKey(r: WallRecipe): string {
   const str = JSON.stringify({ ...r, name: undefined });
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
-  return `MUR-COMPOSE-${h.toString(36).toUpperCase()}`;
+  return `${r.element === 'roof' ? 'TOIT' : r.element === 'floor' ? 'PLANCHER' : 'MUR'}-COMPOSE-${h.toString(36).toUpperCase()}`;
 }
 
 /** Épaisseur par défaut d'une couche ajoutée (mm). */
@@ -317,7 +319,7 @@ function wallFromLayers(r: WallRecipe, insName: (key: string) => string): Constr
   return {
     key: recipeKey(recipe),
     name,
-    element: 'wall',
+    element: r.element ?? 'wall',
     layers: layersToConstruction(L),
     ...(fi < 0
       ? {}
@@ -333,7 +335,7 @@ function wallFromLayers(r: WallRecipe, insName: (key: string) => string): Constr
           },
         }),
     placement: 'replace-drawn',
-    note: 'Paroi composée dans l’étude thermique (« Composer une paroi ») : posée dans le plan de l’ossature Viewbox, au nu extérieur des poteaux.',
+    note: r.element && r.element !== 'wall' ? `${r.element === 'roof' ? 'Toiture' : 'Plancher'} composé(e) couche par couche dans l’étude thermique (même composeur que les murs).` : 'Paroi composée dans l’étude thermique (« Composer une paroi ») : posée dans le plan de l’ossature Viewbox, au nu extérieur des poteaux.',
     recipe,
   };
 }

@@ -14,6 +14,7 @@ import { PlanTrace } from './PlanTrace';
 import type { GenericAdjacent } from '../../thermal/core/faceRegister';
 import { genericContributions } from '../../thermal/core/contributions';
 import { StatusPanel } from './StatusPanel';
+import { migrateGenericSettings } from '../../thermal/core/migrate';
 import { THERMAL_ENGINE_VERSION, importStudyFile, studyFile } from '../../thermal/core/audit';
 import type { GenericStudyResult, GenericStudySettings } from '../../thermal/core/genericStudy';
 import { defaultGenericSettings, genericJunctionDetail, genericStatusInput } from '../../thermal/core/genericStudy';
@@ -33,6 +34,8 @@ import { downloadBlob } from '../common';
 import { freshImport } from '../newVersion';
 import { useThermalLibrary } from './useThermalLibrary';
 import { DetailEditor } from './DetailEditor';
+import { WallComposerDialog } from './WallComposer';
+import type { Construction } from '../../thermal/core/types';
 import { SheetBlock } from './LayersCard';
 import { RequirementFields } from './RequirementFields';
 
@@ -48,7 +51,8 @@ export function loadGeneric(x: unknown): GenericStudySettings {
   const d = defaultGenericSettings();
   const s = (x ?? {}) as Partial<GenericStudySettings>;
   if (s.mode !== 'generic' || !s.building?.levels?.length) return d;
-  return { ...d, ...s, building: { ...d.building, ...s.building }, zones: s.zones ?? {}, climate: { ...d.climate, ...(s.climate ?? {}) }, target: s.target ?? d.target };
+  // lot 4 : λ du sol / b supposés par les anciennes versions écrits dans l'étude avec leur source (trace, résultat inchangé)
+  return migrateGenericSettings({ ...d, ...s, building: { ...d.building, ...s.building }, zones: s.zones ?? {}, climate: { ...d.climate, ...(s.climate ?? {}) }, target: s.target ?? d.target }).settings;
 }
 
 const outlineText = (o: P2[]) => o.map((p) => `${fmtNumber(p[0] / 1000, 2)} ; ${fmtNumber(p[1] / 1000, 2)}`).join('\n');
@@ -340,9 +344,27 @@ const FLOOR_KINDS: Array<[GenericFloorKind, string]> = [
   ['unheated', 'sur local non chauffé'],
 ];
 
-function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; lib: ReturnType<typeof useThermalLibrary>['lib']; result: GenericStudyResult | null }) {
+function PartsTab({ s, set, lib: lib0, result, canEdit, save }: { s: GenericStudySettings; set: Set; lib: ReturnType<typeof useThermalLibrary>['lib']; result: GenericStudyResult | null; canEdit: boolean; save: (c: Construction) => Promise<void> }) {
   const b = s.building;
   const setB = (f: (b: GenericBuilding) => GenericBuilding) => set((x) => ({ ...x, building: f(x.building) }));
+  // lot 4 : compositions de l'étude (composeur commun) ajoutées à la bibliothèque
+  const lib = useMemo(() => (s.customConstructions?.length ? { ...lib0, constructions: new Map([...lib0.constructions, ...s.customConstructions.map((c) => [c.key, c] as const)]) } : lib0), [lib0, s.customConstructions]);
+  const [compose, setCompose] = useState<null | 'wall' | 'roof' | 'floor'>(null);
+  const useComposed = (c: Construction) => {
+    set((x) => {
+      const custom = [...(x.customConstructions ?? []).filter((k) => k.key !== c.key), c];
+      const bb = x.building;
+      const building =
+        c.element === 'roof' ? { ...bb, roof: { ...bb.roof, construction: c.key } } : c.element === 'floor' ? { ...bb, floor: { ...bb.floor, construction: c.key } } : { ...bb, walls: { ...bb.walls, construction: c.key } };
+      return { ...x, customConstructions: custom, building };
+    });
+    setCompose(null);
+  };
+  const composeBtn = (el: 'wall' | 'roof' | 'floor') => (
+    <button className="btn small ghost" onClick={() => setCompose(el)} data-testid={`generic-compose-${el}`}>
+      🧱 Composer
+    </button>
+  );
   const consOf = (el: 'wall' | 'roof' | 'floor') => [...lib.constructions.values()].filter((c) => c.element === el).sort((a, c) => a.name.localeCompare(c.name));
   const sel = (el: 'wall' | 'roof' | 'floor', value: string | undefined, on: (k: string) => void, testid: string, empty?: string) => (
     <select value={value ?? ''} onChange={(e) => on(e.target.value)} style={{ maxWidth: 420 }} data-testid={testid}>
@@ -369,15 +391,34 @@ function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; 
         </div>
         <div className="card-body" style={{ display: 'grid', gap: 8 }}>
           <div className="hint">Parois de la bibliothèque (systèmes types : ossature bois, métal léger, béton + ETICS, maçonnerie, CLT, acier + remplissage bois…). Pour une autre composition : Réglages › 🌡 Bibliothèque thermique.</div>
-          <label>Murs {sel('wall', b.walls.construction, (k) => setB((bb) => ({ ...bb, walls: { ...bb.walls, construction: k } })), 'generic-wall')}</label>
-          <label>Toiture {sel('roof', b.roof.construction, (k) => setB((bb) => ({ ...bb, roof: { ...bb.roof, construction: k } })), 'generic-roof')}</label>
+          <label>Murs {sel('wall', b.walls.construction, (k) => setB((bb) => ({ ...bb, walls: { ...bb.walls, construction: k } })), 'generic-wall')}</label> {composeBtn('wall')}
+          <label>Toiture {sel('roof', b.roof.construction, (k) => setB((bb) => ({ ...bb, roof: { ...bb.roof, construction: k } })), 'generic-roof')}</label> {composeBtn('roof')}
+          {compose && (
+            <WallComposerDialog
+              lib={lib}
+              element={compose}
+              canEdit={canEdit}
+              onClose={() => setCompose(null)}
+              onUse={useComposed}
+              onMemorize={async (c) => {
+                await save(c);
+                useComposed(c);
+              }}
+              useLabel={compose === 'roof' ? 'Utiliser pour la toiture de l’étude' : compose === 'floor' ? 'Utiliser pour le plancher bas de l’étude' : 'Utiliser pour les murs de l’étude'}
+            />
+          )}
           <label>
             pente de la toiture (°) {numIn(b.roof.pitch, (v) => setB((bb) => ({ ...bb, roof: { ...bb.roof, pitch: v } })), 'generic-pitch', 50)}
           </label>
           <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
             <label>
               Plancher bas{' '}
-              <select value={b.floor.kind} onChange={(e) => setB((bb) => ({ ...bb, floor: { ...bb.floor, kind: e.target.value as GenericFloorKind } }))} data-testid="generic-floor-kind">
+              <select
+                value={b.floor.kind}
+                // lot 4 : changer de cas (air extérieur, terre-plein, vide sanitaire, local non chauffé) change la méthode et redemande ses données
+                onChange={(e) => setB((bb) => ({ ...bb, floor: { kind: e.target.value as GenericFloorKind, construction: bb.floor.construction } }))}
+                data-testid="generic-floor-kind"
+              >
                 {FLOOR_KINDS.map(([k, l]) => (
                   <option key={k} value={k}>
                     {l}
@@ -385,7 +426,10 @@ function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; 
                 ))}
               </select>
             </label>
-            {sel('floor', b.floor.construction, (k) => setB((bb) => ({ ...bb, floor: { ...bb.floor, construction: k } })), 'generic-floor')}
+            {sel('floor', b.floor.construction, (k) => setB((bb) => ({ ...bb, floor: { ...bb.floor, construction: k } })), 'generic-floor')} {composeBtn('floor')}
+            <span className="hint" data-testid="generic-floor-method">
+              méthode : {b.floor.kind === 'ground' || b.floor.kind === 'crawl' ? 'EN ISO 13370 (sol)' : b.floor.kind === 'unheated' ? 'EN ISO 6946 × facteur b (EN ISO 13789)' : 'EN ISO 6946 (air extérieur)'}
+            </span>
             {b.floor.kind === 'crawl' && (
               <>
                 <label>hauteur du plancher au-dessus du sol (mm) {numIn(b.floor.h, (v) => setB((bb) => ({ ...bb, floor: { ...bb.floor, h: v } })), 'generic-floor-h')}</label>
@@ -393,8 +437,18 @@ function PartsTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; 
                 <label>U du soubassement {numIn(b.floor.skirtUw, (v) => setB((bb) => ({ ...bb, floor: { ...bb.floor, skirtUw: v } })), 'generic-floor-skirt', 56, '0.01')}</label>
               </>
             )}
-            {(b.floor.kind === 'ground' || b.floor.kind === 'crawl') && <label>λ du sol (W/mK) {numIn(b.floor.lambdaGround, (v) => setB((bb) => ({ ...bb, floor: { ...bb.floor, lambdaGround: v } })), 'generic-floor-lambda', 50, '0.1')}</label>}
-            {b.floor.kind === 'unheated' && <label>b {numIn(b.floor.b, (v) => setB((bb) => ({ ...bb, floor: { ...bb.floor, b: v } })), 'generic-floor-b', 50, '0.05')}</label>}
+            {(b.floor.kind === 'ground' || b.floor.kind === 'crawl') && (
+              <>
+                <label>λ du sol (W/mK) {numIn(b.floor.lambdaGround, (v) => setB((bb) => ({ ...bb, floor: { ...bb.floor, lambdaGround: v } })), 'generic-floor-lambda', 50, '0.1')}</label>
+                <input placeholder="source (étude de sol, nature du terrain…)" value={b.floor.lambdaGroundSource ?? ''} onChange={(e) => setB((bb) => ({ ...bb, floor: { ...bb.floor, lambdaGroundSource: e.target.value || undefined } }))} style={{ width: 240 }} data-testid="generic-floor-lambda-source" />
+              </>
+            )}
+            {b.floor.kind === 'unheated' && (
+              <>
+                <label>b {numIn(b.floor.b, (v) => setB((bb) => ({ ...bb, floor: { ...bb.floor, b: v } })), 'generic-floor-b', 50, '0.05')}</label>
+                <input placeholder="source de b" value={b.floor.bSource ?? ''} onChange={(e) => setB((bb) => ({ ...bb, floor: { ...bb.floor, bSource: e.target.value || undefined } }))} style={{ width: 200 }} data-testid="generic-floor-b-source" />
+              </>
+            )}
           </div>
           {b.levels.length > 1 && (
             <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -1048,7 +1102,7 @@ export function GenericThermalPage({ onBack }: { onBack: () => void }) {
             ))}
           </div>
           {tab === 'building' && <BuildingTab s={s} set={set} />}
-          {tab === 'parts' && <PartsTab s={s} set={set} lib={lib} result={result} />}
+          {tab === 'parts' && <PartsTab s={s} set={set} lib={lib} result={result} canEdit={state.canEdit} save={(c) => state.save('construction', c)} />}
           {tab === 'results' && (result ? <ResultsTab s={s} r={result} lib={lib} /> : <div className="hint">Calcul en cours…</div>)}
           {tab === 'report' && result && <ReportTab s={s} r={result} lib={lib} studyId={studyId} studyName={name} />}
         </>

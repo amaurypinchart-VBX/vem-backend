@@ -4,6 +4,7 @@
 import type { ForeignValue, MigrationTrace } from './audit';
 import { GP_NEUFELD, GP_NEUFELD_IDS } from './audit';
 import type { ThermalStudySettings } from './study';
+import type { GenericStudySettings } from './genericStudy';
 
 /** Texte de source que posait l'ancien préréglage « contrat de Berne » (retiré) sur le climat. */
 export const OLD_GP_CLIMATE_SOURCE = 'θe −7 °C : dossier du permis G+P du 24.08.2024 (Lesosai, station SIA 2028 Berne-Liebefeld) ; mois le plus froid : valeur précédente gardée';
@@ -71,4 +72,38 @@ export function clearForeign(s: ThermalStudySettings, path: string): ThermalStud
   const { foreign: _old, ...rest } = s;
   void _old;
   return foreign.length ? { ...rest, foreign } : rest;
+}
+
+export const MIGRATION_GENERIC_GROUND = 'generic-ground-defaults-2026-12-17';
+
+/**
+ * Bâtiment saisi (lot 4) : le moteur ne suppose plus λ du sol (2,0 W/mK) ni b d'un plancher sur local non chauffé
+ * (0,5) — il les demande. Une étude enregistrée avant reçoit ces valeurs telles que l'ancienne version les prenait,
+ * écrites avec leur source « valeur par défaut des versions antérieures, à vérifier » et une trace : même résultat
+ * qu'avant, mais la valeur est visible et à confirmer. Idempotente.
+ */
+export function migrateGenericSettings(s0: GenericStudySettings, at = new Date().toISOString()): { settings: GenericStudySettings; applied: MigrationTrace[] } {
+  if ((s0.migrations ?? []).some((m) => m.id === MIGRATION_GENERIC_GROUND)) return { settings: s0, applied: [] };
+  const f = s0.building?.floor;
+  if (!f) return { settings: s0, applied: [] };
+  const needLambda = (f.kind === 'ground' || f.kind === 'crawl') && f.lambdaGround === undefined;
+  const needB = f.kind === 'unheated' && f.b === undefined;
+  if (!needLambda && !needB) return { settings: s0, applied: [] };
+  const s = clone(s0);
+  const before = clone(f);
+  const fl = s.building.floor;
+  const parts: string[] = [];
+  if (needLambda) {
+    fl.lambdaGround = 2;
+    fl.lambdaGroundSource = 'valeur par défaut des versions antérieures au 17.12.2026 (sol non identifié) — à vérifier';
+    parts.push('λ du sol 2,0 W/mK');
+  }
+  if (needB) {
+    fl.b = 0.5;
+    fl.bSource = 'valeur par défaut des versions antérieures au 17.12.2026 — à vérifier';
+    parts.push('b du local non chauffé 0,5');
+  }
+  const trace: MigrationTrace = { id: MIGRATION_GENERIC_GROUND, at, text: `valeurs que l'ancienne version supposait, écrites dans l'étude avec leur source (« à vérifier ») : ${parts.join(', ')} — résultat inchangé`, before };
+  s.migrations = [...(s.migrations ?? []), trace];
+  return { settings: s, applied: [trace] };
 }
