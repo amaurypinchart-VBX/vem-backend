@@ -10,6 +10,7 @@ import { materialLookup } from '../../thermal/library/merge';
 import { materialOptions } from './useThermalLibrary';
 import { fmtNumber } from '../../thermal/core/units';
 import type { FieldCheck } from '../../thermal/core/study';
+import { compareFRsi, fRsiSentence, fmtFRsi } from '../../thermal/core/fRsiCompare';
 
 type SetB = (f: (b: ViewboxBuild) => ViewboxBuild) => void;
 
@@ -152,7 +153,7 @@ function FieldLine({ field, where, fix, testid }: { field?: FieldCheck; where: s
   const ok = field.mould.ok;
   return (
     <div className={ok ? 'hint' : undefined} style={ok ? { marginTop: 2 } : { marginTop: 4, padding: '4px 8px', borderRadius: 6, background: '#fef2f2', color: '#991b1b' }} data-testid={testid} data-ok={ok ? '1' : '0'}>
-      {ok ? '✔' : '⚠'} Surface {where} ({field.name}) : {fmtNumber(field.thetaSi ?? NaN, 1)} °C aux conditions de calcul — fRsi {fmtNumber(field.fRsi, 2)} {ok ? '≥' : '<'} {fmtNumber(need, 2)} ({field.mould.zone})
+      {ok ? '✔' : '⚠'} Surface {where} ({field.name}) : {fmtNumber(field.thetaSi ?? NaN, 1)} °C aux conditions de calcul — fRsi {(() => { const c = compareFRsi(field.fRsi, need); return c ? fRsiSentence(c) : fmtFRsi(field.fRsi); })()} ({field.mould.zone})
       {!ok && (
         <>
           {' '}

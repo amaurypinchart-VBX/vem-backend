@@ -111,7 +111,7 @@ export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: Thermal
     freezeRows: 1,
     rows: [
       [h(L.t.bridgesCols[0]), h(L.t.bridgesCols[1]), h(L.t.bridgesCols[2]), h(L.t.bridgesCols[3]), h(L.t.bridgesCols[4]), h(L.t.bridgesCols[5])],
-      ...res.bridges.map((b) => [c(L.classes[b.cls]), c(r(b.length, 2)), c(r(b.psi)), c(r(b.H, 2)), c(`${b.capped} / ${b.count}`), c(r(b.fRsi, 2))]),
+      ...res.bridges.map((b) => [c(L.classes[b.cls]), c(r(b.length, 2)), c(r(b.psi)), c(r(b.H, 2)), c(`${b.capped} / ${b.count}`), c(r(b.fRsi, 3))]),
     ],
   };
   const codes = capCodes(res.locations);
@@ -132,8 +132,8 @@ export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: Thermal
           c(capTextIn(lang, l.cls, l.cap)),
           c(r(l.psi)),
           c(r(l.H, 2)),
-          c(r(l.fRsi, 2)),
-          c(l.mould ? r(Math.max(l.mould.fMin, l.mould.fDew), 2) : null),
+          c(r(l.fRsi, 3)),
+          c(l.mould ? r(Math.max(l.mould.fMin, l.mould.fDew), 3) : null),
           { v: l.mould ? (risk ? S.risk : S.ok) : '', s: risk ? 'risk' : 'ok' } as XCell,
         ];
       }),
@@ -154,7 +154,7 @@ export function thermalXlsx(lang: Lang, title: string, env: Envelope, s: Thermal
       ...[...new Set(env.surfaces.map((x) => x.moduleId))].sort().map((id) => {
         const z = zoneConditions(s.zones[id], s.climate);
         const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
-        return [c(id), c(L.uses[z.use]), c(s.zones[id]?.heated === false ? L.t.unheated : L.t.heated), c(z.theta), c(r(z.rh * 100, 0)), c(r(Math.max(f.fMould, f.fDew), 2))];
+        return [c(id), c(L.uses[z.use]), c(s.zones[id]?.heated === false ? L.t.unheated : L.t.heated), c(z.theta), c(r(z.rh * 100, 0)), c(r(Math.max(f.fMould, f.fDew), 3))];
       }),
     ],
   };

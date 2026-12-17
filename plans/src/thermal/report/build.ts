@@ -46,6 +46,7 @@ import { projectText } from '../core/audit';
 import { studyContributions } from '../core/contributions';
 import { CONTRIB_LABELS, contribLabel } from './contribI18n';
 import { contributionBlocks, faceRegisterBlocks, qualificationBlocks } from './contribTable';
+import { compareFRsi, fmtFRsi, fmtFRsiGap } from '../core/fRsiCompare';
 
 
 type P2 = [number, number];
@@ -101,10 +102,10 @@ export const CONSTRUCTION_NAMES: Record<string, { en: string; de: string }> = {
   'MUR-OSSATURE-KVH-120': { en: 'Timber frame wall KVH 60 × 120 @ 625, rock wool 120, ventilated cavity, cladding', de: 'Holzständerwand KVH 60 × 120 a = 625, Steinwolle 120, hinterlüftet, Bekleidung' },
 };
 
-const HUM: Record<Lang, { ok: string; mould: string; dew: string }> = {
-  fr: { ok: 'au-dessus du minimum', mould: 'moisissure', dew: 'condensation' },
-  en: { ok: 'above the minimum', mould: 'mould', dew: 'condensation' },
-  de: { ok: 'über dem Mindestwert', mould: 'Schimmel', dew: 'Tauwasser' },
+const HUM: Record<Lang, { ok: string; mould: string; dew: string; showers: (room: string) => string; limits: string }> = {
+  fr: { ok: 'au-dessus du minimum', mould: 'moisissure', dew: 'condensation', showers: (r) => `${r} : douches — eau dégagée par douche à saisir (g par douche, avec sa source) ; l’humidité intérieure de ce local n’est pas déterminable sans elle`, limits: 'Humidité calculée (EN ISO 13788 annexe A) : bilan de vapeur moyen en régime permanent — pas de pointes (après les douches, à l’ouverture des portes), pas d’inertie hygroscopique, air supposé bien mélangé ; une douche se ventile et se dimensionne à part.' },
+  en: { ok: 'above the minimum', mould: 'mould', dew: 'condensation', showers: (r) => `${r}: showers — water released per shower to enter (g per shower, with its source); the indoor humidity of this room cannot be determined without it`, limits: 'Calculated humidity (EN ISO 13788 annex A): mean steady-state vapour balance — no peaks (after showers, when doors open), no hygroscopic inertia, air assumed well mixed; a shower is ventilated and sized separately.' },
+  de: { ok: 'über dem Mindestwert', mould: 'Schimmel', dew: 'Tauwasser', showers: (r) => `${r}: Duschen — Wasserabgabe pro Dusche einzugeben (g pro Dusche, mit Quelle); ohne sie ist die Raumluftfeuchte dieses Raums nicht bestimmbar`, limits: 'Berechnete Raumluftfeuchte (EN ISO 13788 Anhang A): mittlere stationäre Dampfbilanz — keine Spitzen (nach dem Duschen, beim Öffnen der Türen), keine hygroskopische Trägheit, Luft als gut durchmischt angenommen; eine Dusche wird separat gelüftet und bemessen.' },
 };
 
 const LEV: Record<Lang, { everywhere: string; wall: (n: string) => string; panel: (t: number, from: number) => string; door: (u: string) => string; glazing: (u: string) => string; under: (t: number) => string; lining: (t: number) => string; ceiling: (t: number) => string; roofAbove: (t: number) => string }> = {
@@ -432,9 +433,11 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       const z = zoneConditions(s.zones[m.id], s.climate);
       const on = s.zones[m.id]?.heated !== false;
       const f = fRsiMin(z.theta, z.rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
-      return [m.id, L.uses[z.use], on ? L.t.heated : L.t.unheated, N(z.theta, 0), N(z.rh * 100, 0), on ? N(Math.max(f.fMould, f.fDew), 2) : '—'];
+      return [m.id, L.uses[z.use], on ? L.t.heated : L.t.unheated, N(z.theta, 0), N(z.rh * 100, 0), on ? fmtFRsi(Math.max(f.fMould, f.fDew), lang) : '—'];
     }),
   );
+  // lot 6 : limites de la méthode dès qu'une humidité est calculée (occupation, douches, combustion)
+  if (inp.modules.some((m) => s.zones[m.id]?.moisture && s.zones[m.id]?.rh === undefined)) para(HUM[lang].limits, { size: SIZE.small, color: GREY });
   h2('2.5', L.s.target);
   para(L.t.comparedQuantity(N(target, 2)));
   if (s.target.source) para(`${L.t.targetSource} : ${defaultTextIn(lang, s.target.source)}`.replace(' : ', lang === 'fr' ? ' : ' : ': '), { size: SIZE.small, color: GREY });
@@ -674,7 +677,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     L.t.bridgesCols.map((t, k) => ({ title: t, w: k === 0 ? 2.8 : k === 6 ? 1.5 : 1, align: k && k < 6 ? ('end' as const) : undefined })),
     r.bridges.map((b) => {
       const st: Cell = b.mould ? { text: b.mould.ok ? hum.ok : b.mould.dew ? hum.dew : hum.mould, icon: b.mould.ok ? 'ok' : 'fail' } : '—';
-      return [L.classes[b.cls], N(b.length, 1), N(b.psi, 3), N(b.H, 1), L.t.capsCount(b.capped, b.count), N(b.fRsi, 2), st];
+      return [L.classes[b.cls], N(b.length, 1), N(b.psi, 3), N(b.H, 1), L.t.capsCount(b.capped, b.count), fmtFRsi(b.fRsi, lang), st];
     }),
   );
   const stackL = s.overrides.lengths?.['stack-edge'] ?? env.lengths['stack-edge'] ?? 0;
@@ -704,7 +707,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
           detailSvg(d.spec, d.res, { x: x + (w - 150) / 2, y, w: 150, h }, { legend: L.t.tempLegend(N(theta.out, 0), N(theta.in, 0)), cold: L.t.coldPoint, thetaE: theta.out, thetaI: theta.in, fmt: (t) => N(t, 0), display: displayLegend, air: L.t.airLabels, sides: L.t.sectionSides }),
         caption: L.t.detailCaption(name),
       });
-      para(L.t.detailFacts(N(d.res.psiE, 3), N(d.res.fRsi, 2), N(d.res.thetaSiMin, 1)), { size: SIZE.small });
+      para(L.t.detailFacts(N(d.res.psiE, 3), fmtFRsi(d.res.fRsi, lang), N(d.res.thetaSiMin, 1)), { size: SIZE.small });
       const flanks = d.res.flanks.filter((f) => f.Uused !== undefined);
       const recPsi: CalcRecord = {
         key: 'thermal.psi',
@@ -794,13 +797,13 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       const l = tight.l;
       const room = worstRoom(l.modules, s);
       const where = locationLabelIn(lang, l);
-      para(L.t.mouldMargin(N(checked.length, 0), N(new Set(checked.map((x) => x.detailKey)).size, 0), N(l.fRsi, 2), N(Math.max(l.mould!.fMin, l.mould!.fDew), 2), where, room ? `${L.uses[room.use as keyof typeof L.uses]} (${room.id})` : '—'));
+      para(L.t.mouldMargin(N(checked.length, 0), N(new Set(checked.map((x) => x.detailKey)).size, 0), fmtFRsi(l.fRsi, lang), fmtFRsi(Math.max(l.mould!.fMin, l.mould!.fDew), lang), where, room ? `${L.uses[room.use as keyof typeof L.uses]} (${room.id})` : '—'));
       if (room) {
         const z = zoneConditions(s.zones[room.id], s.climate);
         const rh = Math.min(0.95, z.rh + 0.1);
         const f = fRsiMin(z.theta, rh, s.climate.thetaE, s.climate.thetaEMould ?? s.climate.thetaE);
         const fmin = Math.max(f.fMould, f.fDew);
-        para(L.t.mouldSensitivity(N(rh * 100, 0), N(fmin, 2), (l.fRsi as number) >= fmin), { size: SIZE.small });
+        para(L.t.mouldSensitivity(N(rh * 100, 0), fmtFRsi(fmin, lang), (l.fRsi as number) >= fmin), { size: SIZE.small });
       }
     }
     para(L.t.mouldLimits, { size: SIZE.small, color: GREY });
@@ -810,7 +813,9 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       L.t.riskCols.map((t, k) => ({ title: t, w: k === 0 ? 3 : k === 1 ? 2.2 : k === 4 ? 1.8 : 0.8, align: k === 2 || k === 3 ? ('end' as const) : undefined })),
       risky.slice(0, 60).map((l) => {
         const room = worstRoom(l.modules, s);
-        return [locationLabelIn(lang, l), capTextIn(lang, l.cls, l.cap), N(l.fRsi, 2), N(l.mould ? Math.max(l.mould.fMin, l.mould.fDew) : undefined, 2), room ? `${L.uses[room.use as keyof typeof L.uses]} (${room.id})` : '—'];
+        // lot 6 : trois décimales et l'écart signé (deux décimales peuvent afficher 0,79 / 0,79 sous le seuil)
+        const c = compareFRsi(l.fRsi, l.mould ? Math.max(l.mould.fMin, l.mould.fDew) : undefined);
+        return [locationLabelIn(lang, l), capTextIn(lang, l.cls, l.cap), c ? `${fmtFRsi(l.fRsi, lang)} (${fmtFRsiGap(c.diff, lang)})` : fmtFRsi(l.fRsi, lang), fmtFRsi(l.mould ? Math.max(l.mould.fMin, l.mould.fDew) : undefined, lang), room ? `${L.uses[room.use as keyof typeof L.uses]} (${room.id})` : '—'];
       }),
     );
   }
@@ -823,8 +828,8 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
         L.t.fieldElements[f.element],
         fieldName(f.name, lang),
         N(f.thetaSi, 1),
-        N(f.fRsi, 2),
-        N(f.mould ? Math.max(f.mould.fMin, f.mould.fDew) : undefined, 2),
+        fmtFRsi(f.fRsi, lang),
+        fmtFRsi(f.mould ? Math.max(f.mould.fMin, f.mould.fDew) : undefined, lang),
         f.mould ? { text: f.mould.ok ? L.t.fieldOk : L.t.fieldRisk, color: f.mould.ok ? VERDICT_COLORS.ok : VERDICT_COLORS.fail } : '—',
       ]),
     );
@@ -1091,8 +1096,10 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
     blocks.push({ t: 'bullets', items: conf, size: SIZE.small });
   }
   const missing: string[] = [];
-  if (lang === 'fr') missing.push(...r.missing);
+  if (lang === 'fr') missing.push(...r.missing, ...(r.moistureMissing ?? []));
   else {
+    // lot 6 : données manquantes de l'humidité seule (seul cas connu : eau par douche)
+    for (const x of r.moistureMissing ?? []) missing.push(HUM[lang].showers(x.split(' : ')[0]));
     if (!wc) missing.push(L.t.missingWall);
     if (inp.periods.roof?.res.missing.length) missing.push(L.t.missingPeriod(L.s.roof));
     if (inp.periods.floor?.res.missing.length) missing.push(L.t.missingPeriod(L.s.floor));
@@ -1122,7 +1129,7 @@ export function buildThermalReport(inp: ThermalReportInput): ThermalReportOutput
       L.t.locationsCols.map((t, k) => ({ title: t, w: k === 0 ? 3.4 : k === 2 ? 2.4 : 0.9, align: k && k !== 2 ? ('end' as const) : undefined })),
       [...r.locations]
         .sort((a, b) => a.cls.localeCompare(b.cls) || a.label.localeCompare(b.label))
-        .map((l: LocationResult) => [locationLabelIn(lang, l), N(l.length, 2), capTextIn(lang, l.cls, l.cap), N(l.psi, 3), N(l.H, 2), { text: N(l.fRsi, 2), color: l.mould && !l.mould.ok ? VERDICT_COLORS.fail : INK }]),
+        .map((l: LocationResult) => [locationLabelIn(lang, l), N(l.length, 2), capTextIn(lang, l.cls, l.cap), N(l.psi, 3), N(l.H, 2), { text: fmtFRsi(l.fRsi, lang), color: l.mould && !l.mould.ok ? VERDICT_COLORS.fail : INK }]),
     );
     h2('B.3', L.s.sources);
     const used = new Map<string, { name: string; lambda?: number; status: string; source: string }>();

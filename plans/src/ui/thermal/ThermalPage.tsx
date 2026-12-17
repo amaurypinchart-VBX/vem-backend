@@ -64,6 +64,9 @@ import { DetailEditor } from './DetailEditor';
 import { MyCapsCard } from './MyCapsCard';
 import { FloorEditor, RoofEditor } from './RoofFloorEditor';
 import { Records } from './ConstructionsPanel';
+import { compareFRsi, fRsiSentence, fmtFRsi } from '../../thermal/core/fRsiCompare';
+import { MoistureExtras } from './MoistureExtras';
+import { MOISTURE_METHOD_LIMITS } from '../../thermal/core/moisture';
 
 type Step = 'envelope' | 'parts' | 'caps' | 'bilan' | 'solutions' | 'report';
 const STEPS: Array<[Step, string]> = [
@@ -453,7 +456,8 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
                     <th title="Humidité calculée d’après l’occupation, l’air neuf et un chauffage à combustion sans évacuation (EN ISO 13788 annexe A)">Personnes</th>
                     <th>Air neuf (m³/h par pers.)</th>
                     <th title="Renouvellements d’air par heure (volume de la box) ; un débit par personne saisi passe avant">Air (vol/h)</th>
-                    <th>Chauffage gaz sans évacuation (kW)</th>
+                    <th title="Chauffage d’appoint à combustion (propane par défaut) ; cocher « conduit » s’il est raccordé à une évacuation des fumées">Chauffage gaz (kW)</th>
+                    <th>Conduit, douches</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -514,11 +518,19 @@ export function ThermalPage({ scene, model, active, framesVersion, moduleLabels,
                             />
                           </td>
                         ))}
+                        <td>
+                          <MoistureExtras mo={z?.moisture} onChange={(mo) => setZone(m.id, { moisture: mo, rh: undefined })} testid={`zone-${m.id}`} />
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
+              {Object.values(settings.zones).some((z) => z?.moisture && z.rh === undefined) && (
+                <div className="hint" style={{ marginTop: 4 }} data-testid="moisture-limits">
+                  💧 Limites : {MOISTURE_METHOD_LIMITS}.
+                </div>
+              )}
               <div className="row" style={{ marginTop: 6 }}>
                 <span className="hint">Toutes les box :</span>
                 <select
@@ -712,7 +724,7 @@ function Headline({ r, target, busy, onGo }: { r: StudyResult; target: number; b
             )}
             {fieldRisk.length > 0 && (
               <div style={{ marginTop: 6 }} data-testid="thermal-why-fields">
-                Ligne froide en partie courante : {fieldRisk.map((f) => `${FIELD_ELEMENT[f.element]} au droit des ${f.name} (fRsi ${n2(f.fRsi, 2)} < ${n2(f.mould ? Math.max(f.mould.fMin, f.mould.fDew) : undefined, 2)})`).join(' ; ')}.{' '}
+                Ligne froide en partie courante : {fieldRisk.map((f) => `${FIELD_ELEMENT[f.element]} au droit des ${f.name} (fRsi ${(() => { const c = compareFRsi(f.fRsi, f.mould ? Math.max(f.mould.fMin, f.mould.fDew) : undefined); return c ? fRsiSentence(c) : fmtFRsi(f.fRsi); })()})`).join(' ; ')}.{' '}
                 <button className="btn small" onClick={() => onGo('parts')}>
                   Étape 2
                 </button>
@@ -1311,8 +1323,8 @@ function BridgesCard({
                 <td style={{ textAlign: 'right' }}>{b.H !== undefined ? fmtNumber(b.H, 1) : '—'}</td>
                 <td>
                   {b.mould ? (
-                    <span className={`badge ${b.mould.ok ? 'ok' : 'ko'}`} title={`Endroit le plus défavorable : fRsi ${n2(b.fRsi, 2)} ; minimum ${n2(b.mould.fMin, 2)} pour « ${b.mould.zone} » (surface ≤ 80 % HR)`}>
-                      {b.mould.ok ? '✔' : b.mould.dew ? '💧 condensation' : '⚠ moisissure'} · fRsi {n2(b.fRsi, 2)} / {n2(b.mould.fMin, 2)} · θsi {n2(b.thetaSi, 1)} °C
+                    <span className={`badge ${b.mould.ok ? 'ok' : 'ko'}`} title={`Endroit le plus défavorable : fRsi ${fmtFRsi(b.fRsi)} ; minimum ${fmtFRsi(Math.max(b.mould.fMin, b.mould.fDew))} pour « ${b.mould.zone} » (surface ≤ 80 % HR, sans rosée)`}>
+                      {b.mould.ok ? '✔' : b.mould.dew ? '💧 condensation' : '⚠ moisissure'} · fRsi {(() => { const c = compareFRsi(b.fRsi, Math.max(b.mould.fMin, b.mould.fDew)); return c ? fRsiSentence(c) : fmtFRsi(b.fRsi); })()} · θsi {n2(b.thetaSi, 1)} °C
                     </span>
                   ) : (
                     '—'

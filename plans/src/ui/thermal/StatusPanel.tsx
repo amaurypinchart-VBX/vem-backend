@@ -60,6 +60,11 @@ export function StatusPanel({
             ))}
           </tbody>
         </table>
+        {(r.moistureMissing?.length ?? 0) > 0 && (
+          <div className="error-box" style={{ marginTop: 6 }} data-testid={`${testid}-moisture-missing`}>
+            Humidité intérieure — données manquantes (le bilan énergétique n’en dépend pas) : {r.moistureMissing!.join(' ; ')}
+          </div>
+        )}
         {(r.outOfScope?.length ?? 0) > 0 && (
           <div className="hint" style={{ marginTop: 6 }} data-testid={`${testid}-out-of-scope`}>
             Hors périmètre (à part, ne rend pas l’étude « à vérifier ») : {r.outOfScope!.join(' ; ')}

@@ -19,9 +19,22 @@ export interface ZoneMoisture {
   volume?: number;
   /** autres sources (g/h) : douches, cuisine, plantes… */
   otherGh?: number;
-  /** chauffage d'appoint à combustion sans évacuation (kW) et combustible */
+  /** chauffage d'appoint à combustion (kW) et combustible */
   gasKW?: number;
   fuel?: 'propane' | 'natural-gas';
+  /** lot 6 : appareil raccordé à un conduit (fumées évacuées dehors, appareil étanche / ventouse) — la vapeur de
+   *  combustion ne va pas dans le local ; absent / false = combustion directe dans le local */
+  gasFlue?: boolean;
+  /** lot 6 : douches — nombre par jour et eau dégagée par douche (g, saisie avec sa source, jamais supposée) ;
+   *  `hours` = heures d'occupation sur lesquelles on moyenne (défaut 24 : moyenne de la journée) */
+  showers?: ShowerInput;
+}
+
+export interface ShowerInput {
+  perDay: number;
+  gPerShower?: number;
+  source?: string;
+  hours?: number;
 }
 
 /** Eau dégagée par une personne (g/h) : valeur courante pour une activité légère, à confirmer selon l'usage. */
@@ -58,7 +71,15 @@ export interface MoistureResult {
   volume: number;
   alerts: Array<'no-ventilation' | 'gas-heater' | 'humid' | 'saturated'>;
   record: CalcRecord;
+  /** lot 6 : eau des douches (g/h, moyenne) et données manquantes / remarques */
+  showerGh: number;
+  missing: string[];
+  notes: string[];
 }
+
+/** Limites de la méthode (humidité intérieure par bilan de vapeur moyen). */
+export const MOISTURE_METHOD_LIMITS =
+  'bilan de vapeur moyen en régime permanent (EN ISO 13788 annexe A) : pas de pointes (après les douches, à l’ouverture des portes), pas d’inertie hygroscopique des matériaux, air supposé bien mélangé — une douche se ventile à part, sa ventilation se dimensionne à part';
 
 const fmt = (v: number, d = 1) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/ /g, ' ');
 
@@ -67,8 +88,25 @@ export function indoorHumidity(m: ZoneMoisture, thetaI: number, outside: { theta
   const volume = m.volume && m.volume > 0 ? m.volume : VIEWBOX_VOLUME;
   const persons = Math.max(0, m.persons ?? 0);
   const gp = m.gPerPerson ?? PERSON_G_H;
-  const gas = Math.max(0, m.gasKW ?? 0) * COMBUSTION_G_PER_KWH[m.fuel ?? 'propane'];
-  const G = persons * gp + Math.max(0, m.otherGh ?? 0) + gas;
+  const gasKW = Math.max(0, m.gasKW ?? 0);
+  // lot 6 : un appareil raccordé à un conduit rejette sa vapeur dehors avec les fumées
+  const gas = m.gasFlue ? 0 : gasKW * COMBUSTION_G_PER_KWH[m.fuel ?? 'propane'];
+  const missing: string[] = [];
+  const notes: string[] = [];
+  if (gasKW > 0 && m.gasFlue) notes.push(`chauffage à combustion de ${fmt(gasKW, 1)} kW raccordé à un conduit : vapeur de combustion évacuée avec les fumées, non comptée dans le local — à confirmer (appareil étanche ou raccordé, conduit en état)`);
+  // lot 6 : douches — eau par douche saisie avec sa source, sinon manquante (jamais supposée)
+  let showerGh = 0;
+  const sh = m.showers;
+  if (sh && sh.perDay > 0) {
+    if (!(sh.gPerShower !== undefined && sh.gPerShower > 0)) missing.push('douches : eau dégagée par douche à saisir (g par douche, avec sa source) — jamais supposée');
+    else {
+      const hours = sh.hours && sh.hours > 0 && sh.hours <= 24 ? sh.hours : 24;
+      showerGh = (sh.perDay * sh.gPerShower) / hours;
+      if (!sh.source) notes.push('douches : source de l’eau dégagée par douche à noter');
+      notes.push(`douches : ${fmt(sh.perDay, 0)} par jour × ${fmt(sh.gPerShower, 0)} g moyennés sur ${fmt(hours, 0)} h = ${fmt(showerGh, 0)} g/h (moyenne ; les pointes après les douches ne sont pas couvertes)`);
+    }
+  }
+  const G = persons * gp + Math.max(0, m.otherGh ?? 0) + gas + showerGh;
   const Q = m.airflow ?? (m.perPerson !== undefined ? m.perPerson * persons : m.ach !== undefined ? m.ach * volume : 0);
   const ve = vapourContent(outside.theta, outside.rh);
   const alerts: MoistureResult['alerts'] = [];
@@ -94,8 +132,11 @@ export function indoorHumidity(m: ZoneMoisture, thetaI: number, outside: { theta
       title: 'Humidité intérieure calculée',
       clause: 'EN ISO 13788:2012 annexe A (Δv = G / (n·V))',
       formula: 'v_i = v_e + G / Q ; φ_i = v_i / v_sat(θi)',
-      withValues: `G = ${fmt(persons, 0)} × ${fmt(gp, 0)}${m.otherGh ? ` + ${fmt(m.otherGh, 0)}` : ''}${gas ? ` + ${fmt(gas, 0)} (combustion)` : ''} = ${fmt(G, 0)} g/h ; Q = ${fmt(Q, 0)} m³/h ; v_e = ${fmt(ve, 1)} g/m³ ; v_i = ${Number.isFinite(vi) ? fmt(vi, 1) : '∞'} g/m³ ; φ_i = ${Number.isFinite(raw) ? fmt(raw * 100, 0) : '∞'} %`,
+      withValues: `G = ${fmt(persons, 0)} × ${fmt(gp, 0)}${m.otherGh ? ` + ${fmt(m.otherGh, 0)}` : ''}${showerGh ? ` + ${fmt(showerGh, 0)} (douches)` : ''}${gas ? ` + ${fmt(gas, 0)} (combustion)` : ''} = ${fmt(G, 0)} g/h ; Q = ${fmt(Q, 0)} m³/h ; v_e = ${fmt(ve, 1)} g/m³ ; v_i = ${Number.isFinite(vi) ? fmt(vi, 1) : '∞'} g/m³ ; φ_i = ${Number.isFinite(raw) ? fmt(raw * 100, 0) : '∞'} %`,
       result: rh,
     },
+    showerGh,
+    missing,
+    notes,
   };
 }

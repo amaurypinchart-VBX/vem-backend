@@ -161,7 +161,15 @@ export function layerSheet(v: VapourCheck, ctx: SheetContext): LayerSheet {
     if (range.current !== undefined && range.advice !== 'none-needed' && range.advice !== 'tight-both')
       items.push({ id: range.currentOk ? 'vapour-current-ok' : 'vapour-current-ko', level: range.currentOk ? 'ok' : 'warn', computed: true, p });
     if (range.ratio !== undefined && Number.isFinite(range.ratio) && range.advice !== 'tight-both') items.push({ id: 'ratio', level: range.ratio >= 5 ? 'ok' : 'tip', computed: true, p: { ratio: range.ratio } });
+    // lot 6 : une plage de sd n'est jamais une prescription de produit — valeurs typiques, produit pas encore choisi
+    if (range.advice === 'range' || range.advice === 'hygrovariable' || range.advice === 'none-needed') {
+      const typical = L.filter((l) => l.suggested).map((l) => l.name);
+      const chosen = !!cur.key && ctx.lib.products.has(cur.key) && ctx.lib.products.get(cur.key)?.status === 'known';
+      items.push({ id: 'vapour-provisional', level: 'tip', computed: false, p: { ...(typical.length ? { typical: typical.join(', ') } : {}), ...(chosen ? {} : { generic: cur.name }) } });
+    }
   }
+  // lot 6 : limites de la méthode, chaque fois qu'un calcul de Glaser a été fait
+  if (!missing.length) items.push({ id: 'method-limits', level: 'tip', computed: false });
   if (!missing.length) {
     drying = dryingReserve(L, rs, v.element, insulation);
     if (drying && !sealed) items.push({ id: drying.sealed ? 'drying-sealed' : 'drying', level: drying.sealed ? 'tip' : drying.ok ? 'ok' : 'warn', computed: true, p: { reserve: drying.reserve, target: drying.target } });

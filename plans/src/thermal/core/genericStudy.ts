@@ -167,6 +167,8 @@ export interface GenericStudyResult {
   raccords: Array<{ kind: Raccord['kind']; where: string; m: number }>;
   missing: string[];
   toVerify: string[];
+  /** lot 6 : données manquantes de l'humidité intérieure seule (eau par douche…) */
+  moistureMissing?: string[];
   records: CalcRecord[];
   postes: Array<{ key: string; label: string; H: number; share?: number }>;
   /** lot 5 : halls (identité, géométrie, U du plancher) */
@@ -469,11 +471,17 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
   };
   const rooms = [...b.levels.map((_, i) => zoneOf(i)), ...env.halls.map(hallRoom)];
   if (!rooms.length) rooms.push({ id: '', ...zoneConditions({ use: 'bureau', heated: true }, climate) });
+  const moistureMissing: string[] = [];
   const worst = rooms
     .map((z) => ({ z, f: fRsiMin(z.theta, z.rh, climate.thetaE, climate.thetaEMould ?? climate.thetaE) }))
     .reduce((a, x) => (Math.max(x.f.fMould, x.f.fDew) > Math.max(a.f.fMould, a.f.fDew) ? x : a));
   const fMin = Math.max(worst.f.fMould, worst.f.fDew);
-  for (const r of rooms) if (r.moisture?.alerts.includes('gas-heater')) toVerify.push(`${r.label} (${r.id}) : chauffage à combustion sans évacuation — ${num(r.moisture.G, 0)} g d'eau par heure`);
+  for (const r of rooms) {
+    if (r.moisture?.alerts.includes('gas-heater')) toVerify.push(`${r.label} (${r.id}) : chauffage à combustion sans évacuation — ${num(r.moisture.G, 0)} g d'eau par heure`);
+    // lot 6 : douches sans eau par douche = manquant ; conduit, moyenne des douches = à vérifier
+    for (const x of r.moisture?.missing ?? []) moistureMissing.push(`${r.label} (${r.id}) : ${x}`);
+    for (const x of r.moisture?.notes ?? []) toVerify.push(`${r.label} (${r.id}) : ${x}`);
+  }
 
   // ─── ponts thermiques (T16 : générateur de jonctions, calcul 2D) ───
   const groups = new Map<string, { j: GenericJunction; length: number }>();
@@ -690,6 +698,7 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
     halls: env.halls.map((h) => ({ id: h.id, name: h.name, ...(hallCalc.get(h.id)?.U !== undefined ? { floorU: hallCalc.get(h.id)?.U } : {}), floorArea: h.geometry.floorArea, perimeter: h.geometry.perimeter, volume: h.geometry.volume, slopeWidth: h.geometry.slopeWidth })),
     missing: [...new Set(missing)],
     toVerify: [...new Set(toVerify)],
+    ...(moistureMissing.length ? { moistureMissing: [...new Set(moistureMissing)] } : {}),
     records,
     postes,
   };
@@ -722,6 +731,7 @@ export function genericStatusInput(r: GenericStudyResult): StatusInput {
     missing: r.missing,
     toVerify: r.toVerify,
     ...(r.outOfScope ? { outOfScope: r.outOfScope } : {}),
+    ...(r.moistureMissing ? { moistureMissing: r.moistureMissing } : {}),
     locations: r.junctions.filter((j) => j.mould).map((j) => ({ mould: { ok: !!j.mould?.ok } })),
     fields: r.fields.filter((f) => f.ok !== undefined).map((f) => ({ mould: { ok: !!f.ok } })),
   };

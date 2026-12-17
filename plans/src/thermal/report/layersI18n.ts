@@ -33,6 +33,9 @@ const FR: Record<string, T> = {
   'vapour-current-ok': (p, n) => `${p.layer} (sd ${sdTxt(p.current, n)} m) est dans la plage calculée.`,
   'vapour-current-ko': (p, n) => `${p.layer} (sd ${sdTxt(p.current, n)} m) n’est pas dans la plage calculée.`,
   ratio: (p, n) => `Rapport sd côté chaud / côté froid : ${n(Number(p.ratio), 1)} (règle de l’art : au moins 5 à 10, à confirmer).`,
+  'vapour-provisional': (p) =>
+    `Plage de pré-étude, pas une prescription : calculée avec ${p.typical ? `des valeurs typiques (${p.typical})` : 'les valeurs saisies'}${p.generic ? ` ; « ${p.generic} » n’est pas un produit choisi — aucune référence n’est prescrite` : ''}. Le produit se choisit sur sa fiche (sd déclaré et ses conditions de mesure, mise en œuvre, raccords) et se fait confirmer.`,
+  'method-limits': () => 'Limites de la méthode de Glaser (EN ISO 13788) : diffusion de vapeur seule, en régime permanent — pas de transport capillaire, de pluie battante, d’humidité de construction, de fuites d’air ni d’inertie hygroscopique. Pour ces cas : simulation dynamique (EN 15026).',
   'drying-sealed': () => 'Paroi fermée des deux côtés : aucune eau accidentelle ne pourra sécher — rien d’humide ne doit être enfermé au montage.',
   'warm-share': (p, n) => `Pare-vapeur dans l’isolant : ${n(Number(p.share) * 100, 0)} % de la résistance thermique côté chaud (règle des ⅔ – ⅓ : au plus 33 %).`,
   'breather-add': () => 'Pare-pluie ouvert à la diffusion devant l’isolant, derrière le bardage ventilé (sd ≤ 0,1 m, résistant aux UV si joints ouverts) — règle de l’art.',
@@ -73,6 +76,9 @@ const EN: Record<string, T> = {
   'vapour-current-ok': (p, n) => `${p.layer} (sd ${sdTxt(p.current, n)} m) is within the calculated range.`,
   'vapour-current-ko': (p, n) => `${p.layer} (sd ${sdTxt(p.current, n)} m) is not within the calculated range.`,
   ratio: (p, n) => `sd ratio warm side / cold side: ${n(Number(p.ratio), 1)} (good practice: at least 5 to 10, to be confirmed).`,
+  'vapour-provisional': (p) =>
+    `Pre-study range, not a specification: calculated with ${p.typical ? `typical values (${p.typical})` : 'the values entered'}${p.generic ? `; “${p.generic}” is not a chosen product — no product reference is specified` : ''}. The product is chosen from its data sheet (declared sd and its measuring conditions, installation, connections) and confirmed.`,
+  'method-limits': () => 'Limits of the Glaser method (EN ISO 13788): vapour diffusion only, steady state — no capillary transport, driving rain, built-in moisture, air leakage or hygroscopic inertia. For those cases: dynamic simulation (EN 15026).',
   'drying-sealed': () => 'Element closed on both sides: no accidental water can dry out — nothing wet may be enclosed during assembly.',
   'warm-share': (p, n) => `Vapour control layer inside the insulation: ${n(Number(p.share) * 100, 0)} % of the thermal resistance on the warm side (⅔ – ⅓ rule: at most 33 %).`,
   'breather-add': () => 'Vapour-open breather membrane in front of the insulation, behind the ventilated cladding (sd ≤ 0.1 m, UV-resistant for open joints) — good practice.',
@@ -113,6 +119,9 @@ const DE: Record<string, T> = {
   'vapour-current-ok': (p, n) => `${p.layer} (sd ${sdTxt(p.current, n)} m) liegt im berechneten Bereich.`,
   'vapour-current-ko': (p, n) => `${p.layer} (sd ${sdTxt(p.current, n)} m) liegt nicht im berechneten Bereich.`,
   ratio: (p, n) => `sd-Verhältnis warme / kalte Seite: ${n(Number(p.ratio), 1)} (Faustregel: mindestens 5 bis 10, zu bestätigen).`,
+  'vapour-provisional': (p) =>
+    `Bereich der Vorstudie, keine Vorgabe: berechnet mit ${p.typical ? `typischen Werten (${p.typical})` : 'den eingegebenen Werten'}${p.generic ? `; „${p.generic}“ ist kein gewähltes Produkt — es wird kein Produkt vorgeschrieben` : ''}. Das Produkt wird nach seinem Datenblatt gewählt (deklarierter sd-Wert und seine Messbedingungen, Verlegung, Anschlüsse) und bestätigt.`,
+  'method-limits': () => 'Grenzen des Glaser-Verfahrens (EN ISO 13788): nur Dampfdiffusion, stationär — kein kapillarer Transport, kein Schlagregen, keine Baufeuchte, keine Luftundichtheiten, keine hygroskopische Trägheit. Für diese Fälle: hygrothermische Simulation (EN 15026).',
   'drying-sealed': () => 'Bauteil beidseitig geschlossen: eingedrungenes Wasser kann nicht austrocknen — bei der Montage nichts Feuchtes einschließen.',
   'warm-share': (p, n) => `Dampfbremse in der Dämmebene: ${n(Number(p.share) * 100, 0)} % des Wärmedurchlasswiderstands auf der warmen Seite (⅔ – ⅓-Regel: höchstens 33 %).`,
   'breather-add': () => 'Diffusionsoffene Fassadenbahn vor der Dämmung, hinter der hinterlüfteten Bekleidung (sd ≤ 0,1 m, UV-beständig bei offenen Fugen) — Regel der Technik.',

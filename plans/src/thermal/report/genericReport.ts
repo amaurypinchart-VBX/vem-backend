@@ -23,6 +23,7 @@ import type { Lang } from './i18n';
 import { THERMAL_LABELS, defaultTextIn, nb } from './i18n';
 import { detailFigureHeight, detailSvg } from './figures';
 import { KIND_NAMES, LAYERS_REPORT, sheetText } from './layersI18n';
+import { fmtFRsi, fmtFRsiGap } from '../core/fRsiCompare';
 
 export interface GenericReportInput {
   lang: Lang;
@@ -307,7 +308,7 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
   h1('5', G.bridges);
   table(
     cols(G.bridgeCols, [3, 1, 1, 1, 0.8, 1.1], [1, 2, 3, 4]),
-    r.junctions.map((j) => [`${j.hall ? `${hallName(j.hall)} — ` : ''}${GJ_LABEL[lang][j.kind]}${j.detail.opening ? ` (${j.detail.opening})` : ''}`, N(j.length, 1), N(j.psi, 3), N(j.H, 2), N(j.fRsi, 2), j.continuity ? (j.continuity.insulation === 'continuous' ? G.continuous : G.interrupted) : '—']),
+    r.junctions.map((j) => [`${j.hall ? `${hallName(j.hall)} — ` : ''}${GJ_LABEL[lang][j.kind]}${j.detail.opening ? ` (${j.detail.opening})` : ''}`, N(j.length, 1), N(j.psi, 3), N(j.H, 2), fmtFRsi(j.fRsi, lang), j.continuity ? (j.continuity.insulation === 'continuous' ? G.continuous : G.interrupted) : '—']),
   );
   let n5 = 0;
   for (const j of r.junctions) {
@@ -323,7 +324,7 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
       svg: (x, y, w, h) => detailSvg(det.spec, det.d, { x: x + (w - 150) / 2, y, w: 150, h }, { legend: L.t.tempLegend(N(theta.out, 0), N(theta.in, 0)), cold: L.t.coldPoint, thetaE: theta.out, thetaI: theta.in, fmt: (t) => N(t, 0), display: L.t.displayLegend, air: L.t.airLabels, sides: L.t.sectionSides }),
       caption: fill(G.caption, { name }),
     });
-    para(fill(G.facts, { psi: N(j.psi, 3), f: N(j.fRsi, 2), fmin: N(j.mould?.fMin, 2), ins: j.continuity ? (j.continuity.insulation === 'continuous' ? G.continuous : G.interrupted) : '—' }), { size: SIZE.small });
+    para(fill(G.facts, { psi: N(j.psi, 3), f: fmtFRsi(j.fRsi, lang), fmin: fmtFRsi(j.mould?.fMin, lang), ins: j.continuity ? (j.continuity.insulation === 'continuous' ? G.continuous : G.interrupted) : '—' }), { size: SIZE.small });
     if (lang === 'fr' && j.continuity?.notes.length) blocks.push({ t: 'bullets', items: j.continuity.notes, size: SIZE.small, color: GREY });
   }
 
@@ -336,10 +337,10 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
   // 7 humidité
   h1('7', G.moisture);
   h2('7.1', G.surfaceMoisture);
-  table(cols(G.riskCols, [3, 1, 1, 1.2], [1, 2]), r.junctions.filter((j) => j.mould).map((j) => [GJ_LABEL[lang][j.kind], N(j.fRsi, 2), N(j.mould?.fMin, 2), { text: j.mould?.ok ? G.ok : G.risk, color: j.mould?.ok ? VERDICT_COLORS.ok : VERDICT_COLORS.fail }]));
+  table(cols(G.riskCols, [3, 1, 1, 1.2], [1, 2]), r.junctions.filter((j) => j.mould).map((j) => [`${j.hall ? `${hallName(j.hall)} — ` : ''}${GJ_LABEL[lang][j.kind]}`, fmtFRsi(j.fRsi, lang), fmtFRsi(j.mould?.fMin, lang), { text: j.mould?.ok ? G.ok : `${G.risk} (${fmtFRsiGap((j.fRsi ?? 0) - (j.mould?.fMin ?? 0), lang)})`, color: j.mould?.ok ? VERDICT_COLORS.ok : VERDICT_COLORS.fail }]));
   if (r.fields.length) {
     para(G.fields, { bold: true, size: SIZE.small });
-    table(cols(G.fieldCols, [3, 1, 1, 1.2], [1, 2]), r.fields.map((f) => [f.name, N(f.fRsi, 2), N(f.fMin, 2), f.ok === undefined ? '—' : { text: f.ok ? G.ok : G.risk, color: f.ok ? VERDICT_COLORS.ok : VERDICT_COLORS.fail }]));
+    table(cols(G.fieldCols, [3, 1, 1, 1.2], [1, 2]), r.fields.map((f) => [f.name, fmtFRsi(f.fRsi, lang), fmtFRsi(f.fMin, lang), f.ok === undefined ? '—' : { text: f.ok ? G.ok : `${G.risk} (${fmtFRsiGap((f.fRsi ?? 0) - (f.fMin ?? 0), lang)})`, color: f.ok ? VERDICT_COLORS.ok : VERDICT_COLORS.fail }]));
   }
   h2('7.2', G.glaser);
   table(
@@ -395,9 +396,9 @@ export function buildGenericReport(inp: GenericReportInput): { pages: Array<{ sv
   h1('10', G.verify);
   para(CONTRIB_LABELS[lang].qualTitle, { bold: true });
   blocks.push(...qualificationBlocks(lang));
-  if (r.missing.length) {
+  if (r.missing.length || r.moistureMissing?.length) {
     para(G.missing, { bold: true });
-    blocks.push({ t: 'bullets', items: r.missing, size: SIZE.small });
+    blocks.push({ t: 'bullets', items: [...r.missing, ...(r.moistureMissing ?? [])], size: SIZE.small });
   }
   if (r.toVerify.length) {
     para(G.toVerify, { bold: true });

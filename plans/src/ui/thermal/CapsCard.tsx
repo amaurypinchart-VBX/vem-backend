@@ -13,6 +13,7 @@ import { UNRESOLVED_HINT, capAllowed, capCodes, capKeyOf, capText, capVariants, 
 import type { CapLang, CapView, PlanModule } from '../../thermal/report/capPlan';
 import { CAP_COLORS, CAP_LABELS, CAP_VIEWS, CapPlanDrawing, locState, viewLevels, viewOf } from '../../thermal/report/capPlan';
 import { fmtNumber } from '../../thermal/core/units';
+import { compareFRsi, fRsiSentence, fmtFRsi } from '../../thermal/core/fRsiCompare';
 
 const n2 = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? '—' : fmtNumber(v, d));
 const capId = (c: Cap | null) => (c ? capKeyOf(c) : 'none');
@@ -283,7 +284,7 @@ function LocationPanel({
         {l.mould && (
           <div style={{ marginTop: 4 }}>
             <span className={`badge ${st === 'risk' ? 'ko' : 'ok'}`} data-testid="caps-location-mould">
-              {l.mould.ok ? '✔ pas de risque' : l.mould.dew ? '💧 condensation' : '⚠ moisissure'} · fRsi {n2(l.fRsi, 2)} / minimum {n2(Math.max(l.mould.fMin, l.mould.fDew), 2)} · θsi {n2(l.thetaSi, 1)} °C
+              {l.mould.ok ? '✔ pas de risque' : l.mould.dew ? '💧 condensation' : '⚠ moisissure'} · fRsi {(() => { const c = compareFRsi(l.fRsi, Math.max(l.mould.fMin, l.mould.fDew)); return c ? fRsiSentence(c) : fmtFRsi(l.fRsi); })()} · θsi {n2(l.thetaSi, 1)} °C
             </span>
             <div className="hint">Local le plus exigeant : {l.mould.zone}</div>
           </div>

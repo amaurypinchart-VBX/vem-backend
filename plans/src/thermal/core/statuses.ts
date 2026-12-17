@@ -18,6 +18,9 @@ export interface StatusInput {
   /** lignes « à vérifier » dont dépend le bilan énergétique (absent = toutes celles qui ne touchent pas l'humidité) */
   energyToVerify?: string[];
   moistureToVerify?: string[];
+  /** lot 6 : données manquantes qui ne touchent que l'humidité (eau par douche…) : l'humidité est indéterminée,
+   *  le bilan énergétique ne l'est pas */
+  moistureMissing?: string[];
   outOfScope?: string[];
   notVerified?: string[];
   locations?: Array<{ mould?: { ok: boolean } }>;
@@ -27,7 +30,7 @@ export interface StatusInput {
 export interface StudyStatuses {
   target: { level: StatusLevel; verdict: Verdict; basis: 'requirement' | 'target'; eta?: number; exceeded: boolean };
   inputs: { level: StatusLevel; missing: number; toVerify: number; outOfScope: number; notVerified: number };
-  moisture: { level: StatusLevel; risky: number; checked: number; toVerify: number };
+  moisture: { level: StatusLevel; risky: number; checked: number; toVerify: number; missing: number };
   regulatory: { level: StatusLevel };
   global: { level: Exclude<StatusLevel, 'not-checked'>; because: Array<'target' | 'inputs' | 'moisture'> };
 }
@@ -49,18 +52,21 @@ export function studyStatuses(r: StatusInput): StudyStatuses {
   };
   const checked = [...(r.locations ?? []), ...(r.fields ?? [])].filter((x) => x.mould);
   const risky = checked.filter((x) => !x.mould?.ok).length;
+  const mMissing = r.moistureMissing?.length ?? 0;
   const moisture = {
-    level: (risky ? 'unfavourable' : !checked.length ? 'undetermined' : moistureList.length ? 'reserved' : 'favourable') as StatusLevel,
+    level: (risky ? 'unfavourable' : mMissing || !checked.length ? 'undetermined' : moistureList.length ? 'reserved' : 'favourable') as StatusLevel,
     risky,
     checked: checked.length,
     toVerify: moistureList.length,
+    missing: mMissing,
   };
   const because: StudyStatuses['global']['because'] = [];
   let level: StudyStatuses['global']['level'];
-  if (target.level === 'undetermined' || inputs.level === 'undetermined') {
+  if (target.level === 'undetermined' || inputs.level === 'undetermined' || (mMissing > 0 && !risky)) {
     level = 'undetermined';
     if (target.level === 'undetermined') because.push('target');
     if (inputs.level === 'undetermined') because.push('inputs');
+    if (mMissing > 0 && !risky) because.push('moisture');
   } else if (target.level === 'unfavourable' || moisture.level === 'unfavourable') {
     level = 'unfavourable';
     if (target.level === 'unfavourable') because.push('target');

@@ -39,6 +39,8 @@ import type { Construction } from '../../thermal/core/types';
 import { SheetBlock } from './LayersCard';
 import { RequirementFields } from './RequirementFields';
 import { HallsCard } from './HallsCard';
+import { compareFRsi, fRsiSentence, fmtFRsi, fmtFRsiGap } from '../../thermal/core/fRsiCompare';
+import { MoistureExtras } from './MoistureExtras';
 
 type Tab = 'building' | 'parts' | 'results' | 'report';
 type Set = (f: (s: GenericStudySettings) => GenericStudySettings) => void;
@@ -346,7 +348,8 @@ function ZoneRow({ s, set, levelId, use }: { s: GenericStudySettings; set: Set; 
       </label>
       <label>personnes {numIn(mo.persons, (v) => setM('persons', v), `zone-${levelId}-persons`, 50)}</label>
       <label>air neuf (m³/h/pers.) {numIn(mo.perPerson, (v) => setM('perPerson', v), `zone-${levelId}-air`, 50)}</label>
-      <label>chauffage gaz sans évacuation (kW) {numIn(mo.gasKW, (v) => setM('gasKW', v), `zone-${levelId}-gas`, 50)}</label>
+      <label>chauffage gaz (kW) {numIn(mo.gasKW, (v) => setM('gasKW', v), `zone-${levelId}-gas`, 50)}</label>
+      <MoistureExtras mo={z.moisture} onChange={(m) => setZ({ moisture: m, rh: undefined })} testid={`zone-${levelId}`} />
     </div>
   );
 }
@@ -750,7 +753,10 @@ function ResultsTab({ s, r, lib }: { s: GenericStudySettings; r: GenericStudyRes
                   </td>
                   <td style={{ textAlign: 'right' }}>{n2(j.H, 2)}</td>
                   <td style={{ textAlign: 'right', color: j.mould && !j.mould.ok ? '#b91c1c' : undefined }}>
-                    {n2(j.fRsi, 2)} / {n2(j.mould?.fMin, 2)}
+                    {(() => {
+                      const c = compareFRsi(j.fRsi, j.mould?.fMin);
+                      return c ? <span title={fRsiSentence(c)}>{fmtFRsi(j.fRsi)} / {fmtFRsi(j.mould?.fMin)}{c.ok ? '' : ` (${fmtFRsiGap(c.diff)})`}</span> : fmtFRsi(j.fRsi);
+                    })()}
                   </td>
                   <td>{j.continuity ? (j.continuity.insulation === 'continuous' ? '✔ continu' : '⚠ interrompu') : '—'}</td>
                   <td>
@@ -814,7 +820,7 @@ function ResultsTab({ s, r, lib }: { s: GenericStudySettings; r: GenericStudyRes
         <div className="card-body" style={{ display: 'grid', gap: 8 }}>
           {r.fields.map((f) => (
             <div key={f.construction} style={{ color: f.ok === false ? '#b91c1c' : undefined }}>
-              {f.ok === false ? '⚠' : '✔'} {f.name} : fRsi au droit de l’ossature {n2(f.fRsi, 2)} (minimum {n2(f.fMin, 2)})
+              {f.ok === false ? '⚠' : '✔'} {f.name} : fRsi au droit de l’ossature {(() => { const c = compareFRsi(f.fRsi, f.fMin); return c ? fRsiSentence(c) : fmtFRsi(f.fRsi); })()}
             </div>
           ))}
           {r.vapour.map((v) => (

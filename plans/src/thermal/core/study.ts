@@ -464,6 +464,8 @@ export interface StudyResult {
   energyToVerify?: string[];
   /** lignes « à vérifier » qui ne touchent que l'humidité (condensation, sd, joints, humidité des locaux) */
   moistureToVerify?: string[];
+  /** lot 6 : données manquantes qui ne touchent que l'humidité intérieure */
+  moistureMissing?: string[];
   /** hors périmètre : ce que l'étude n'applique pas (exigence d'une autre affaire…) — à part de « à vérifier » */
   outOfScope?: string[];
   /** ponts ponctuels calculés en 3D (option « points3d ») */
@@ -528,7 +530,7 @@ export interface StudyResult {
   /** mètres de joints à fermer et produits (T14) */
   montage?: MontageRow[];
   /** humidité calculée des box (occupation, ventilation, chauffage) */
-  moisture?: Array<{ id: string; rh: number; G: number; Q: number; alerts: string[] }>;
+  moisture?: Array<{ id: string; rh: number; G: number; Q: number; alerts: string[]; missing?: string[]; notes?: string[] }>;
   /** contrôle des exigences saisies (T17) */
   requirements?: RequirementCheck;
 }
@@ -857,6 +859,8 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
   // lot 1 : une ligne « à vérifier » qui ne touche que l'humidité (Glaser, sd, joints de l'alu, humidité des locaux) ne
   // plafonne pas le verdict énergétique ; une ligne qui ne touche que l'exigence ne plafonne pas l'objectif interne
   const moistureOnly = new Set<string>();
+  // lot 6 : données manquantes de l'humidité seule (eau par douche…) — l'humidité est indéterminée, pas le bilan
+  const moistureMissing: string[] = [];
   const requirementOnly = new Set<string>();
   const verifyMoisture = (t: string) => {
     toVerify.push(t);
@@ -1079,9 +1083,12 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     .filter(([, z]) => z?.moisture && z.rh === undefined && z.heated !== false)
     .map(([id, z]) => {
       const c = zoneConditions(z, settings.climate);
-      return { id, rh: c.rh, G: c.moisture?.G ?? 0, Q: c.moisture?.Q ?? 0, alerts: c.moisture?.alerts ?? [] };
+      return { id, rh: c.rh, G: c.moisture?.G ?? 0, Q: c.moisture?.Q ?? 0, alerts: c.moisture?.alerts ?? [], missing: c.moisture?.missing ?? [], notes: c.moisture?.notes ?? [] };
     });
   for (const m of moisture) {
+    // lot 6 : douches sans eau par douche = manquant ; conduit d'évacuation, moyenne des douches = à vérifier
+    for (const x of m.missing) moistureMissing.push(`${m.id} : ${x}`);
+    for (const x of m.notes) verifyMoisture(`${m.id} : ${x}`);
     let t = '';
     if (m.alerts.includes('gas-heater')) t = `${m.id} : chauffage à combustion sans évacuation — ${num(m.G, 0)} g d'eau par heure dans la box (humidité ${num(m.rh * 100, 0)} %) ; chauffer à l'électricité ou évacuer les fumées`;
     else if (m.alerts.includes('saturated') || m.alerts.includes('no-ventilation')) t = `${m.id} : humidité calculée ${num(m.rh * 100, 0)} % (saturation) — ventilation insuffisante pour l'occupation saisie`;
@@ -1569,6 +1576,7 @@ export function runThermalStudy(env: Envelope, settings: ThermalStudySettings, l
     engine: THERMAL_ENGINE_VERSION,
     energyToVerify: [...new Set(energyVerify)],
     moistureToVerify: [...new Set(toVerify.filter((t) => moistureOnly.has(t)))],
+    ...(moistureMissing.length ? { moistureMissing: [...new Set(moistureMissing)] } : {}),
     ...(outOfScope.length ? { outOfScope } : {}),
     doorNeeded,
     doorRecommended,

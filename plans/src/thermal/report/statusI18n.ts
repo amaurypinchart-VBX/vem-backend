@@ -33,13 +33,14 @@ export const STATUS_LABELS: Record<Lang, StatusTexts> = {
         .filter(Boolean)
         .join(' ; '),
     moisture: (s) =>
-      s.risky
+      (s.missing ? `humidité intérieure non déterminable (${pl(s.missing, 'donnée manquante', 'données manquantes')}) ; ` : '') +
+      (s.risky
         ? `${pl(s.risky, 'endroit', 'endroits')} sous le minimum de facteur de température (sur ${s.checked} contrôlés)`
         : !s.checked
           ? 'aucun contrôle de facteur de température possible'
           : s.toVerify
             ? `au-dessus du minimum aux ${s.checked} endroits contrôlés ; ${pl(s.toVerify, 'point', 'points')} de condensation / vapeur à vérifier`
-            : `au-dessus du minimum aux ${s.checked} endroits contrôlés, aux hypothèses de l’étude (pas une preuve d’absence de risque)`,
+            : `au-dessus du minimum aux ${s.checked} endroits contrôlés, aux hypothèses de l’étude (pas une preuve d’absence de risque)`),
     regulatory: 'non vérifiée par cette étude : juridiction, procédure et justificatif sont à établir par le bureau d’études (besoin de chauffage non calculé)',
     global: (s) =>
       ({
@@ -63,13 +64,14 @@ export const STATUS_LABELS: Record<Lang, StatusTexts> = {
     inputs: (s) =>
       [s.missing ? `${pl(s.missing, 'missing value')}` : '', s.toVerify ? `${pl(s.toVerify, 'value')} to be verified for the balance` : '', !s.missing && !s.toVerify ? 'balance values verified on their source' : '', s.outOfScope ? `${pl(s.outOfScope, 'item')} out of scope (separate)` : ''].filter(Boolean).join('; '),
     moisture: (s) =>
-      s.risky
+      (s.missing ? `indoor humidity not determinable (${pl(s.missing, 'missing value')}); ` : '') +
+      (s.risky
         ? `${pl(s.risky, 'location')} below the minimum temperature factor (of ${s.checked} checked)`
         : !s.checked
           ? 'no temperature-factor check possible'
           : s.toVerify
             ? `above the minimum at the ${s.checked} locations checked; ${pl(s.toVerify, 'condensation / vapour item')} to be verified`
-            : `above the minimum at the ${s.checked} locations checked, under the study assumptions (not a proof that there is no risk)`,
+            : `above the minimum at the ${s.checked} locations checked, under the study assumptions (not a proof that there is no risk)`),
     regulatory: 'not checked by this study: jurisdiction, procedure and proof are to be established by the engineering office (heating demand not calculated)',
     global: (s) =>
       ({
@@ -95,13 +97,14 @@ export const STATUS_LABELS: Record<Lang, StatusTexts> = {
         .filter(Boolean)
         .join('; '),
     moisture: (s) =>
-      s.risky
+      (s.missing ? `Raumluftfeuchte nicht bestimmbar (${s.missing} fehlende ${s.missing > 1 ? 'Daten' : 'Angabe'}); ` : '') +
+      (s.risky
         ? `${s.risky} ${s.risky > 1 ? 'Stellen' : 'Stelle'} unter dem minimalen Temperaturfaktor (von ${s.checked} geprüften)`
         : !s.checked
           ? 'keine Prüfung des Temperaturfaktors möglich'
           : s.toVerify
             ? `über dem Minimum an den ${s.checked} geprüften Stellen; ${s.toVerify} ${s.toVerify > 1 ? 'Punkte' : 'Punkt'} zu Kondensation / Dampf zu prüfen`
-            : `über dem Minimum an den ${s.checked} geprüften Stellen, unter den Annahmen der Studie (kein Nachweis, dass kein Risiko besteht)`,
+            : `über dem Minimum an den ${s.checked} geprüften Stellen, unter den Annahmen der Studie (kein Nachweis, dass kein Risiko besteht)`),
     regulatory: 'durch diese Studie nicht geprüft: Rechtsgebiet, Verfahren und Nachweis sind vom Fachplaner zu erstellen (Heizwärmebedarf nicht berechnet)',
     global: (s) =>
       ({

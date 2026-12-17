@@ -801,7 +801,7 @@ function DetailResults({ r, draft, dew, condensation, elapsed }: { r: DetailResu
           <div className="l">L2D (W/mK)</div>
         </div>
         <div className={`stat ${condensation ? 'bad' : ''}`} data-testid="detail-frsi">
-          <div className="v">{r.fRsi !== undefined ? fmtNumber(r.fRsi, 2) : '—'}</div>
+          <div className="v">{r.fRsi !== undefined ? fmtNumber(r.fRsi, 3) : '—'}</div>
           <div className="l">
             fRsi (Rsi 0,25) · θsi min {r.thetaSiMin !== undefined ? fmtNumber(r.thetaSiMin, 1) : '—'} °C
             {dew !== undefined && ` · rosée ${fmtNumber(dew, 1)} °C à ${Math.round((theta.rh ?? 0) * 100)} %`}
@@ -821,7 +821,7 @@ function DetailResults({ r, draft, dew, condensation, elapsed }: { r: DetailResu
       <div className="hint" style={{ marginTop: 4 }}>
         {r.cells.toLocaleString('fr-FR')} cellules · {r.iterations} itérations · bilan {fmtNumber(r.balance * 100, 6)} % · {fmtNumber(elapsed / 1000, 1)} s
         {r.cavities.length > 0 && ` · ${r.cavities.length} cavité(s) fermée(s) : λ éq. ${r.cavities.map((c) => fmtNumber(c.lambda, 3)).join(', ')} (EN ISO 6946 annexe D)`}
-        {r.fRsiCalc !== undefined && ` · fRsi au Rsi du calcul ${fmtNumber(r.fRsiCalc, 2)}`}
+        {r.fRsiCalc !== undefined && ` · fRsi au Rsi du calcul ${fmtNumber(r.fRsiCalc, 3)}`}
       </div>
       <Records records={r.records} />
     </div>
