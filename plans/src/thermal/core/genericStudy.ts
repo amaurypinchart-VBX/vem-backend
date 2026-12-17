@@ -95,6 +95,8 @@ export interface GenericSurfaceResult {
   /** contre un bâtiment chauffé : hors surface de référence (lot 2) */
   party?: boolean;
   bSource?: string;
+  /** lot 5 : surface d'un hall */
+  hall?: string;
 }
 
 export interface GenericJunctionResult {
@@ -114,7 +116,9 @@ export interface GenericJunctionResult {
   override?: { psi: number; source: string };
   missing: string[];
   /** paramètres du détail (pour le redessiner) */
-  detail: { opening?: string; column?: number };
+  detail: { opening?: string; column?: number; hall?: string };
+  /** lot 5 : jonction d'un hall */
+  hall?: string;
 }
 
 export interface GenericOpeningResult {
@@ -165,6 +169,8 @@ export interface GenericStudyResult {
   toVerify: string[];
   records: CalcRecord[];
   postes: Array<{ key: string; label: string; H: number; share?: number }>;
+  /** lot 5 : halls (identité, géométrie, U du plancher) */
+  halls: Array<{ id: string; name: string; floorU?: number; floorArea: number; perimeter: number; volume: number; slopeWidth: number }>;
 }
 
 export type GenericDetailCache = Map<string, DetailResult>;
@@ -192,9 +198,12 @@ export function junctionInput(s: GenericStudySettings, lib: ThermalLibrary, env:
   const options: Parameters<typeof genericJunction>[1]['options'] = { wallHeight: Math.min(1000, lvl?.height ?? 3000) };
   const notes: string[] = [];
   if (j.kind === 'wall-floor-ground') {
-    const Bp = env.ground.perimeter > 0 ? env.ground.area / (0.5 * env.ground.perimeter) : 8;
+    // lot 5 : un hall a son propre plancher (aire, périmètre, λ du sol)
+    const hall = j.hall ? env.halls.find((h) => h.id === j.hall) : undefined;
+    const g = hall ? { area: hall.geometry.floorArea, perimeter: hall.geometry.perimeter } : env.ground;
+    const Bp = g.perimeter > 0 ? g.area / (0.5 * g.perimeter) : 8;
     options.floorWidth = Math.min(4000, (Bp * 1000) / 2);
-    if (floorUg !== undefined) options.ground = { lambda: b.floor.lambdaGround, Ug: floorUg };
+    if (floorUg !== undefined) options.ground = { lambda: hall ? hall.params.floor.lambdaGround : b.floor.lambdaGround, Ug: floorUg };
   }
   if (j.kind === 'wall-intermediate') options.slab = b.intermediate?.slab ?? 'inside';
   if (j.opening) {
@@ -219,8 +228,13 @@ export function junctionInput(s: GenericStudySettings, lib: ThermalLibrary, env:
 function groupKey(s: GenericStudySettings, j: GenericJunction): string {
   const o = j.opening ? s.building.openings.find((x) => x.id === j.opening) : undefined;
   const op = o ? [o.kind, o.Uw, o.Ug, o.Uf, o.frame, o.position].join('/') : '';
-  return [j.kind, j.wall, j.other ?? '', op, j.column ?? ''].join('|');
+  const k = [j.kind, j.wall, j.other ?? '', op, j.column ?? ''].join('|');
+  // lot 5 : pied de mur d'un hall = son propre plancher (calcul 2D à part)
+  return j.hall && j.kind.startsWith('wall-floor') ? `${k}|${j.hall}` : k;
 }
+
+/** Jonctions sans coupe 2D (lot 5) : ψ d'un catalogue, sinon manquant. */
+const NO_2D: ReadonlySet<GenericJunctionKind> = new Set<GenericJunctionKind>(['ridge', 'roof-light']);
 
 export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, opts: { cache?: GenericDetailCache; fast?: boolean } = {}): GenericStudyResult {
   // lot 4 : compositions faites dans l'étude (murs, toitures, planchers du composeur commun)
@@ -256,51 +270,79 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
     U[key] = r.Uc ?? r.U;
     return U[key];
   };
-  const wallKeys = [...new Set([b.walls.construction, ...Object.values(b.walls.byEdge ?? {})])];
+  // lot 5 : un projet fait seulement de halls n'a pas de niveau — les parois des niveaux ne sont alors pas demandées
+  const hasLevels = b.levels.length > 0;
+  const wallKeys = hasLevels ? [...new Set([b.walls.construction, ...Object.values(b.walls.byEdge ?? {})])] : [];
   for (const k of wallKeys) uOf(k, 'Murs');
-  const Uroof = uOf(b.roof.construction, 'Toiture');
-  const UfloorC = uOf(b.floor.construction, 'Plancher');
+  const Uroof = hasLevels ? uOf(b.roof.construction, 'Toiture') : undefined;
+  const UfloorC = hasLevels ? uOf(b.floor.construction, 'Plancher') : undefined;
 
   // ─── plancher bas (EN ISO 13370) ───
+  // lot 5 : même calcul pour le plancher des niveaux et pour celui de chaque hall (préfixe = nom du hall)
+  const floorCalc = (floor: GenericBuilding['floor'], g: { area: number; perimeter: number }, wallKey: string, prefix: string) => {
+    let fU: number | undefined;
+    let fUg: number | undefined;
+    let fB = 1;
+    const UfC = uOf(floor.construction, `${prefix}Plancher`);
+    const fC = cons(floor.construction);
+    if (UfC !== undefined && fC) {
+      const r0 = computeConstruction(fC, lib);
+      const Rf = Math.max(0, 1 / UfC - r0.rsi - r0.rse);
+      const wallT = (cons(wallKey)?.layers.reduce((a, l) => a + l.thickness, 0) ?? 300) / 1000;
+      // lot 4 : sol (EN ISO 13370) — λ du sol demandé, jamais supposé ; changer de cas redemande les données
+      const lambdaMissing = (floor.kind === 'ground' || floor.kind === 'crawl') && !(floor.lambdaGround !== undefined && floor.lambdaGround > 0);
+      if (lambdaMissing) missing.push(`${prefix}plancher ${floor.kind === 'ground' ? 'sur terre-plein' : 'sur vide sanitaire'} : λ du sol à saisir (EN ISO 13370, selon la nature du sol du site)`);
+      if (floor.kind === 'ground' && !lambdaMissing) {
+        const sl = slabOnGround({ area: g.area, perimeter: g.perimeter, wallThickness: wallT, Rf, lambdaGround: floor.lambdaGround });
+        fU = sl.U;
+        fUg = sl.U;
+        records.push(prefix ? { ...sl.record, title: `${prefix}${sl.record.title}` } : sl.record);
+        toVerify.push(`${prefix}plancher sur terre-plein : EN ISO 13370 (formules saisies sans relecture du texte), λ du sol ` + num(floor.lambdaGround as number, 1) + ' W/mK' + (floor.lambdaGroundSource ? ` (${floor.lambdaGroundSource})` : ' (source à noter)'));
+      } else if (floor.kind === 'crawl' && !lambdaMissing) {
+        if (!floor.h || floor.eps === undefined) {
+          missing.push(`${prefix}vide sanitaire : hauteur du plancher au-dessus du sol et ouvertures de ventilation à saisir`);
+        } else {
+          const sp = suspendedFloor({ area: g.area, perimeter: g.perimeter, wallThickness: wallT, Rf, h: floor.h / 1000, Uw: floor.skirtUw ?? 1 / (RS.si.horizontal + RS.se), eps: floor.eps, lambdaGround: floor.lambdaGround });
+          fU = sp.U;
+          records.push(...(prefix ? sp.records.map((x) => ({ ...x, title: `${prefix}${x.title}` })) : sp.records));
+          toVerify.push(`${prefix}plancher sur vide sanitaire : EN ISO 13370 § 9.3 (formules saisies sans relecture du texte)`);
+        }
+      } else if (floor.kind === 'outside') {
+        const o = outsideFloor({ Rf });
+        fU = UfC;
+        records.push(prefix ? { ...o.record, title: `${prefix}${o.record.title}` } : o.record);
+      } else if (floor.kind === 'unheated') {
+        fU = UfC;
+        if (floor.b === undefined || !(floor.b >= 0 && floor.b <= 1)) missing.push(`${prefix}plancher sur local non chauffé : facteur b à saisir (EN ISO 13789 § 6.5) — jamais supposé`);
+        else {
+          fB = floor.b;
+          toVerify.push(`${prefix}plancher sur local non chauffé : b ${num(floor.b, 2)}${floor.bSource ? ` (${floor.bSource})` : ' (source à noter)'}`);
+        }
+      }
+    }
+    return { U: fU, Ug: fUg, b: fB, UC: UfC };
+  };
   let floorU: number | undefined;
   let floorUg: number | undefined;
   let floorB = 1;
-  const floorC = cons(b.floor.construction);
-  if (UfloorC !== undefined && floorC) {
-    const r0 = computeConstruction(floorC, lib);
-    const Rf = Math.max(0, 1 / UfloorC - r0.rsi - r0.rse);
-    const wallT = (cons(b.walls.construction)?.layers.reduce((a, l) => a + l.thickness, 0) ?? 300) / 1000;
-    const g = env.ground;
-    // lot 4 : sol (EN ISO 13370) — λ du sol demandé, jamais supposé ; changer de cas redemande les données
-    const lambdaMissing = (b.floor.kind === 'ground' || b.floor.kind === 'crawl') && !(b.floor.lambdaGround !== undefined && b.floor.lambdaGround > 0);
-    if (lambdaMissing) missing.push(`plancher ${b.floor.kind === 'ground' ? 'sur terre-plein' : 'sur vide sanitaire'} : λ du sol à saisir (EN ISO 13370, selon la nature du sol du site)`);
-    if (b.floor.kind === 'ground' && !lambdaMissing) {
-      const sl = slabOnGround({ area: g.area, perimeter: g.perimeter, wallThickness: wallT, Rf, lambdaGround: b.floor.lambdaGround });
-      floorU = sl.U;
-      floorUg = sl.U;
-      records.push(sl.record);
-      toVerify.push('plancher sur terre-plein : EN ISO 13370 (formules saisies sans relecture du texte), λ du sol ' + num(b.floor.lambdaGround as number, 1) + ' W/mK' + (b.floor.lambdaGroundSource ? ` (${b.floor.lambdaGroundSource})` : ' (source à noter)'));
-    } else if (b.floor.kind === 'crawl' && !lambdaMissing) {
-      if (!b.floor.h || b.floor.eps === undefined) {
-        missing.push('vide sanitaire : hauteur du plancher au-dessus du sol et ouvertures de ventilation à saisir');
-      } else {
-        const sp = suspendedFloor({ area: g.area, perimeter: g.perimeter, wallThickness: wallT, Rf, h: b.floor.h / 1000, Uw: b.floor.skirtUw ?? 1 / (RS.si.horizontal + RS.se), eps: b.floor.eps, lambdaGround: b.floor.lambdaGround });
-        floorU = sp.U;
-        records.push(...sp.records);
-        toVerify.push('plancher sur vide sanitaire : EN ISO 13370 § 9.3 (formules saisies sans relecture du texte)');
-      }
-    } else if (b.floor.kind === 'outside') {
-      const o = outsideFloor({ Rf });
-      floorU = UfloorC;
-      records.push(o.record);
-    } else if (b.floor.kind === 'unheated') {
-      floorU = UfloorC;
-      if (b.floor.b === undefined || !(b.floor.b >= 0 && b.floor.b <= 1)) missing.push('plancher sur local non chauffé : facteur b à saisir (EN ISO 13789 § 6.5) — jamais supposé');
-      else {
-        floorB = b.floor.b;
-        toVerify.push(`plancher sur local non chauffé : b ${num(b.floor.b, 2)}${b.floor.bSource ? ` (${b.floor.bSource})` : ' (source à noter)'}`);
-      }
-    }
+  if (hasLevels) {
+    const f = floorCalc(b.floor, env.ground, b.walls.construction, '');
+    floorU = f.U;
+    floorUg = f.Ug;
+    floorB = f.b;
+  }
+  // ─── halls (lot 5) : parois, plancher de chaque hall (son aire et son périmètre) ───
+  const hallCalc = new Map<string, { U?: number; Ug?: number; b: number; UC?: number; name: string; theta: number }>();
+  for (const h of env.halls) {
+    const p = h.params;
+    const prefix = `${p.name || p.id} — `;
+    uOf(p.walls.long, `${prefix}Murs longs`);
+    if (p.walls.gable) uOf(p.walls.gable, `${prefix}Pignons`);
+    uOf(p.roofConstruction, `${prefix}Toiture`);
+    for (const sl of p.slopes) if (sl?.construction) uOf(sl.construction, `${prefix}Pan`);
+    const f = floorCalc(p.floor, { area: h.geometry.floorArea, perimeter: h.geometry.perimeter }, p.walls.long, prefix);
+    const z = s.zones[p.id] ?? { use: p.use ?? 'sport', heated: true };
+    hallCalc.set(p.id, { ...f, name: p.name || p.id, theta: zoneConditions(z, climate).theta });
   }
 
   // ─── baies (EN ISO 10077-1) ───
@@ -325,24 +367,51 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
     const L = b.levels[level];
     return zoneConditions(s.zones[L?.id ?? ''] ?? { use: L?.use ?? 'bureau', heated: true }, climate).theta;
   };
+  const thetaOf = (sf: { level: number; hall?: string }) => (sf.hall ? (hallCalc.get(sf.hall)?.theta ?? thetaOfLevel(-1)) : thetaOfLevel(sf.level));
   const adjOf = (edge?: string) => (edge ? b.walls.adjacent?.[edge] : undefined);
   const wallB = new Map<string, ReturnType<typeof adjacentB>>();
-  for (const sf of env.surfaces) if (sf.element === 'wall' && sf.edge) wallB.set(sf.edge, adjacentB(adjOf(sf.edge), thetaOfLevel(sf.level), climate.thetaE));
+  for (const sf of env.surfaces) if (sf.element === 'wall' && sf.edge) wallB.set(sf.edge, adjacentB(adjOf(sf.edge), thetaOf(sf), climate.thetaE));
   const bMissing = [...wallB.entries()].filter(([, x]) => x.missing).map(([e]) => e);
   if (bMissing.length) missing.push(`côtés contre un local non chauffé sans facteur b : ${bMissing.join(', ')}`);
   for (const [e, x] of wallB) if (x.verify) toVerify.push(`côté ${e} : ${x.verify}`);
   const surfaces: GenericSurfaceResult[] = [];
   const byKey = new Map<string, GenericSurfaceResult>();
+  const hallStrips: GenericSurfaceResult[] = [];
   for (const sf of env.surfaces) {
+    if (sf.strip) {
+      // lot 5 : bande translucide d'un pan de hall — U de la fiche du produit, sinon manquant
+      const st = (env.halls.find((h) => h.id === sf.hall)?.params.slopes ?? []).flatMap((x) => x?.strips ?? []).find((x) => sf.id.endsWith(`:${x.id}`));
+      const Ust = st?.U !== undefined && st.U > 0 ? st.U : undefined;
+      if (Ust === undefined) missing.push(`${sf.label ?? sf.id} : U de la bande translucide à saisir (fiche du produit)`);
+      else toVerify.push(`${sf.label ?? sf.id} : U ${num(Ust, 2)} W/m²K saisi${st?.source ? ` (${st.source})` : ' (source à noter)'}`);
+      hallStrips.push({ key: `strip:${sf.id}`, element: 'window', label: sf.label ?? sf.id, area: sf.area, U: Ust, b: 1, H: Ust !== undefined ? Ust * sf.area : undefined, hall: sf.hall });
+      continue;
+    }
     if (sf.element === 'window' || sf.element === 'door') continue;
     const wb = sf.element === 'wall' && sf.edge ? wallB.get(sf.edge) : undefined;
-    const key = `${sf.element}:${sf.construction ?? ''}:${sf.below ?? ''}${wb && (wb.b !== 1 || wb.party) ? `:b${Math.round(wb.b * 1e6) / 1e6}${wb.party ? ':mitoyen' : ''}` : ''}`;
+    const hc = sf.hall ? hallCalc.get(sf.hall) : undefined;
+    // lot 5 : les surfaces d'un hall sont regroupées à part (identités hall et niveaux distinctes)
+    const key = `${sf.hall ? `${sf.hall}:` : ''}${sf.element}:${sf.construction ?? ''}:${sf.below ?? ''}${wb && (wb.b !== 1 || wb.party) ? `:b${Math.round(wb.b * 1e6) / 1e6}${wb.party ? ':mitoyen' : ''}` : ''}`;
     let cur = byKey.get(key);
     if (!cur) {
       const c = cons(sf.construction);
-      const Uv = sf.element === 'floor' ? (sf.below && sf.below !== b.floor.kind ? UfloorC : floorU) : sf.element === 'roof' ? (sf.construction === b.roof.construction ? Uroof : U[sf.construction ?? '']) : U[sf.construction ?? ''];
-      const bb = sf.element === 'floor' && sf.below === 'unheated' ? floorB : (wb?.b ?? 1);
-      cur = { key, element: sf.element, label: c?.name ?? sf.element, construction: sf.construction, area: 0, U: Uv, b: bb, from: sf.element === 'floor' ? b.floor.kind : undefined, ...(wb?.party ? { party: true } : {}), ...(wb?.source ? { bSource: wb.source } : {}) };
+      const Uv = hc
+        ? sf.element === 'floor'
+          ? hc.U
+          : U[sf.construction ?? '']
+        : sf.element === 'floor'
+          ? sf.below && sf.below !== b.floor.kind
+            ? UfloorC
+            : floorU
+          : sf.element === 'roof'
+            ? sf.construction === b.roof.construction
+              ? Uroof
+              : U[sf.construction ?? '']
+            : U[sf.construction ?? ''];
+      const bb = sf.element === 'floor' && sf.below === 'unheated' ? (hc ? hc.b : floorB) : (wb?.b ?? 1);
+      const label = hc ? `${hc.name} — ${c?.name ?? sf.element}` : (c?.name ?? sf.element);
+      const fromKind = sf.element === 'floor' ? (hc ? env.halls.find((h) => h.id === sf.hall)?.params.floor.kind : b.floor.kind) : undefined;
+      cur = { key, element: sf.element, label, construction: sf.construction, area: 0, U: Uv, b: bb, from: fromKind, ...(wb?.party ? { party: true } : {}), ...(wb?.source ? { bSource: wb.source } : {}), ...(sf.hall ? { hall: sf.hall } : {}) };
       byKey.set(key, cur);
       surfaces.push(cur);
     }
@@ -359,18 +428,19 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
       const adjacent: Adjacent = sf.element === 'floor' ? (sf.below === 'ground' ? 'sol' : sf.below === 'crawl' ? 'vide-sanitaire' : sf.below === 'unheated' ? 'local-non-chauffe' : 'exterieur') : adj?.kind ?? 'exterieur';
       const state: OpeningsState = sf.element !== 'wall' ? 'model' : withOpenings.has(sf.edge ?? '') ? 'entered' : confirmedZero.has(sf.edge ?? '') ? 'confirmed-zero' : 'not-entered';
       const gross = sf.gross ?? sf.area;
-      const bb = sf.element === 'floor' && sf.below === 'unheated' ? floorB : (wb?.b ?? 1);
+      const hc = sf.hall ? hallCalc.get(sf.hall) : undefined;
+      const bb = sf.element === 'floor' && sf.below === 'unheated' ? (hc ? hc.b : floorB) : (wb?.b ?? 1);
       return {
         id: sf.id,
         level: sf.level,
         element: sf.element as FaceRow['element'],
-        label: sf.edge ?? b.levels[sf.level]?.name ?? sf.id,
+        label: sf.label ?? sf.edge ?? b.levels[sf.level]?.name ?? sf.id,
         gross,
         openings: sf.openingsArea ?? 0,
         net: sf.area,
         adjacent,
         b: bb,
-        ...(wb?.source ? { bSource: wb.source } : sf.element === 'floor' && sf.below === 'unheated' ? { bSource: b.floor.b === undefined ? 'b 0,5 supposé (à saisir)' : 'b saisi' } : {}),
+        ...(wb?.source ? { bSource: wb.source } : sf.element === 'floor' && sf.below === 'unheated' ? { bSource: (hc ? env.halls.find((h) => h.id === sf.hall)?.params.floor.b : b.floor.b) === undefined ? 'b à saisir' : 'b saisi' } : {}),
         party: !!wb?.party,
         source: wb?.missing || state === 'not-entered' ? 'a-qualifier' : 'saisie',
         openingsState: state,
@@ -380,6 +450,7 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
   const toQualify = faces.filter((f) => f.element === 'wall' && f.openingsState === 'not-entered' && !f.party).map((f) => f.label);
   if (toQualify.length) toVerify.push(`côtés sans baie renseignée (à qualifier) : ${toQualify.join(', ')} — saisir les baies ou confirmer « aucune baie »`);
   for (const sf of surfaces) sf.H = sf.U !== undefined ? sf.U * sf.area * sf.b : undefined;
+  surfaces.push(...hallStrips);
   for (const o of openings)
     surfaces.push({ key: `${o.kind}:${o.id}`, element: o.kind, label: `${o.kind === 'window' ? 'Fenêtre' : 'Porte'} ${o.id} (${o.count} × ${num(o.w / 1000, 2)} × ${num(o.h / 1000, 2)} m)`, area: o.area, U: o.U, b: 1, H: o.U !== undefined ? o.U * o.area : undefined });
 
@@ -391,7 +462,13 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
     const zz = z.moisture && !z.moisture.volume && info ? { ...z, moisture: { ...z.moisture, volume: info.area * (info.height / 1000) } } : z;
     return { id: L?.id ?? '', ...zoneConditions(zz, climate) };
   };
-  const rooms = b.levels.map((_, i) => zoneOf(i));
+  const hallRoom = (h: GenericEnvelope['halls'][number]) => {
+    const z = s.zones[h.id] ?? { use: h.params.use ?? 'sport', heated: true };
+    const zz = z.moisture && !z.moisture.volume ? { ...z, moisture: { ...z.moisture, volume: h.geometry.volume } } : z;
+    return { id: h.id, ...zoneConditions(zz, climate) };
+  };
+  const rooms = [...b.levels.map((_, i) => zoneOf(i)), ...env.halls.map(hallRoom)];
+  if (!rooms.length) rooms.push({ id: '', ...zoneConditions({ use: 'bureau', heated: true }, climate) });
   const worst = rooms
     .map((z) => ({ z, f: fRsiMin(z.theta, z.rh, climate.thetaE, climate.thetaEMould ?? climate.thetaE) }))
     .reduce((a, x) => (Math.max(x.f.fMould, x.f.fDew) > Math.max(a.f.fMould, a.f.fDew) ? x : a));
@@ -409,17 +486,34 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
   const junctions: GenericJunctionResult[] = [];
   for (const [key, { j, length }] of groups) {
     const isDoor = !!j.opening && b.openings.find((o) => o.id === j.opening)?.kind === 'door';
-    const label = isDoor ? GENERIC_JUNCTION_LABEL[j.kind].replace('Fenêtre', 'Porte') : GENERIC_JUNCTION_LABEL[j.kind];
+    const label0 = isDoor ? GENERIC_JUNCTION_LABEL[j.kind].replace('Fenêtre', 'Porte') : GENERIC_JUNCTION_LABEL[j.kind];
     const ov = s.psiOverrides?.[j.kind];
-    const base: GenericJunctionResult = { key, kind: j.kind, label, wall: j.wall, other: j.other, length, raccords: [], missing: [], detail: { opening: j.opening, column: j.column } };
-    const inp = junctionInput(s, lib, env, j, floorUg);
+    const hc = j.hall ? hallCalc.get(j.hall) : undefined;
+    const label = hc ? `${hc.name} — ${label0}` : label0;
+    const base: GenericJunctionResult = { key, kind: j.kind, label, wall: j.wall, other: j.other, length, raccords: [], missing: [], detail: { opening: j.opening, column: j.column, ...(j.hall ? { hall: j.hall } : {}) }, ...(j.hall ? { hall: j.hall } : {}) };
+    const jUg = hc ? hc.Ug : floorUg;
+    if (NO_2D.has(j.kind)) {
+      // faîtage, bord de bande translucide : pas de coupe 2D dans l'outil — ψ d'un catalogue, sinon manquant
+      if (ov) {
+        base.override = ov;
+        base.psi = ov.psi;
+        toVerify.push(`${label} : ψ ${num(ov.psi, 3)} W/mK saisi (${ov.source})`);
+      } else {
+        base.missing.push('ψ à saisir depuis un catalogue (pas de coupe 2D de cette jonction dans l’outil)');
+        missing.push(`${label} : ψ à saisir depuis un catalogue (pas de coupe 2D de cette jonction dans l’outil)`);
+      }
+      base.H = base.psi !== undefined ? base.psi * length : undefined;
+      junctions.push(base);
+      continue;
+    }
+    const inp = junctionInput(s, lib, env, j, jUg);
     if (!inp.wall) {
       base.missing.push(`paroi type « ${j.wall} » absente`);
       missing.push(`${label} : paroi type « ${j.wall} » absente`);
       junctions.push(base);
       continue;
     }
-    if (j.kind === 'wall-floor-ground' && floorUg === undefined) base.missing.push('U du plancher sur terre-plein non calculé');
+    if (j.kind === 'wall-floor-ground' && jUg === undefined) base.missing.push('U du plancher sur terre-plein non calculé');
     if (j.opening && !inp.options?.window) base.missing.push('baie : Uw ou Ug / Uf à saisir pour dessiner le dormant');
     let gj: ReturnType<typeof genericJunction> | undefined;
     if (!base.missing.length) {
@@ -500,11 +594,29 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
     : undefined;
 
   // ─── condensation (Glaser) et fiche des couches (T14) ───
-  const elements: Array<{ element: 'wall' | 'roof' | 'floor'; key: string }> = [
+  const elements0: Array<{ element: 'wall' | 'roof' | 'floor'; key: string; floorBelow?: GenericBuilding['floor']['kind'] }> = [
     ...wallKeys.map((k) => ({ element: 'wall' as const, key: k })),
-    { element: 'roof', key: b.roof.construction },
-    ...(b.floor.kind !== 'ground' ? [{ element: 'floor' as const, key: b.floor.construction }] : []),
+    ...(hasLevels ? [{ element: 'roof' as const, key: b.roof.construction }] : []),
+    ...(hasLevels && b.floor.kind !== 'ground' ? [{ element: 'floor' as const, key: b.floor.construction, floorBelow: b.floor.kind }] : []),
+    // lot 5 : parois des halls
+    ...env.halls.flatMap((h) => {
+      const p = h.params;
+      return [
+        { element: 'wall' as const, key: p.walls.long },
+        ...(p.walls.gable ? [{ element: 'wall' as const, key: p.walls.gable }] : []),
+        { element: 'roof' as const, key: p.roofConstruction },
+        ...p.slopes.filter((x) => x?.construction).map((x) => ({ element: 'roof' as const, key: x.construction as string })),
+        ...(p.floor.kind !== 'ground' ? [{ element: 'floor' as const, key: p.floor.construction, floorBelow: p.floor.kind }] : []),
+      ];
+    }),
   ];
+  const seenEl = new Set<string>();
+  const elements = elements0.filter((e) => {
+    const k = `${e.element}|${e.key}`;
+    if (seenEl.has(k)) return false;
+    seenEl.add(k);
+    return true;
+  });
   const vEls = elements
     .map((e) => {
       const c = cons(e.key);
@@ -525,7 +637,7 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
           lib,
           months: monthsOk ? climate.months!.map((m) => ({ thetaI: v.room.theta, phiI: v.room.rh, thetaE: m.theta, phiE: m.rh })) : undefined,
           ventedCladding: !!cons(elements.find((e) => cons(e.key)?.name === v.name)?.key)?.layers.some((l) => (l.role === 'air' && l.air === 'ventilated') || l.role === 'cladding'),
-          floorBelow: v.element === 'floor' ? (b.floor.kind === 'unheated' ? 'unheated' : b.floor.kind) : undefined,
+          floorBelow: v.element === 'floor' ? (elements.find((e) => e.element === 'floor' && cons(e.key)?.name === v.name)?.floorBelow ?? b.floor.kind) : undefined,
         }),
       );
 
@@ -575,6 +687,7 @@ export function runGenericStudy(s: GenericStudySettings, lib0: ThermalLibrary, o
     sheets,
     fields,
     raccords: [...rmap.values()],
+    halls: env.halls.map((h) => ({ id: h.id, name: h.name, ...(hallCalc.get(h.id)?.U !== undefined ? { floorU: hallCalc.get(h.id)?.U } : {}), floorArea: h.geometry.floorArea, perimeter: h.geometry.perimeter, volume: h.geometry.volume, slopeWidth: h.geometry.slopeWidth })),
     missing: [...new Set(missing)],
     toVerify: [...new Set(toVerify)],
     records,
@@ -588,7 +701,10 @@ export function genericJunctionDetail(s: GenericStudySettings, lib: ThermalLibra
   if (!jr) return null;
   const j = r.env.junctions.find((x) => groupKey(s, x) === key);
   if (!j) return null;
-  const floorUg = s.building.floor.kind === 'ground' ? r.floorU : undefined;
+  const hall = j.hall ? r.halls?.find((h) => h.id === j.hall) : undefined;
+  const hallP = j.hall ? s.building.halls?.find((h) => h.id === j.hall) : undefined;
+  const floorUg = hall ? (hallP?.floor.kind === 'ground' ? hall.floorU : undefined) : s.building.floor.kind === 'ground' ? r.floorU : undefined;
+  if ((NO_2D as Set<string>).has(j.kind)) return null;
   const inp = junctionInput(s, lib, r.env, j, floorUg);
   if (!inp.wall) return null;
   const gj = genericJunction(j.kind, { wall: inp.wall, other: inp.other, lib, options: inp.options });

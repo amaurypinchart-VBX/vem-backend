@@ -18,6 +18,8 @@ import { Clipper, FillRule, Paths64 } from 'clipper2-js';
 import type { UseKey } from './zones';
 import type { GenericAdjacent, OpeningIssue } from './faceRegister';
 import { checkOpenings } from './faceRegister';
+import type { HallGeometry, HallParams } from './hall';
+import { hallGeometry } from './hall';
 
 export type P2 = [number, number];
 
@@ -32,7 +34,10 @@ export type GenericJunctionKind =
   | 'window-sill'
   | 'window-head'
   | 'window-jamb'
-  | 'column-in-wall';
+  | 'column-in-wall'
+  // lot 5 : hall / tente (pas de coupe 2D : ψ d'un catalogue, sinon manquant)
+  | 'ridge'
+  | 'roof-light';
 
 export type GenericFloorKind = 'ground' | 'crawl' | 'outside' | 'unheated';
 export type GenericElement = 'wall' | 'roof' | 'floor' | 'window' | 'door';
@@ -116,6 +121,9 @@ export interface GenericBuilding {
   intermediate?: { construction?: string; slab?: 'through' | 'inside' };
   openings: GenericOpening[];
   columns?: GenericColumn[];
+  /** lot 5 : halls / tentes Spantech paramétriques, à côté des niveaux (projet mixte) ; leurs baies ont pour côté
+   *  l'identifiant de la face (`H1:pignon-A`, `H1:long-A`…) */
+  halls?: HallParams[];
 }
 
 export interface GenericEdge {
@@ -153,6 +161,10 @@ export interface GenericSurface {
   opening?: string;
   /** planchers : ce qu'il y a dessous */
   below?: GenericFloorKind;
+  /** lot 5 : surface d'un hall (identifiant du hall) et son libellé ; bande translucide d'un pan */
+  hall?: string;
+  label?: string;
+  strip?: string;
 }
 
 export interface GenericJunction {
@@ -172,6 +184,8 @@ export interface GenericJunction {
   /** poteaux : rang dans `columns` et nombre */
   column?: number;
   count?: number;
+  /** lot 5 : jonction d'un hall */
+  hall?: string;
 }
 
 export interface GenericLevelInfo {
@@ -200,6 +214,8 @@ export interface GenericEnvelope {
   warnings: string[];
   /** lot 2 : baies refusées (hors du mur, chevauchement, surface dépassée) — ni soustraites ni comptées */
   refused: OpeningIssue[];
+  /** lot 5 : halls (géométrie, surfaces brutes, longueurs) */
+  halls: Array<{ id: string; name: string; geometry: HallGeometry; params: HallParams }>;
 }
 
 const TOL = 10; // mm : côtés colinéaires / superposés
@@ -354,13 +370,40 @@ export function genericEnvelope(b: GenericBuilding): GenericEnvelope {
   if (b.roof.pitch && (b.roof.pitch < 0 || b.roof.pitch >= 80)) warnings.push(`pente de toiture ${b.roof.pitch}° hors du domaine (0–80°) : comptée à plat`);
   const pitchFactor = b.roof.pitch && b.roof.pitch > 0 && b.roof.pitch < 80 ? 1 / roofCos : 1;
 
+  // ─── halls (lot 5) : géométrie, et leurs faces de mur comme supports de baies ───
+  const halls = (b.halls ?? []).map((h) => ({ id: h.id, name: h.name, geometry: hallGeometry(h), params: h }));
+  const hallIds = new Set<string>();
+  for (const h of halls) {
+    if (hallIds.has(h.id)) warnings.push(`hall ${h.id} : identifiant en double — renommer l’un des deux`);
+    hallIds.add(h.id);
+    warnings.push(...h.geometry.warnings);
+  }
+  type Support = { id: string; level: number; length: number; height: number; orientation?: number; construction: string; hall?: string };
+  const hallWalls = new Map<string, Support>();
+  for (const h of halls) {
+    const p = h.params;
+    const az = p.azimuth;
+    const or = (d: number) => (az === undefined ? undefined : (((az + d) % 360) + 360) % 360);
+    const high = p.roof === 'mono' ? p.eaves + Math.max(0, p.rise) : p.eaves;
+    hallWalls.set(`${p.id}:long-A`, { id: `${p.id}:long-A`, level: -1, length: p.length / 1000, height: p.eaves, orientation: or(0), construction: p.walls.long, hall: p.id });
+    hallWalls.set(`${p.id}:long-B`, { id: `${p.id}:long-B`, level: -1, length: p.length / 1000, height: high, orientation: or(180), construction: p.walls.long, hall: p.id });
+    // pignon : support de baies limité à la hauteur à l'égout (prudent : une baie au-dessus serait refusée)
+    hallWalls.set(`${p.id}:pignon-A`, { id: `${p.id}:pignon-A`, level: -1, length: p.span / 1000, height: p.eaves, orientation: or(90), construction: p.walls.gable ?? p.walls.long, hall: p.id });
+    hallWalls.set(`${p.id}:pignon-B`, { id: `${p.id}:pignon-B`, level: -1, length: p.span / 1000, height: p.eaves, orientation: or(270), construction: p.walls.gable ?? p.walls.long, hall: p.id });
+  }
+
   // ─── baies par côté ───
   const allEdges = new Map(edgesBy.flat().map((e) => [e.id, e]));
+  const supportOf = (id: string): Support | undefined => {
+    const e = allEdges.get(id);
+    if (e) return { id: e.id, level: e.level, length: e.length, height: b.levels[e.level].height, orientation: e.orientation, construction: e.construction };
+    return hallWalls.get(id);
+  };
   const openingsBy = new Map<string, GenericOpening[]>();
   let thresholdWarned = false;
   // lot 2 : une baie hors de son mur, qui en chevauche une autre ou qui dépasse la surface du mur est refusée
   const valid = (b.openings ?? []).filter((o) => {
-    const e = allEdges.get(o.edge);
+    const e = supportOf(o.edge);
     if (!e) {
       warnings.push(`baie ${o.id} : côté ${o.edge} introuvable — pas comptée`);
       return false;
@@ -372,22 +415,23 @@ export function genericEnvelope(b: GenericBuilding): GenericEnvelope {
     return true;
   });
   const refused: OpeningIssue[] = [];
-  for (const e of allEdges.values()) {
+  for (const e of [...allEdges.values()].map((x) => supportOf(x.id) as Support).concat([...hallWalls.values()])) {
     const ops = valid.filter((o) => o.edge === e.id);
-    if (ops.length) refused.push(...checkOpenings(e.length * 1000, b.levels[e.level].height, ops.map((o) => ({ id: o.id, x: o.x, y: o.y, w: o.w, h: o.h, count: o.count }))));
+    if (ops.length) refused.push(...checkOpenings(e.length * 1000, e.height, ops.map((o) => ({ id: o.id, x: o.x, y: o.y, w: o.w, h: o.h, count: o.count }))));
   }
   const refusedIds = new Set(refused.map((x) => x.id));
   for (const o of valid) {
     if (refusedIds.has(o.id)) continue;
-    const e = allEdges.get(o.edge) as GenericEdge;
+    const e = supportOf(o.edge) as Support;
     const n = Math.max(0, Math.round(o.count ?? 1));
     openingsBy.set(o.edge, [...(openingsBy.get(o.edge) ?? []), o]);
     const A = (o.w / 1000) * (o.h / 1000) * n;
-    surfaces.push({ id: `op:${o.id}`, element: o.kind, level: e.level, edge: e.id, area: A, orientation: e.orientation, opening: o.id, construction: e.construction });
+    const hl = e.hall ? { hall: e.hall } : {};
+    surfaces.push({ id: `op:${o.id}`, element: o.kind, level: e.level, edge: e.id, area: A, ...(e.orientation !== undefined ? { orientation: e.orientation } : {}), opening: o.id, construction: e.construction, ...hl });
     const wl = (o.w / 1000) * n;
-    junctions.push({ id: `op:${o.id}:head`, kind: 'window-head', length: wl, level: e.level, edge: e.id, wall: e.construction, opening: o.id });
-    junctions.push({ id: `op:${o.id}:jamb`, kind: 'window-jamb', length: (2 * o.h * n) / 1000, level: e.level, edge: e.id, wall: e.construction, opening: o.id });
-    junctions.push({ id: `op:${o.id}:sill`, kind: 'window-sill', length: wl, level: e.level, edge: e.id, wall: e.construction, opening: o.id });
+    junctions.push({ id: `op:${o.id}:head`, kind: 'window-head', length: wl, level: e.level, edge: e.id, wall: e.construction, opening: o.id, ...hl });
+    junctions.push({ id: `op:${o.id}:jamb`, kind: 'window-jamb', length: (2 * o.h * n) / 1000, level: e.level, edge: e.id, wall: e.construction, opening: o.id, ...hl });
+    junctions.push({ id: `op:${o.id}:sill`, kind: 'window-sill', length: wl, level: e.level, edge: e.id, wall: e.construction, opening: o.id, ...hl });
     if (o.kind === 'door' && !thresholdWarned) {
       warnings.push('seuil de porte compté comme un appui de fenêtre (jonction « appui »)');
       thresholdWarned = true;
@@ -513,6 +557,53 @@ export function genericEnvelope(b: GenericBuilding): GenericEnvelope {
     junctions.push({ id: `${e.id}:col${ci}`, kind: 'column-in-wall', length: (n * b.levels[e.level].height) / 1000, level: e.level, edge: e.id, wall: e.construction, column: ci, count: n });
   });
 
+  // ─── halls (lot 5) : faces (murs nets de leurs baies, pans nets de leurs bandes), raccords ───
+  for (const h of halls) {
+    const p = h.params;
+    const g = h.geometry;
+    refused.push(...g.refused);
+    const hl = { hall: p.id };
+    for (const f of g.faces) {
+      if (f.element === 'wall') {
+        const ops = sum((openingsBy.get(f.id) ?? []).map((o) => (o.w / 1000) * (o.h / 1000) * Math.max(0, Math.round(o.count ?? 1))));
+        if (ops > f.area + 1e-6) warnings.push(`${f.label} : baies plus grandes que le mur — mur compté nul`);
+        const sp = hallWalls.get(f.id);
+        surfaces.push({ id: f.id, element: 'wall', level: -1, edge: f.id, area: Math.max(0, f.area - ops), gross: f.area, openingsArea: ops, ...(sp?.orientation !== undefined ? { orientation: sp.orientation } : {}), construction: f.construction, label: f.label, ...hl });
+      } else if (f.element === 'roof') {
+        const stripA = sum(g.faces.filter((x) => x.strip && x.slope === f.slope).map((x) => x.area));
+        surfaces.push({ id: f.id, element: 'roof', level: -1, area: f.area, gross: f.area + stripA, openingsArea: stripA, construction: f.construction, label: f.label, ...hl });
+      } else if (f.element === 'floor') {
+        surfaces.push({ id: f.id, element: 'floor', level: -1, area: f.area, construction: f.construction, below: p.floor.kind, label: f.label, ...hl });
+      } else if (f.strip) {
+        surfaces.push({ id: f.id, element: 'window', level: -1, area: f.area, construction: f.construction, label: f.label, strip: f.id, ...hl });
+      }
+    }
+    const two = p.roof === 'two';
+    const roofA = p.slopes[0]?.construction ?? p.roofConstruction;
+    const roofB = two ? (p.slopes[1]?.construction ?? p.roofConstruction) : roofA;
+    const gable = p.walls.gable ?? p.walls.long;
+    const L = p.length / 1000;
+    const E = p.eaves / 1000;
+    const R = Math.max(0, p.rise / 1000);
+    const w = g.slopeWidth;
+    // égouts (mur long ↔ pan) et rives (pignon ↔ pan) : coupe 2D « mur ↔ toiture » d'une toiture plate (à vérifier)
+    junctions.push({ id: `${p.id}:egout-A`, kind: 'wall-roof', length: L, level: -1, edge: `${p.id}:long-A`, wall: p.walls.long, other: roofA, ...hl });
+    junctions.push({ id: `${p.id}:egout-B`, kind: 'wall-roof', length: L, level: -1, edge: `${p.id}:long-B`, wall: p.walls.long, other: roofB, ...hl });
+    junctions.push({ id: `${p.id}:rive-A`, kind: 'wall-roof', length: 2 * w, level: -1, wall: gable, other: roofA, ...hl });
+    if (two) junctions.push({ id: `${p.id}:rive-B`, kind: 'wall-roof', length: 2 * w, level: -1, wall: gable, other: roofB, ...hl });
+    if (two && L > 0) junctions.push({ id: `${p.id}:faitage`, kind: 'ridge', length: L, level: -1, wall: roofA, other: roofB, ...hl });
+    // angles verticaux (long pan ↔ pignon)
+    const corners = two ? 4 * E : 2 * E + 2 * (E + R);
+    if (corners > 0) junctions.push({ id: `${p.id}:angles`, kind: 'corner-out', length: corners, level: -1, wall: p.walls.long, other: gable, ...hl });
+    // pied de mur (mur ↔ plancher bas du hall)
+    for (const f of ['long-A', 'long-B', 'pignon-A', 'pignon-B']) {
+      const sp = hallWalls.get(`${p.id}:${f}`) as Support;
+      if (sp.length > 0) junctions.push({ id: `${p.id}:${f}:floor`, kind: FLOOR_JUNCTION[p.floor.kind], length: sp.length, level: -1, edge: sp.id, wall: sp.construction, other: p.floor.construction, ...hl });
+    }
+    if (g.lengths.stripEdges > 0) junctions.push({ id: `${p.id}:bandes`, kind: 'roof-light', length: g.lengths.stripEdges, level: -1, wall: roofA, ...hl });
+    if (R > 0) warnings.push(`${p.name || p.id} : égouts et rives calculés avec la coupe « mur ↔ toiture » d’une toiture plate (pente ${((Math.atan2(R, two ? p.span / 2000 : p.span / 1000) * 180) / Math.PI).toFixed(1)}°) — à vérifier`);
+  }
+
   const totals: Record<GenericElement, number> = { wall: 0, roof: 0, floor: 0, window: 0, door: 0 };
   for (const s of surfaces) totals[s.element] += s.area;
   return {
@@ -522,9 +613,10 @@ export function genericEnvelope(b: GenericBuilding): GenericEnvelope {
     junctions,
     ground: { area: levels[0]?.area ?? 0, perimeter: levels[0]?.perimeter ?? 0 },
     totals,
-    volume: sum(levels.map((l) => l.area * (l.height / 1000))),
+    volume: sum(levels.map((l) => l.area * (l.height / 1000))) + sum(halls.map((h) => h.geometry.volume)),
     warnings,
     refused,
+    halls,
   };
 }
 

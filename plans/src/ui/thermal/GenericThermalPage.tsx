@@ -38,6 +38,7 @@ import { WallComposerDialog } from './WallComposer';
 import type { Construction } from '../../thermal/core/types';
 import { SheetBlock } from './LayersCard';
 import { RequirementFields } from './RequirementFields';
+import { HallsCard } from './HallsCard';
 
 type Tab = 'building' | 'parts' | 'results' | 'report';
 type Set = (f: (s: GenericStudySettings) => GenericStudySettings) => void;
@@ -50,7 +51,8 @@ const numIn = (v: number | undefined, on: (n: number | undefined) => void, testi
 export function loadGeneric(x: unknown): GenericStudySettings {
   const d = defaultGenericSettings();
   const s = (x ?? {}) as Partial<GenericStudySettings>;
-  if (s.mode !== 'generic' || !s.building?.levels?.length) return d;
+  // lot 5 : un projet fait seulement de halls n'a aucun niveau
+  if (s.mode !== 'generic' || !(s.building?.levels?.length || s.building?.halls?.length)) return d;
   // lot 4 : λ du sol / b supposés par les anciennes versions écrits dans l'étude avec leur source (trace, résultat inchangé)
   return migrateGenericSettings({ ...d, ...s, building: { ...d.building, ...s.building }, zones: s.zones ?? {}, climate: { ...d.climate, ...(s.climate ?? {}) }, target: s.target ?? d.target }).settings;
 }
@@ -183,7 +185,7 @@ function EdgeLimits({ b, edge, setB }: { b: GenericBuilding; edge: string; setB:
   );
 }
 
-function BuildingTab({ s, set }: { s: GenericStudySettings; set: Set }) {
+function BuildingTab({ s, set, lib, result }: { s: GenericStudySettings; set: Set; lib: ReturnType<typeof useThermalLibrary>['lib']; result: GenericStudyResult | null }) {
   const b = s.building;
   const setB = (f: (b: GenericBuilding) => GenericBuilding) => set((x) => ({ ...x, building: f(x.building) }));
   const setLevel = (i: number, patch: Partial<GenericBuilding['levels'][number]>) => setB((bb) => ({ ...bb, levels: bb.levels.map((l, k) => (k === i ? { ...l, ...patch } : l)) }));
@@ -233,8 +235,8 @@ function BuildingTab({ s, set }: { s: GenericStudySettings; set: Set }) {
                       </label>
                     </>
                   )}
-                  {b.levels.length > 1 && (
-                    <button className="btn small ghost" onClick={() => setB((bb) => ({ ...bb, levels: bb.levels.filter((_, k) => k !== i) }))}>
+                  {(b.levels.length > 1 || (b.halls?.length ?? 0) > 0) && (
+                    <button className="btn small ghost" onClick={() => setB((bb) => ({ ...bb, levels: bb.levels.filter((_, k) => k !== i) }))} data-testid={`level-${i}-del`}>
                       ✕
                     </button>
                   )}
@@ -263,8 +265,19 @@ function BuildingTab({ s, set }: { s: GenericStudySettings; set: Set }) {
             );
           })}
           <div className="row">
-            <button className="btn small" onClick={() => setB((bb) => ({ ...bb, levels: [...bb.levels, { ...bb.levels[bb.levels.length - 1], id: `N${bb.levels.length}`, name: `Niveau ${bb.levels.length}` }] }))} data-testid="level-add">
-              ＋ Niveau au-dessus
+            <button
+              className="btn small"
+              onClick={() =>
+                setB((bb) => ({
+                  ...bb,
+                  levels: bb.levels.length
+                    ? [...bb.levels, { ...bb.levels[bb.levels.length - 1], id: `N${bb.levels.length}`, name: `Niveau ${bb.levels.length}` }]
+                    : [{ ...defaultGenericSettings().building.levels[0] }],
+                }))
+              }
+              data-testid="level-add"
+            >
+              {b.levels.length ? '＋ Niveau au-dessus' : '＋ Niveau'}
             </button>
           </div>
           <Plan b={b} />
@@ -282,6 +295,7 @@ function BuildingTab({ s, set }: { s: GenericStudySettings; set: Set }) {
           )}
         </div>
       </div>
+      <HallsCard s={s} set={set} lib={lib} result={result} zoneRow={(id, use) => <ZoneRow s={s} set={set} levelId={id} use={use} />} />
       <div className="card">
         <div className="card-head">
           <h2>Climat, objectif, exigences</h2>
@@ -515,6 +529,13 @@ function PartsTab({ s, set, lib: lib0, result, canEdit, save }: { s: GenericStud
                             {e.id}
                           </option>
                         ))}
+                        {(b.halls ?? []).flatMap((h) =>
+                          ['long-A', 'long-B', 'pignon-A', 'pignon-B'].map((f) => (
+                            <option key={`${h.id}:${f}`} value={`${h.id}:${f}`}>
+                              {h.name || h.id} — {f}
+                            </option>
+                          )),
+                        )}
                       </select>
                     </td>
                     <td>
@@ -1101,7 +1122,7 @@ export function GenericThermalPage({ onBack }: { onBack: () => void }) {
               </button>
             ))}
           </div>
-          {tab === 'building' && <BuildingTab s={s} set={set} />}
+          {tab === 'building' && <BuildingTab s={s} set={set} lib={lib} result={result} />}
           {tab === 'parts' && <PartsTab s={s} set={set} lib={lib} result={result} canEdit={state.canEdit} save={(c) => state.save('construction', c)} />}
           {tab === 'results' && (result ? <ResultsTab s={s} r={result} lib={lib} /> : <div className="hint">Calcul en cours…</div>)}
           {tab === 'report' && result && <ReportTab s={s} r={result} lib={lib} studyId={studyId} studyName={name} />}

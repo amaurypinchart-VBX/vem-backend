@@ -36,7 +36,9 @@ export type GenericJunctionKind =
   | 'window-sill'
   | 'window-head'
   | 'window-jamb'
-  | 'column-in-wall';
+  | 'column-in-wall'
+  | 'ridge'
+  | 'roof-light';
 
 export const GENERIC_JUNCTION_LABEL: Record<GenericJunctionKind, string> = {
   'corner-out': 'Angle sortant',
@@ -50,6 +52,8 @@ export const GENERIC_JUNCTION_LABEL: Record<GenericJunctionKind, string> = {
   'window-head': 'Fenêtre — linteau',
   'window-jamb': 'Fenêtre — tableau',
   'column-in-wall': 'Poteau dans le mur',
+  ridge: 'Faîtage (hall)',
+  'roof-light': 'Bord de bande translucide (hall)',
 };
 
 /** Couche d'entrée : peut être marquée « étanche à l'air » (OSB scotché, plaque collée…). */
@@ -488,6 +492,8 @@ const JUNCTION_TYPE: Record<GenericJunctionKind, JunctionType> = {
   'window-head': 'opening-head',
   'window-jamb': 'opening-jamb',
   'column-in-wall': 'custom',
+  ridge: 'custom',
+  'roof-light': 'custom',
 };
 
 const mid = (b: Band | undefined) => (b ? (b.d0 + b.d1) / 2 : NaN);
