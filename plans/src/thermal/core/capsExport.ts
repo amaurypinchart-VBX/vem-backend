@@ -6,7 +6,7 @@
 // Y en haut : point SketchUp = (X, −Z, Y)). Pur.
 import type { ModuleTopo, P2, Topology } from '../../loading/topology/types';
 import type { Cap, JunctionClass, ViewboxBuild } from './presets';
-import { STACK_FILL, floorInsBottom, roofChannelInsBottom, roofInsBottom, roofLevels, stackBandFaces, stackLevels, wallInnerFace } from './presets';
+import { STACK_FILL, floorInsBottom, postCapRects, roofChannelInsBottom, roofInsBottom, roofLevels, stackBandFaces, stackLevels, wallInnerFace } from './presets';
 import type { LocationResult } from './study';
 import { capCodes, isMembraneCap } from './caps';
 
@@ -84,9 +84,13 @@ function capRects(cls: JunctionClass, cap: Cap, b: ViewboxBuild): Array<[number,
   const g = b.postJoint.t / 2;
   const { h, b: w, tw, tf } = b.rim;
   const inner = wallInnerFace(b);
-  const isIn = cap.side === 'inside' || cap.side === 'both';
   const isOut = cap.side === 'outside' || cap.side === 'both';
   const out: Array<[number, number, number, number]> = [];
+  // capot intérieur d'un poteau posé derrière le parement d'une paroi dessinée (logement + surépaisseur) : les formes
+  // du détail 2D ; l'extérieur (capot des deux côtés) est ajouté par les cas ci-dessous
+  const behind = postCapRects(cls, b, cap);
+  if (behind) out.push(...behind);
+  const isIn = (cap.side === 'inside' || cap.side === 'both') && !behind;
   if (cls === 'box-junction') {
     // plan : x le long de la façade (centré sur le joint), y vers l'extérieur (0 = face extérieure des poteaux)
     const xL = -(g + P);

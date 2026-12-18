@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { seedLibrary } from '../../src/thermal/library/seed';
 import { JUNCTION_PRESET } from '../../src/thermal/core/presets';
 import type { DetailSpec } from '../../src/thermal/core/detail';
+import { prepareDetail } from '../../src/thermal/core/detail';
+import { materialLookup } from '../../src/thermal/library/merge';
 import { computeConstruction } from '../../src/thermal/core/layers';
-import { defaultSettings, runThermalStudy, studyBuild } from '../../src/thermal/core/study';
+import { defaultSettings, runThermalStudy, studyBuild, studyLibrary } from '../../src/thermal/core/study';
 import type { ThermalStudySettings } from '../../src/thermal/core/study';
 import type { RecipeLayer, WallRecipe } from '../../src/thermal/core/wallRecipe';
 import { DEFAULT_BATTENS, DEFAULT_RECIPE, recipeName, wallFromRecipe } from '../../src/thermal/core/wallRecipe';
@@ -101,16 +103,37 @@ describe('réisolation par l’intérieur (mur à fleur)', () => {
   const { build } = studyBuild(s0, lib);
   const wallRegions = (spec: DetailSpec) => spec.regions.filter((r) => /Laine|Montant|MDF|Lisse|Lame|Pare|Bardage/i.test(r.name ?? '')).map(boxOf);
 
+  // depuis le 18.12.2026 (« capoter sur le poteau, toujours avant le MDF ») : le capot est dans la paroi, derrière le
+  // parement — logement derrière les poteaux, puis surépaisseur sous le MDF —, jamais sur les montants ni côté pièce
+  const lookup = materialLookup(studyLibrary(s0, lib));
   for (const cls of ['corner-out', 'corner-in', 'box-junction'] as const) {
-    it(`${cls} : le capot PIR 60 intérieur ne chevauche pas la paroi dessinée`, () => {
+    it(`${cls} : le capot PIR 60 intérieur est derrière le MDF, hors des montants, sans PIR au contact de la pièce`, () => {
       const cap = CAP_VARIANTS[cls].find((c) => c.side === 'inside' && c.t === 60) ?? CAP_VARIANTS[cls].find((c) => c.side === 'inside' && c.t > 0)!;
       const spec = JUNCTION_PRESET[cls](build, cap);
       const caps = spec.regions.filter((r) => /^Capot isolant/.test(r.name ?? ''));
       expect(caps.length, cls).toBeGreaterThan(0);
       expect(spec.regions.some((r) => r.name === 'Capot isolant (retrait)')).toBe(false);
-      const walls = wallRegions(spec);
-      expect(walls.length).toBeGreaterThan(0);
-      for (const c of caps) for (const w of walls) expect(overlap(boxOf(c), w), `${cls} ${c.name}`).toBeLessThan(1);
+      expect(wallRegions(spec).length).toBeGreaterThan(0);
+      const studs = spec.regions.filter((r) => /Montant/.test(r.name ?? '')).map(boxOf);
+      for (const c of caps) for (const w of studs) expect(overlap(boxOf(c), w), `${cls} ${c.name}`).toBeLessThan(1);
+      // aucune cellule de PIR ne touche l'air de la pièce : le MDF est toujours devant le capot
+      const p = prepareDetail(spec, lookup);
+      const nx = p.xs.length - 1;
+      const ny = p.ys.length - 1;
+      const pir = p.materials.findIndex((m) => m.key === 'PIR-022');
+      expect(pir).toBeGreaterThanOrEqual(0);
+      let touching = 0;
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          if (p.cellMat[j * nx + i] !== pir) continue;
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const a = i + di;
+            const c = j + dj;
+            if (a >= 0 && a < nx && c >= 0 && c < ny && p.cellMat[c * nx + a] === -1) touching++;
+          }
+        }
+      expect(touching, cls).toBe(0);
+      expect(spec.note).toMatch(/derrière MDF/);
     });
   }
 

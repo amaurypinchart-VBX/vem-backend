@@ -243,6 +243,26 @@ Inventaire détaillé (fichiers, tests exécutés, écrans, rapport, limites, pi
   (SIA 380/1 et procédures cantonales, PEB / EPB, RE2020, GEG), un vrai justificatif tiers (Lesosai…) pour confirmer
   la lecture, U des bandes translucides et ψ de faîtage des halls, eau dégagée par douche, sd des produits réels.
 
+## Capots des poteaux derrière le MDF (18.12.2026)
+
+Retour : « quand on capote les poteaux, sur le dessin on capote au-dessus du MDF ; l'idée est de capoter sur le
+poteau : entre deux murs avec les poteaux au milieu, il y a 40 mm avant la lame d'air, il faut utiliser cet espace pour
+combler ; si ce n'est pas assez, un capot qui fait une surépaisseur au MDF, mais toujours avant le MDF ».
+
+- Paroi dessinée plus épaisse que les poteaux (ex. KVH 140 + laine, poteaux 100) : le capot intérieur remplit d'abord
+  le **logement** derrière les poteaux (140 − 100 = 40 mm), entre les montants posés contre les poteaux ; ce qui dépasse
+  devient une **surépaisseur** devant les montants : pare-vapeur, vide technique et MDF avancent d'autant sur la largeur
+  du capot (poteaux + 50 mm de chaque côté), avec un retour du MDF aux bouts. Jamais de capot côté pièce.
+- Angle sortant : le logement derrière le poteau est occupé par les montants d'angle ⇒ tout le capot est en surépaisseur
+  (cornière sous le MDF). Angle rentrant : logement en L autour du poteau, puis surépaisseur.
+- Mur de Berne (MDF 16, vide technique 40, pare-vapeur, KVH 60 × 140 + laine, pare-pluie, lame ventilée, bardage) :
+  jonction de 2 box ψ 0,136 sans capot → 0,107 (PIR 40) → 0,052 (PIR 60) ; fRsi 0,855 → 0,866 → 0,891 (l'ancien
+  capot posé sur le MDF baissait le fRsi à 0,77 aux bords du capot).
+- Export SketchUp des capots : mêmes rectangles que le détail 2D (`postCapRects`).
+- **Question** : sans capot, le logement derrière les poteaux est compté rempli de la laine du mur. Est-ce le cas sur
+  chantier, ou est-il vide (de l'air) tant qu'on ne pose pas de capot ? Si vide, le pont « sans capot » est plus fort.
+- Rives (haute / basse) inchangées : le capot de rive haute garde son retour de 50 mm sur la face du mur.
+
 ## Questions encore ouvertes
 
 - Section et épaisseur des solives de plancher (60 × 80 ou 60 × 100, paroi ?), ce qu'il y a sous le plancher (plinthe ouverte / fermée), section exacte des gîtes de toiture.

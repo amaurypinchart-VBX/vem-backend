@@ -603,11 +603,16 @@ function drawnWall(d: WallDraw, shape: WallShape, tag = ''): { regions: DetailRe
     for (const [r, axis] of parts) {
       if (b.kind === 'vented') regions.push(rect(r, 'AIR', `Lame d’air fortement ventilée — Rse = Rsi${sfx}`, (b.d1 - b.d0) / 1000 / VENT_R));
       else if (b.kind === 'outer' && l) display.push({ name: `${l.name}${sfx}`, material: l.material, rect: asRect(r), style: 'outside' });
-      else if (l?.skins && l.lambda !== undefined) regions.push(...layer(r, axis, { t: l.t, lambda: l.lambda, material: l.material, name: l.name, skins: true }, `${l.name}${sfx}`));
-      else if (l) regions.push(rect(r, l.material, `${l.name}${sfx}`, l.lambda));
+      else if (l) regions.push(...drawnLayerRegions(l, r, axis, `${l.name}${sfx}`));
     }
   }
   return { regions, display };
+}
+
+/** Régions d'une couche calculée d'une paroi dessinée (panneau à peaux, ou matériau plein / lame d'air équivalente). */
+function drawnLayerRegions(l: WallDrawLayer, r: Rect, axis: 'x' | 'y', name: string): DetailRegion[] {
+  if (l.skins && l.lambda !== undefined) return layer(r, axis, { t: l.t, lambda: l.lambda, material: l.material, name: l.name, skins: true }, name);
+  return [rect(r, l.material, name, l.lambda)];
 }
 
 /**
@@ -683,6 +688,185 @@ export const roofFieldU = (b: ViewboxBuild = BUILD_VIEWBOX) =>
 export const floorFieldU = (b: ViewboxBuild = BUILD_VIEWBOX) =>
   1 / (RS.si.down + [...(b.floor.finish ? [b.floor.finish] : []), ...(b.floor.above ?? []), b.floor.board, b.floor.ins, ...(b.floor.under ? [b.floor.under] : []), ...(b.floor.below ?? [])].reduce((a, l) => a + layerR(l), 0) + RS.se);
 
+// ─── capot intérieur des poteaux posé derrière le parement (paroi dessinée plus épaisse que les poteaux) ───
+
+/**
+ * Capot intérieur posé sur les poteaux, derrière le parement (A. Pinchart 18.12.2026 : « quand on capote les poteaux,
+ * le dessin capote au-dessus du MDF ; l'idée est de capoter sur le poteau : entre deux murs avec les poteaux au milieu,
+ * il y a 40 mm avant la lame d'air, il faut utiliser cet espace pour combler ; si ce n'est pas assez, un capot qui fait
+ * une surépaisseur au MDF, mais toujours avant le MDF »).
+ * Le capot remplit d'abord le logement derrière les poteaux, jusqu'à la face intérieure de la couche que les poteaux
+ * traversent (les montants posés contre les poteaux le bordent ; en angle sortant les montants d'angle l'occupent :
+ * rien dans le logement). Ce qui dépasse (`e`) passe devant les montants, sous les couches intérieures (pare-vapeur,
+ * vide technique, parement…), qui avancent d'autant sur la largeur du capot : surépaisseur du parement, fermée à ses
+ * bouts par un retour du parement. Le capot ne passe jamais devant le parement (côté pièce).
+ */
+export interface PostCapFit {
+  /** fond du logement derrière les poteaux (mm depuis la face extérieure de la box) */
+  S: number;
+  /** épaisseur de capot posée dans le logement */
+  fill: number;
+  /** surépaisseur : épaisseur de capot devant les montants, sous les couches intérieures */
+  e: number;
+  /** face intérieure de la paroi (sans surépaisseur) */
+  D: number;
+  /** couches intérieures, du logement vers la pièce (d0 ≥ S), membranes comprises */
+  inner: WallBand[];
+  /** couche la plus intérieure (parement : MDF, plaque, doublage…) */
+  face?: WallBand;
+}
+
+export type PostClass = 'box-junction' | 'corner-out' | 'corner-in';
+const EPS = 1e-6;
+
+/** Logement et surépaisseur d'un capot intérieur de poteau ; null = capot posé sur la face des poteaux / du mur (ancien dessin). */
+export function postCapFit(b: ViewboxBuild, cap: Cap | undefined, cls: PostClass): PostCapFit | null {
+  const dw = b.wall.draw;
+  if (!dw || !isIn(cap) || !(cap.t > 0)) return null;
+  const P = b.post.b;
+  const D = wallT(b);
+  if (!(D > P + EPS)) return null;
+  const bands = placedBands(dw);
+  const through = bands.find((x) => x.kind !== 'membrane' && x.d0 < P - EPS && x.d1 > P + EPS);
+  const S = Math.min(D, through ? through.d1 : P);
+  const slot = cls === 'corner-out' && dw.framing ? 0 : Math.max(0, S - P);
+  const fill = Math.min(cap.t, slot);
+  const inner = bands.filter((x) => x.d0 >= S - EPS && x.d1 <= D + EPS).sort((a, c) => a.d0 - c.d0 || a.d1 - c.d1);
+  const face = [...inner].reverse().find((x) => x.kind === 'layer' && !!x.l && x.d1 > x.d0);
+  return { S, fill, e: cap.t - fill, D, inner, face };
+}
+
+/** Bout de la surépaisseur le long des façades : jonction (x de part et d'autre), angle sortant (X), angle rentrant (ov). */
+function postCapZone(cls: PostClass, b: ViewboxBuild, cap: Cap, f: PostCapFit) {
+  const P = b.post.b;
+  const xL = -(b.postJoint.t / 2 + P);
+  return cls === 'box-junction' ? { z0: xL - cap.overlap, z1: -xL + cap.overlap, xL } : cls === 'corner-out' ? { X: f.D + P + cap.overlap } : { ov: cap.overlap };
+}
+
+/** Rectangles du capot (logement + surépaisseur), dans le repère de la coupe en plan du type. */
+function postCapPieces(cls: PostClass, b: ViewboxBuild, cap: Cap, f: PostCapFit): Array<{ r: Rect; name: string }> {
+  const P = b.post.b;
+  const { S, fill, e } = f;
+  const A = `Capot isolant intérieur (logement derrière ${cls === 'box-junction' ? 'les poteaux' : 'le poteau'})`;
+  const B = 'Capot isolant intérieur (surépaisseur sous le parement)';
+  const z = postCapZone(cls, b, cap, f);
+  const out: Array<{ r: Rect; name: string }> = [];
+  if (cls === 'box-junction') {
+    const xL = z.xL!;
+    if (fill > 0) out.push({ r: [xL, -(P + fill), -xL, -P], name: A });
+    if (e > 0) out.push({ r: [z.z0!, -(S + e), z.z1!, -S], name: B });
+  } else if (cls === 'corner-out') {
+    const X = z.X!;
+    if (fill > 0) out.push({ r: [P, -(P + fill), P + fill, -P], name: A });
+    if (e > 0) out.push({ r: [S, -(S + e), X, -S], name: B }, { r: [S, -X, S + e, -S], name: B });
+  } else {
+    const ov = z.ov!;
+    if (fill > 0) out.push({ r: [-(P + fill), -(P + fill), 0, -P], name: A }, { r: [-(P + fill), -P, -P, 0], name: A });
+    if (e > 0) out.push({ r: [-(S + e), -(S + e), ov, -S], name: B }, { r: [-(S + e), -S, -S, ov], name: B });
+  }
+  return out;
+}
+
+/**
+ * Capot intérieur d'un poteau en rectangles (repère de la coupe en plan du type) quand il est posé derrière le parement
+ * d'une paroi dessinée — mêmes formes que le détail 2D (export SketchUp) ; null = l'ancien dessin s'applique.
+ */
+export function postCapRects(cls: JunctionClass, b: ViewboxBuild, cap: Cap): Rect[] | null {
+  if (cls !== 'box-junction' && cls !== 'corner-out' && cls !== 'corner-in') return null;
+  const f = postCapFit(b, cap, cls);
+  return f ? postCapPieces(cls, b, cap, f).map((p) => p.r) : null;
+}
+
+/** Régions du capot, des couches intérieures avancées sur la surépaisseur et des retours du parement à ses bouts. */
+function postCapRegions(cls: PostClass, b: ViewboxBuild, cap: Cap, f: PostCapFit): DetailRegion[] {
+  const regions = postCapPieces(cls, b, cap, f).map((p) => capRegion(p.r, cap, p.name));
+  const { e, D } = f;
+  if (!(e > 0)) return regions;
+  const z = postCapZone(cls, b, cap, f);
+  for (const band of f.inner) {
+    const l = band.l;
+    if (band.kind !== 'layer' || !l || !(band.d1 > band.d0)) continue;
+    const name = `${l.name} (surépaisseur)`;
+    const a = band.d0 + e;
+    const c = band.d1 + e;
+    if (cls === 'box-junction') regions.push(...drawnLayerRegions(l, [z.z0!, -c, z.z1!, -a], 'y', name));
+    else if (cls === 'corner-out') regions.push(...drawnLayerRegions(l, [a, -c, z.X!, -a], 'y', name), ...drawnLayerRegions(l, [a, -z.X!, c, -c], 'x', name));
+    else regions.push(...drawnLayerRegions(l, [-c, -c, z.ov!, -a], 'y', name), ...drawnLayerRegions(l, [-c, -a, -a, z.ov!], 'x', name));
+  }
+  // bouts de la surépaisseur : retour du parement, de sa face courante à sa face avancée
+  const fl = f.face?.l;
+  if (fl && f.face) {
+    const tr = Math.max(5, f.face.d1 - f.face.d0);
+    const name = `${fl.name} (retour de la surépaisseur)`;
+    const ends: Array<[Rect, 'x' | 'y']> =
+      cls === 'box-junction'
+        ? [
+            [[z.z0! - tr, -(D + e), z.z0!, -D], 'x'],
+            [[z.z1!, -(D + e), z.z1! + tr, -D], 'x'],
+          ]
+        : cls === 'corner-out'
+          ? [
+              [[z.X!, -(D + e), z.X! + tr, -D], 'x'],
+              [[D, -(z.X! + tr), D + e, -z.X!], 'y'],
+            ]
+          : [
+              [[z.ov!, -(D + e), z.ov! + tr, -D], 'x'],
+              [[-(D + e), z.ov!, -D, z.ov! + tr], 'y'],
+            ];
+    for (const [r, axis] of ends) regions.push(...drawnLayerRegions(fl, r, axis, name));
+  }
+  return regions;
+}
+
+/** Trait d'une membrane intérieure (pare-vapeur…) qui passe devant la surépaisseur ; null = trait courant. */
+function postCapLine(cls: PostClass, b: ViewboxBuild, cap: Cap | undefined, f: PostCapFit | null, d: number, ends: { a: number; b?: number }): Polyline | null {
+  if (!cap || !f) return null;
+  const e = f.e;
+  if (!(e > 0) || d < f.S - EPS) return null;
+  const z = postCapZone(cls, b, cap, f);
+  const de = d + e;
+  if (cls === 'box-junction')
+    return [
+      [ends.a, -d],
+      [z.z0!, -d],
+      [z.z0!, -de],
+      [z.z1!, -de],
+      [z.z1!, -d],
+      [ends.b!, -d],
+    ];
+  if (cls === 'corner-out') {
+    const X = z.X!;
+    return [
+      [ends.a, -d],
+      [X, -d],
+      [X, -de],
+      [de, -de],
+      [de, -X],
+      [d, -X],
+      [d, -ends.a],
+    ];
+  }
+  const ov = z.ov!;
+  return [
+    [ends.a, -d],
+    [ov, -d],
+    [ov, -de],
+    [-de, -de],
+    [-de, ov],
+    [-d, ov],
+    [-d, ends.a],
+  ];
+}
+
+/** Note du détail : où est le capot intérieur des poteaux. */
+function postCapNote(cls: PostClass, cap: Cap, f: PostCapFit): string {
+  const face = f.face?.l?.name ?? 'le parement';
+  const posts = cls === 'box-junction' ? 'les poteaux' : 'le poteau';
+  const parts = [f.fill > 0 ? `${f.fill} mm dans le logement derrière ${posts}` : cls === 'corner-out' ? 'logement derrière le poteau occupé par les montants d’angle' : 'pas de logement derrière le poteau'];
+  if (f.e > 0) parts.push(`${f.e} mm de surépaisseur devant les montants : ${face} avancé de ${f.e} mm sur la largeur du capot, retour à ses bouts`);
+  return `Capot ${capMat(cap)} ${cap.t} mm posé sur ${posts}, derrière ${face} (jamais côté pièce) : ${parts.join(' ; ')}.`;
+}
+
 const base = (b: ViewboxBuild) => ({ theta: { in: 20, out: -8, rh: 0.6 }, convention: 'external' as const, source: b.source });
 const CUT = 1000;
 
@@ -699,6 +883,8 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const ext = wallExt(b);
   const regions: DetailRegion[] = [];
   const display: DetailDisplay[] = [];
+  // capot intérieur posé sur les poteaux, derrière le parement (paroi dessinée plus épaisse que les poteaux)
+  const fit = postCapFit(b, cap, 'box-junction');
   if (dw) {
     const xa = xL - run.len;
     const xb = -xL + run.len;
@@ -711,8 +897,11 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
       inner: full,
       innerSpans: spans,
       outer: (d0, d1, over) => (over ? full(d0, d1) : spans(d0, d1)),
-      line: (d, mode, over) =>
-        mode === 'inner' || (mode === 'outer' && over)
+      line: (d, mode, over) => {
+        // pare-vapeur & co. : devant la surépaisseur du capot des poteaux
+        const bumped = mode === 'inner' ? postCapLine('box-junction', b, cap, fit, d, { a: xa, b: xb }) : null;
+        if (bumped) return [bumped];
+        return mode === 'inner' || (mode === 'outer' && over)
           ? [
               [
                 [xa, -d],
@@ -728,7 +917,8 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
                 [-xL, -d],
                 [xb, -d],
               ],
-            ],
+            ];
+      },
       depth: P,
       over: effectivePose(dw).overPosts,
     });
@@ -748,12 +938,13 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   // face intérieure (paroi plus mince que les poteaux : celle des poteaux)
   const yl = Math.min(yi - lt(b), -P);
   if (isOut(cap)) regions.push(capRegion([xL - cap.overlap, 0, -xL + cap.overlap, cap.t], cap, 'Capot isolant extérieur'));
-  if (isIn(cap)) {
-    // panneau plus épais que les poteaux, posé entre eux : le retrait derrière les poteaux est rempli ; une paroi
-    // dessinée passe déjà derrière les poteaux (ses couches y sont), le capot va seulement sur sa face intérieure
+  if (isIn(cap) && fit) regions.push(...postCapRegions('box-junction', b, cap, fit));
+  else if (isIn(cap)) {
+    // panneau plus épais que les poteaux, posé entre eux : le retrait derrière les poteaux est rempli
     if (yi < -P && !dw) regions.push(capRegion([xL, yi, -xL, -P], cap, 'Capot isolant (retrait)'));
     regions.push(capRegion([xL - cap.overlap, yl - cap.t, -xL + cap.overlap, yl], cap, 'Capot isolant intérieur'));
   }
+  const bump = fit?.e ?? 0;
   return {
     key: `VBX-JONCTION-${b.key}${capKey(cap)}`,
     name: `Jonction de 2 box en façade (2 poteaux)${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${capLabel(cap)}` : ''}`,
@@ -763,9 +954,9 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
     regions,
     ...(display.length ? { display } : {}),
     seeds: { in: [0, yl - (isIn(cap) ? cap.t : 0) - 250], out: [0, Math.max(ext, isOut(cap) ? cap.t : 0) + 60] },
-    focus: [xL - 250, yl - 150, -xL + 250, Math.max(ext, cap?.t ?? 0) + 80],
+    focus: [xL - 250, yl - bump - 150, -xL + 250, Math.max(ext, cap?.t ?? 0) + 80],
     flanks: [{ name: 'Mur', U: wallU(b), lengthExt: W, lengthInt: W }],
-    note: `Poteaux tube ${P} × ${P} × ${b.post.t} des deux box, ${b.postJoint.name.toLowerCase()} entre eux ; ${dw ? drawNote(dw) : `panneaux posés à ${b.wall.recess} mm de la face extérieure`}.`,
+    note: `Poteaux tube ${P} × ${P} × ${b.post.t} des deux box, ${b.postJoint.name.toLowerCase()} entre eux ; ${dw ? drawNote(dw) : `panneaux posés à ${b.wall.recess} mm de la face extérieure`}.${fit && cap ? ` ${postCapNote('box-junction', cap, fit)}` : ''}`,
     ...base(b),
   };
 }
@@ -780,6 +971,8 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const ext = wallExt(b);
   const regions: DetailRegion[] = [];
   const display: DetailDisplay[] = [];
+  // capot intérieur posé sur le poteau, derrière le parement (paroi dessinée plus épaisse que le poteau)
+  const fit = postCapFit(b, cap, 'corner-out');
   if (dw) {
     const wrap = (d0: number, d1: number): Rects => [
       [[d0, -d1, L, -d0], 'y'],
@@ -793,8 +986,10 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
       inner: wrap,
       innerSpans: spans,
       outer: (d0, d1, over) => (over ? wrap(d0, d1) : spans(d0, d1)),
-      line: (d, mode, over) =>
-        mode === 'inner' || (mode === 'outer' && over)
+      line: (d, mode, over) => {
+        const bumped = mode === 'inner' ? postCapLine('corner-out', b, cap, fit, d, { a: L }) : null;
+        if (bumped) return [bumped];
+        return mode === 'inner' || (mode === 'outer' && over)
           ? [
               [
                 [L, -d],
@@ -811,7 +1006,8 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
                 [d, -P],
                 [d, -L],
               ],
-            ],
+            ];
+      },
       depth: P,
       over: effectivePose(dw).overPosts,
     });
@@ -830,12 +1026,8 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const il = Math.max(inner + lt(b), P);
   if (isOut(cap))
     regions.push(capRegion([-cap.t, 0, P + cap.overlap, cap.t], cap, 'Capot isolant extérieur'), capRegion([-cap.t, -P - cap.overlap, 0, 0], cap, 'Capot isolant extérieur'));
-  if (isIn(cap) && dw && il > P) {
-    // paroi dessinée plus épaisse que le poteau : elle le couvre déjà par l'intérieur ; le capot est une cornière posée
-    // dans l'angle de la pièce, sur la face intérieure des deux murs (ailes de P + recouvrement depuis l'angle)
-    const leg = P + cap.overlap;
-    regions.push(capRegion([il, -il - cap.t, il + leg, -il], cap, 'Capot isolant intérieur (angle)'), capRegion([il, -il - leg, il + cap.t, -il], cap, 'Capot isolant intérieur (angle)'));
-  } else if (isIn(cap))
+  if (isIn(cap) && fit) regions.push(...postCapRegions('corner-out', b, cap, fit));
+  else if (isIn(cap))
     regions.push(capRegion([P, -il - cap.t, P + cap.overlap, -il], cap, 'Capot isolant intérieur'), capRegion([il, -P - cap.overlap, il + cap.t, -P], cap, 'Capot isolant intérieur'), capRegion([P, -P - cap.t, il + cap.t, -P], cap, 'Capot isolant intérieur'));
   const ct = Math.max(isOut(cap) ? cap.t : 0, ext);
   return {
@@ -847,8 +1039,8 @@ export function outerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
     regions,
     ...(display.length ? { display } : {}),
     seeds: { in: [L / 2 + 100, -L / 2 - 100], out: [-60 - ct, 60 + ct] },
-    focus: [-100 - ct, -Math.max(450, inner + 250), Math.max(450, inner + 250), 100 + ct],
-    ...(dw ? { note: drawNote(dw) } : {}),
+    focus: [-100 - ct, -Math.max(450, inner + (fit?.e ?? 0) + 250), Math.max(450, inner + (fit?.e ?? 0) + 250), 100 + ct],
+    ...(dw ? { note: `${drawNote(dw)}${fit && cap ? `. ${postCapNote('corner-out', cap, fit)}` : ''}` } : {}),
     flanks: [
       { name: 'Mur façade A', U: wallU(b), lengthExt: L, lengthInt: L - inner },
       { name: 'Mur façade B', U: wallU(b), lengthExt: L, lengthInt: L - inner },
@@ -871,6 +1063,8 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   const rc = dw ? 0 : b.wall.recess;
   const regions: DetailRegion[] = [];
   const display: DetailDisplay[] = [];
+  // capot intérieur posé sur le poteau, derrière le parement (paroi dessinée plus épaisse que le poteau)
+  const fit = postCapFit(b, cap, 'corner-in');
   if (dw) {
     // le poteau est dans l'angle, côté intérieur : rien ne passe devant lui sur les faces extérieures
     const wrap = (d0: number, d1: number): Rects => [
@@ -884,8 +1078,10 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
         [[-d1, 0, -d0, L], 'x'],
       ],
       outer: (d0, d1) => wrap(d0, d1),
-      line: (d, mode) =>
-        mode === 'spans'
+      line: (d, mode) => {
+        const bumped = mode === 'inner' ? postCapLine('corner-in', b, cap, fit, d, { a: L }) : null;
+        if (bumped) return [bumped];
+        return mode === 'spans'
           ? [
               [
                 [0, -d],
@@ -902,7 +1098,8 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
                 [-d, -d],
                 [-d, L],
               ],
-            ],
+            ];
+      },
       depth: P,
       over: true,
     });
@@ -925,13 +1122,7 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
       liningRegion(b, [-inner, -P, -P, 0], 'Doublage (à côté du poteau)'),
     );
   const ilIn = Math.max(inner + lt(b), P);
-  if (isIn(cap) && dw && ilIn > P)
-    // paroi dessinée plus épaisse que le poteau : le capot entoure l'angle saillant de la pièce, sur la face
-    // intérieure des deux murs, jusqu'au-delà du poteau (recouvrement)
-    regions.push(
-      capRegion([-ilIn - cap.t, -ilIn - cap.t, cap.overlap, -ilIn], cap, 'Capot isolant intérieur (angle)'),
-      capRegion([-ilIn - cap.t, -ilIn, -ilIn, cap.overlap], cap, 'Capot isolant intérieur (angle)'),
-    );
+  if (isIn(cap) && fit) regions.push(...postCapRegions('corner-in', b, cap, fit));
   else if (isIn(cap))
     regions.push(
       capRegion([-P - cap.t, -ilIn - cap.t, cap.overlap, -P], cap, 'Capot isolant intérieur'),
@@ -940,7 +1131,7 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
   if (isOut(cap))
     regions.push(capRegion([-rc, -rc, cap.overlap, cap.t - rc], cap, 'Capot isolant extérieur'), capRegion([-rc, -rc, cap.t - rc, cap.overlap], cap, 'Capot isolant extérieur'));
   const far = Math.max(400, ext + (isOut(cap) ? cap.t : 0) + 200);
-  const deep = Math.max(500, inner + 250);
+  const deep = Math.max(500, inner + (fit?.e ?? 0) + 250);
   return {
     key: `VBX-ANGLE-RENTRANT-${b.key}${capKey(cap)}`,
     name: `Angle rentrant (1 poteau)${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${capLabel(cap)}` : ''}`,
@@ -951,7 +1142,7 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
     ...(display.length ? { display } : {}),
     seeds: { in: [-deep, -deep], out: [far, far] },
     focus: [-deep + 50, -deep + 50, far - 150, far - 150],
-    ...(dw ? { note: drawNote(dw) } : {}),
+    ...(dw ? { note: `${drawNote(dw)}${fit && cap ? `. ${postCapNote('corner-in', cap, fit)}` : ''}` } : {}),
     flanks: [
       { name: 'Mur façade A', U: wallU(b), lengthExt: L, lengthInt: L + inner },
       { name: 'Mur façade B', U: wallU(b), lengthExt: L, lengthInt: L + inner },
