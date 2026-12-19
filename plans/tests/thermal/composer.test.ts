@@ -175,7 +175,9 @@ describe('anciens projets', () => {
     expect(r.H).toBeCloseTo(71.65922542181843, 9);
     const r2 = runThermalStudy(env2, { ...defaultSettings(), customWalls: [c], wall: c.key }, lib, { fast: true });
     expect(r2.U.wall).toBeCloseTo(0.2757705763318632, 12);
-    expect(r2.H).toBeCloseTo(66.82429452938354, 9);
+    // 66.82429452938354 avant le 19.12.2026 : sans capot, le logement derrière les poteaux est maintenant vide (air),
+    // plus rempli de laine (A. Pinchart : « oui il est vide ») — changement voulu des résultats, composition inchangée
+    expect(r2.H).toBeCloseTo(68.1105235415605, 9);
   });
   it('bâtiment saisi enregistré sans λ du sol : la valeur de l’ancienne version est écrite avec sa source et une trace', () => {
     const old = defaultGenericSettings();

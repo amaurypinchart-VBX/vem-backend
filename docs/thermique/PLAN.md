@@ -259,8 +259,12 @@ combler ; si ce n'est pas assez, un capot qui fait une surépaisseur au MDF, mai
   jonction de 2 box ψ 0,136 sans capot → 0,107 (PIR 40) → 0,052 (PIR 60) ; fRsi 0,855 → 0,866 → 0,891 (l'ancien
   capot posé sur le MDF baissait le fRsi à 0,77 aux bords du capot).
 - Export SketchUp des capots : mêmes rectangles que le détail 2D (`postCapRects`).
-- **Question** : sans capot, le logement derrière les poteaux est compté rempli de la laine du mur. Est-ce le cas sur
-  chantier, ou est-il vide (de l'air) tant qu'on ne pose pas de capot ? Si vide, le pont « sans capot » est plus fort.
+- **Logement vide sans capot** (réponse du 19.12.2026 : « oui il est vide ») : l'isolant est posé entre les montants,
+  jamais derrière les poteaux ; sans capot (ou avec un capot plus mince que le logement) le logement est de l'**air**
+  (lame fermée par le poteau, les montants et le pare-vapeur : λ équivalent calculé par le moteur). Paroi à montants
+  seulement ; en angle sortant les montants d'angle l'occupent. Mur de Berne, jonction de 2 box sans capot :
+  ψ 0,136 → **0,284**, fRsi 0,855 → 0,744 ; PIR 20 : 0,139 ; PIR 40 / 60 inchangés (logement rempli). Angle rentrant
+  sans capot : ψ 0,090 → 0,152. Les études avec un mur à montants sans capot de poteau voient donc leur H_T monter.
 - Rives (haute / basse) inchangées : le capot de rive haute garde son retour de 50 mm sur la face du mur.
 
 ## Questions encore ouvertes

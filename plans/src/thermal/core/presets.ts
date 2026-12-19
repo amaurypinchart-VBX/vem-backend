@@ -858,6 +858,47 @@ function postCapLine(cls: PostClass, b: ViewboxBuild, cap: Cap | undefined, f: P
   ];
 }
 
+/**
+ * Logement derrière les poteaux dans la couche des montants (A. Pinchart 19.12.2026 : « oui il est vide ») : les
+ * montants sont posés contre les poteaux et l'isolant entre les montants, jamais derrière les poteaux ; sans capot qui
+ * le remplit, ce logement est de l'air (lame fermée par le poteau, les montants et le pare-vapeur). Paroi à montants
+ * plus épaisse que les poteaux seulement ; en angle sortant les montants d'angle l'occupent (rien de vide).
+ */
+export function postSlot(b: ViewboxBuild, cls: PostClass): { P: number; S: number } | null {
+  const dw = b.wall.draw;
+  const f = dw?.framing;
+  if (!dw || !f || cls === 'corner-out') return null;
+  const P = b.post.b;
+  const through = placedBands(dw).find((x) => x.kind !== 'membrane' && x.d0 < P - EPS && x.d1 > P + EPS);
+  if (!through || through.kind !== 'layer' || through.index !== f.layer) return null;
+  const S = Math.min(wallT(b), through.d1);
+  return S > P + EPS ? { P, S } : null;
+}
+
+/** Logement vide derrière les poteaux (air) ; les capots dessinés ensuite en remplissent tout ou partie. */
+function postSlotRegions(cls: PostClass, b: ViewboxBuild): DetailRegion[] {
+  const s = postSlot(b, cls);
+  if (!s) return [];
+  const { P, S } = s;
+  const name = `Logement derrière ${cls === 'box-junction' ? 'les poteaux' : 'le poteau'} (vide : air)`;
+  if (cls === 'box-junction') {
+    const xL = -(b.postJoint.t / 2 + P);
+    return [rect([xL, -S, -xL, -P], VOID, name)];
+  }
+  return [rect([-S, -S, 0, -P], VOID, name), rect([-S, -P, -P, 0], VOID, name)];
+}
+
+/** Note du logement derrière les poteaux : vide sans capot, ou ce qui reste vide quand le capot est plus mince. */
+function postSlotNote(cls: PostClass, b: ViewboxBuild, f: PostCapFit | null): string {
+  const s = postSlot(b, cls);
+  if (!s) return '';
+  const depth = Math.round((s.S - s.P) * 10) / 10;
+  const posts = cls === 'box-junction' ? 'les poteaux' : 'le poteau';
+  if (!f) return ` Logement de ${depth} mm derrière ${posts} vide (air, lame fermée) : l’isolant est posé entre les montants, pas derrière ${posts}.`;
+  const left = Math.round((s.S - s.P - f.fill) * 10) / 10;
+  return left > 0 ? ` ${left} mm du logement derrière ${posts} restent vides (air).` : '';
+}
+
 /** Note du détail : où est le capot intérieur des poteaux. */
 function postCapNote(cls: PostClass, cap: Cap, f: PostCapFit): string {
   const face = f.face?.l?.name ?? 'le parement';
@@ -931,6 +972,7 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
         regions.push(...studRegions(f, [xL - c - f.width / 2, -sb[1], xL - c + f.width / 2, -sb[0]], 'x', `Montant ${f.name} (box A)`));
         regions.push(...studRegions(f, [-xL + c - f.width / 2, -sb[1], -xL + c + f.width / 2, -sb[0]], 'x', `Montant ${f.name} (box B)`));
       }
+    regions.push(...postSlotRegions('box-junction', b));
   } else
     regions.push(...layer([xL - CUT, yi, xL, yo], 'y', wallLayer(b), `${b.wall.name} (box A)`), ...layer([-xL, yi, -xL + CUT, yo], 'y', wallLayer(b), `${b.wall.name} (box B)`));
   regions.push(...tube([xL, -P, -g, 0], b.post.t, 'Poteau box A'), ...tube([g, -P, -xL, 0], b.post.t, 'Poteau box B'), rect([-g, -P, g, 0], b.postJoint.material, b.postJoint.name, b.postJoint.lambda));
@@ -956,7 +998,7 @@ export function boxJunction(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
     seeds: { in: [0, yl - (isIn(cap) ? cap.t : 0) - 250], out: [0, Math.max(ext, isOut(cap) ? cap.t : 0) + 60] },
     focus: [xL - 250, yl - bump - 150, -xL + 250, Math.max(ext, cap?.t ?? 0) + 80],
     flanks: [{ name: 'Mur', U: wallU(b), lengthExt: W, lengthInt: W }],
-    note: `Poteaux tube ${P} × ${P} × ${b.post.t} des deux box, ${b.postJoint.name.toLowerCase()} entre eux ; ${dw ? drawNote(dw) : `panneaux posés à ${b.wall.recess} mm de la face extérieure`}.${fit && cap ? ` ${postCapNote('box-junction', cap, fit)}` : ''}`,
+    note: `Poteaux tube ${P} × ${P} × ${b.post.t} des deux box, ${b.postJoint.name.toLowerCase()} entre eux ; ${dw ? drawNote(dw) : `panneaux posés à ${b.wall.recess} mm de la face extérieure`}.${fit && cap ? ` ${postCapNote('box-junction', cap, fit)}` : ''}${postSlotNote('box-junction', b, fit)}`,
     ...base(b),
   };
 }
@@ -1112,6 +1154,7 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
         regions.push(...studRegions(f, [c - f.width / 2, -sb[1], c + f.width / 2, -sb[0]], 'x', `Montant ${f.name} (façade A)`));
         regions.push(...studRegions(f, [-sb[1], c - f.width / 2, -sb[0], c + f.width / 2], 'y', `Montant ${f.name} (façade B)`));
       }
+    regions.push(...postSlotRegions('corner-in', b));
   } else regions.push(...layer([0, -inner, L, -b.wall.recess], 'y', wallLayer(b), `${b.wall.name} (façade A)`), ...layer([-inner, 0, -b.wall.recess, L], 'x', wallLayer(b), `${b.wall.name} (façade B)`));
   regions.push(...tube([-P, -P, 0, 0], b.post.t, 'Poteau d’angle rentrant'));
   if (lt(b))
@@ -1132,6 +1175,7 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
     regions.push(capRegion([-rc, -rc, cap.overlap, cap.t - rc], cap, 'Capot isolant extérieur'), capRegion([-rc, -rc, cap.t - rc, cap.overlap], cap, 'Capot isolant extérieur'));
   const far = Math.max(400, ext + (isOut(cap) ? cap.t : 0) + 200);
   const deep = Math.max(500, inner + (fit?.e ?? 0) + 250);
+  const slotNote = postSlotNote('corner-in', b, fit);
   return {
     key: `VBX-ANGLE-RENTRANT-${b.key}${capKey(cap)}`,
     name: `Angle rentrant (1 poteau)${dw ? ` — ${dw.name}` : ''}${cap ? ` + ${capLabel(cap)}` : ''}`,
@@ -1142,7 +1186,7 @@ export function innerCorner(b: ViewboxBuild = BUILD_VIEWBOX, cap?: Cap): DetailS
     ...(display.length ? { display } : {}),
     seeds: { in: [-deep, -deep], out: [far, far] },
     focus: [-deep + 50, -deep + 50, far - 150, far - 150],
-    ...(dw ? { note: `${drawNote(dw)}${fit && cap ? `. ${postCapNote('corner-in', cap, fit)}` : ''}` } : {}),
+    ...(dw ? { note: `${drawNote(dw)}${fit && cap ? `. ${postCapNote('corner-in', cap, fit)}` : slotNote ? '.' : ''}${slotNote}` } : {}),
     flanks: [
       { name: 'Mur façade A', U: wallU(b), lengthExt: L, lengthInt: L + inner },
       { name: 'Mur façade B', U: wallU(b), lengthExt: L, lengthInt: L + inner },

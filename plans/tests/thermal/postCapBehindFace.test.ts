@@ -3,6 +3,7 @@
 // il faut utiliser cet espace pour combler ; si ce n'est pas assez, un capot qui fait une surépaisseur au MDF, mais
 // toujours avant le MDF ». Mur de Berne : MDF 16, vide technique 40, pare-vapeur, laine de roche entre KVH 60 × 140,
 // pare-pluie, lame d'air ventilée, bardage ; à fleur (pare-pluie au nu des poteaux 100 × 100).
+// Sans capot, le logement derrière les poteaux est vide (A. Pinchart 19.12.2026 : « oui il est vide ») : de l'air.
 // `POST_CAP_SVG=dir` écrit les coupes en matériaux (dessin du rapport) pour les regarder.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ import { seedLibrary } from '../../src/thermal/library/seed';
 import { materialLookup } from '../../src/thermal/library/merge';
 import type { DetailRegion, DetailSpec } from '../../src/thermal/core/detail';
 import { computeDetail, prepareDetail, FAMILY_COLOR } from '../../src/thermal/core/detail';
-import { BUILD_VIEWBOX, JUNCTION_PRESET, postCapFit, postCapRects } from '../../src/thermal/core/presets';
+import { BUILD_VIEWBOX, JUNCTION_PRESET, postCapFit, postCapRects, postSlot } from '../../src/thermal/core/presets';
 import type { ViewboxBuild } from '../../src/thermal/core/presets';
 import { defaultSettings, studyBuild, studyLibrary } from '../../src/thermal/core/study';
 import type { ThermalStudySettings } from '../../src/thermal/core/study';
@@ -189,11 +190,59 @@ describe('capot intérieur des poteaux posé derrière le MDF (paroi dessinée p
     }
   });
 
+  it('sans capot : le logement derrière les poteaux est vide (air fermé), plus de laine derrière les poteaux', () => {
+    expect(postSlot(build, 'box-junction')).toEqual({ P: 100, S: 140 });
+    expect(postSlot(build, 'corner-in')).toEqual({ P: 100, S: 140 });
+    expect(postSlot(build, 'corner-out')).toBeNull();
+    const spec = JUNCTION_PRESET['box-junction'](build, undefined);
+    dump('jonction-sans-capot', spec);
+    expect(materialAt(spec, 0, -120)).toBe('CAVITE');
+    expect(materialAt(spec, xL + 10, -130)).toBe('CAVITE');
+    // les montants contre les poteaux et la laine entre les montants ne changent pas
+    expect(materialAt(spec, xL - 20, -120)).not.toBe('CAVITE');
+    expect(materialAt(spec, xL - 300, -120)).toBe('LAINE-ROCHE-035');
+    expect(materialAt(spec, 0, -150)).toBe('AIR');
+    expect(spec.note).toMatch(/Logement de 40 mm derrière les poteaux vide/);
+    // angle rentrant : L vide autour du poteau ; angle sortant : les montants d'angle, rien de vide
+    const inner = JUNCTION_PRESET['corner-in'](build, undefined);
+    dump('angle-rentrant-sans-capot', inner);
+    expect(materialAt(inner, -50, -120)).toBe('CAVITE');
+    expect(materialAt(inner, -120, -50)).toBe('CAVITE');
+    expect(inner.note).toMatch(/vide \(air/);
+    const outer = JUNCTION_PRESET['corner-out'](build, undefined);
+    expect(materialAt(outer, 120, -120)).not.toBe('CAVITE');
+    for (const sp of [spec, inner, outer]) expect(computeDetail(sp, lookup, { skipCondensation: true }).missing).toEqual([]);
+  });
+
+  it('capot plus mince que le logement (PIR 20) : 20 mm de PIR contre les poteaux, le reste vide', () => {
+    const spec = JUNCTION_PRESET['box-junction'](build, pirCap(20, 'inside'));
+    expect(materialAt(spec, 0, -110)).toBe('PIR-022');
+    expect(materialAt(spec, 0, -130)).toBe('CAVITE');
+    expect(spec.note).toMatch(/20 mm du logement derrière les poteaux restent vides/);
+    const r0 = computeDetail(JUNCTION_PRESET['box-junction'](build, undefined), lookup, { skipCondensation: true });
+    const r20 = computeDetail(spec, lookup, { skipCondensation: true });
+    const r40 = computeDetail(JUNCTION_PRESET['box-junction'](build, pirCap(40, 'inside')), lookup, { skipCondensation: true });
+    expect(r20.missing).toEqual([]);
+    expect(r20.psiE!).toBeLessThan(r0.psiE!);
+    expect(r40.psiE!).toBeLessThan(r20.psiE!);
+  });
+
+  it('capot plein (PIR 40 / 60) : le logement est entièrement rempli, rien de vide', () => {
+    for (const cls of ['box-junction', 'corner-in'] as const)
+      for (const t of [40, 60]) {
+        const spec = JUNCTION_PRESET[cls](build, pirCap(t, 'inside'));
+        expect(materialAt(spec, cls === 'box-junction' ? 0 : -50, -135), `${cls} ${t}`).toBe('PIR-022');
+        expect(spec.note).not.toMatch(/restent vides/);
+      }
+  });
+
   it('panneau Viewbox (pas de paroi dessinée) : capot sur la face intérieure, comme avant', () => {
     const b: ViewboxBuild = BUILD_VIEWBOX;
     expect(postCapFit(b, pirCap(40, 'inside'), 'box-junction')).toBeNull();
     const spec = JUNCTION_PRESET['box-junction'](b, pirCap(40, 'inside'));
     expect(capsOf(spec).map((r) => r.name)).toEqual(['Capot isolant (retrait)', 'Capot isolant intérieur']);
     expect(postCapRects('box-junction', b, pirCap(40, 'inside'))).toBeNull();
+    expect(postSlot(b, 'box-junction')).toBeNull();
+    expect(JUNCTION_PRESET['box-junction'](b, undefined).regions.some((r) => /Logement/.test(r.name ?? ''))).toBe(false);
   });
 });
