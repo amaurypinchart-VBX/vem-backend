@@ -10,7 +10,7 @@ import type { Lang } from './i18n';
 import { LABELS, num } from './i18n';
 import { CALAGE_LABELS, TIMBER_LABELS, timberGroundText, timberLegend } from './calageI18n';
 import { translate } from './translate';
-import { STACK_LABELS, slabBudgetTable, stackHeightText, stackLines, stacksFigureSvg, supportLoadTable } from './stackFigure';
+import { STACK_LABELS, slabBudgetTable, stackHeightText, stackLines, stacksFigureSvg, supportLoadTable, worstSupportLoad } from './stackFigure';
 import { typeColor } from './calagePlan';
 import { verdictOf } from '../core/records';
 import { fmtNumber } from '../core/units';
@@ -205,9 +205,12 @@ export const pressureLines = (c: SupportCheck, lang: Lang = 'fr'): string[] => {
  */
 export function checkPlan(result: CalageResult, lang: Lang = 'fr') {
   const byId = new Map(result.checks.flatMap((c) => [c.id, ...c.members].map((id) => [id, c] as const)));
+  // dalle, contrôle sous chaque plaque décoché : un appui dont la charge locale dépasse est orange (à faire accepter)
+  const accept = new Set(result.slab?.toAccept ?? []);
+  const colorOf = (c: SupportCheck) => (accept.has(c.id) && verdictOf(c.eta) === 'ok' ? CHECK_COLORS.limit : checkColor(c.eta));
   return {
     plates: planPlates(result.checks, {
-      color: (c) => checkColor(c.eta),
+      color: colorOf,
       label: (c) => pressureLines(c, lang),
       remedy: result.remedy,
       slab: result.slab,
@@ -217,7 +220,7 @@ export function checkPlan(result: CalageResult, lang: Lang = 'fr') {
     }),
     pointColor: (r: GroupReaction) => {
       const c = byId.get(r.group.id);
-      return c ? checkColor(c.eta) : undefined;
+      return c ? colorOf(c) : undefined;
     },
     pointSub: (r: GroupReaction) => {
       const c = byId.get(r.group.id);
@@ -786,9 +789,14 @@ export function groundSheetPages({ result, modules, info, lang = 'fr' }: GroundS
     `${N(t.RzEd / 1e3)} kN`,
     `   ${t.chosen ? E(t.chosen.summary) : '—'}`,
     t.chosen ? N(t.chosen.eta, 2) : '—',
-    `  ${t.chosen ? (t.standard ? (verdictOf(t.chosen.eta) === 'limit' ? C.stateLimit : C.stateOk) : C.stateOut) : C.stateNone}`,
+    `  ${t.chosen ? (t.standard ? (t.toAccept ? C.stateAccept : verdictOf(t.chosen.eta) === 'limit' ? C.stateLimit : C.stateOk) : C.stateOut) : C.stateNone}`,
   ]);
   table('types', typeCols(lang), typeRows);
+  // dalle : ce que dit le η (moyenne sous la Viewbox, ou aussi chaque appui) — relecture d'un ingénieur du 10.12.2026
+  if (result.slab?.supports?.length) {
+    para('eta', [S.etaNote(!!result.slab.local, result.slab.local ? null : worstSupportLoad(result, lang))], 2.2, 3.1, '#6b7280', 140);
+    y += 1.5;
+  }
   // solution retenue (grille / plateau de madriers) : ce qui est posé, couche par couche, et comment le poser
   if (result.remedy) {
     const T = TIMBER_LABELS[lang];

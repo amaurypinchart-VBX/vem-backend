@@ -268,7 +268,7 @@ export function calageSheet(inp: CalageSheetInput): { sheet: Sheet; notes: strin
     title: C.typesTitle,
     lines: c.types.map((t) => ({
       text: `${E(t.label)} (${t.reactions.length}) — ${C.pointsOf(t.reactions.map((r) => r.group.id).join(', '))} : ${t.chosen ? E(t.chosen.summary) : L.noStandardSolution} ; Rz,k ≤ ${N(t.Rzk / 1e3)} kN${
-        t.chosen && !t.standard && t.chosen.kind !== 'custom' && t.chosen.kind !== 'roadway' ? ` — ${C.notStandard}` : ''
+        t.chosen && !t.standard && t.chosen.kind !== 'custom' && t.chosen.kind !== 'roadway' ? ` — ${C.notStandard}` : t.toAccept ? ` — ${C.stateAccept} (η ${N(t.toAccept, 2)})` : ''
       }${!c.tuv.notApplicable && c.tuv.tuvMinimum && t.tuv ? ` — ${C.tuvMinType(tuvPlateShort(inp.lang, t.tuv.plate))}${t.tuv.ok === false ? ` (${C.tuvBelow})` : ''}` : ''}`,
       color: typeColor(t.typeKey),
     })),

@@ -198,6 +198,12 @@ export interface CalageType {
   tuv: TuvCheck | null;
   /** appuis posés sur des blocs de calage bois dessinés (plaques éventuelles sous les blocs) */
   block?: true;
+  /**
+   * dalle, contrôle sous chaque plaque décoché (`slabLocal` absent) : taux de la charge locale la plus forte des appuis
+   * du type quand elle dépasse l'admissible — le type n'est pas « OK » mais « à faire accepter » par l'exploitant
+   * (relecture d'un ingénieur du 10.12.2026 : la moyenne sous la Viewbox ne suffit pas quand rien ne répartit la charge)
+   */
+  toAccept?: number;
 }
 
 export interface CalageResult {
@@ -460,6 +466,8 @@ function withSlab(inp: CalageInput, res: CalageResult): CalageResult {
   const locals = supportLoads(res, inp.bearing, spreadQ, res.roadwayOn ? (inp.roadwayThickness ?? 0) : 0);
   slab.supports = locals;
   if (inp.slabLocal) slab.local = true;
+  const overLocal = inp.slabLocal ? [] : locals.filter((l) => l.eta > 1);
+  if (overLocal.length) slab.toAccept = overLocal.map((l) => l.id);
   const localOf = new Map(locals.map((l) => [l.id, l]));
   const withZone = (c: SupportCheck): SupportCheck => {
     const z = zoneOfSupport(slab, c.id);
@@ -496,7 +504,9 @@ function withSlab(inp: CalageInput, res: CalageResult): CalageResult {
     const checks = ty.checks.map(withZone);
     const worst = checks.reduce((a, c) => (c.eta > a.eta ? c : a));
     const chosen = ty.chosen ? { ...ty.chosen, eta: worst.eta, feasible: worst.eta <= 1, remarks: worst.problems, records: [...ty.chosen.records.filter((r) => r.key !== 'slab.zone' && r.key !== 'slab.local'), ...worst.records.filter((r) => r.key === 'slab.zone' || r.key === 'slab.local')] } : ty.chosen;
-    return { ...ty, checks, chosen, standard: verdictOf(worst.eta) !== 'fail', advice: worst.advice };
+    // contrôle sous chaque plaque décoché : une charge locale au-dessus de l'admissible n'est pas « OK » mais à faire accepter
+    const accept = inp.slabLocal ? 0 : Math.max(0, ...checks.map((c) => c.local?.eta ?? 0));
+    return { ...ty, checks, chosen, standard: verdictOf(worst.eta) !== 'fail', advice: worst.advice, ...(accept > 1 ? { toAccept: accept } : {}) };
   });
   const byId = new Map(types.flatMap((ty) => ty.checks).map((c) => [c.id, c]));
   const checks = res.checks.map((c) => byId.get(c.id) ?? c);
@@ -510,6 +520,8 @@ function withSlab(inp: CalageInput, res: CalageResult): CalageResult {
     }. ${
       inp.slabLocal
         ? `Charge locale sous chaque plaque aussi vérifiée (descente de charges par appui) : la plus forte ${worstLocalText(locals)}.`
+        : overLocal.length
+        ? `Contrôle sous chaque plaque décoché : la charge locale (descente de charges par appui) dépasse la charge admissible sous ${overLocal.length} appui(s) sur ${locals.length}, la plus forte ${worstLocalText(locals)} — à faire accepter par écrit par l’exploitant, sinon cocher « Contrôler aussi sous chaque plaque » et agrandir les plaques ou poser un plateau rigide.`
         : `La charge locale sous chaque plaque (descente de charges par appui) n’est qu’une information : la plus forte ${worstLocalText(locals)}.`
     }${
       point ? '' : ` Charge ponctuelle admissible de la dalle inconnue : charge maxi sous un seul pied ${fmtNumber(Math.max(...res.checks.map((c) => c.Rzk)) / 1e3, 1)} kN, à faire confirmer par l’exploitant (poinçonnement).`
@@ -708,9 +720,15 @@ function computeCalageBase(inp: CalageInput): CalageResult {
   const rw = { mean: roadway.mean, area: roadway.area, load: roadway.load };
   // blocs dessinés : la charge n'arrive au sol que par les blocs ; des plaques de roulage posées dessous ne
   // répartissent pas la charge de toute l'installation sur toute la surface (il faudrait un plateau rigide)
+  // sur une dalle, ce qui est vérifié dépend du contrôle sous chaque plaque (`slabLocal`) : le texte le dit (relecture
+  // d'un ingénieur du 10.12.2026 : « chaque bloc est vérifié » alors que seule la moyenne sous la Viewbox l'était)
   if (roadwayOn && blk && blockOf.size)
     warnings.push(
-      `Plaques de roulage et blocs de calage : la charge n’arrive au sol que par les ${blockOf.size} bloc(s) ; des plaques de roulage posées sous les blocs ne la répartissent pas uniformément sur toute la surface (il faudrait un plateau rigide). Chaque bloc est donc vérifié avec sa propre emprise (+ les plaques choisies sous lui) ; la répartition uniforme reste affichée pour information (moyenne sur l’emprise, utile pour une dalle de bâtiment).`,
+      !slabMode
+        ? `Plaques de roulage et blocs de calage : la charge n’arrive au sol que par les ${blockOf.size} bloc(s) ; des plaques de roulage posées sous les blocs ne la répartissent pas uniformément sur toute la surface (il faudrait un plateau rigide). Chaque bloc est donc vérifié avec sa propre emprise (+ les plaques choisies sous lui) ; la répartition uniforme reste affichée pour information (moyenne sur l’emprise, utile pour une dalle de bâtiment).`
+        : inp.slabLocal
+        ? `Plaques de roulage et blocs de calage : la charge n’arrive à la dalle que par les ${blockOf.size} bloc(s) ; des plaques de roulage posées sous les blocs ne la répartissent pas uniformément sur toute la surface (il faudrait un plateau rigide). Chaque bloc est donc vérifié avec sa propre emprise (descente de charges par appui) ; la moyenne sous chaque Viewbox est vérifiée aussi.`
+        : `Plaques de roulage et blocs de calage : la charge n’arrive à la dalle que par les ${blockOf.size} bloc(s) ; des plaques de roulage posées sous les blocs ne la répartissent pas uniformément sur toute la surface (il faudrait un plateau rigide). Contrôle sous chaque plaque décoché : seule la moyenne sous chaque Viewbox est vérifiée ; la charge sous chaque bloc (descente de charges par appui) est à faire accepter par l’exploitant, sinon cocher « Contrôler aussi sous chaque plaque ».`,
     );
   const types: CalageType[] = [];
   // tronçons de rive / profils : après les autres types (LA, LM, L, LS ; chiffre = nombre de Viewbox sur la plaque)
