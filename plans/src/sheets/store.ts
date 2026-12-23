@@ -101,12 +101,13 @@ export const actions = {
   editDoc(label: string, recipe: (d: Draft<DrawingSet>) => void) {
     useEditor.getState().apply(label, recipe);
   },
-  addItems(items: SheetItem[], label = 'Ajouter') {
-    const { sheetId } = useEditor.getState();
+  /** `toSheet` : planche visée si elle n'est plus forcément affichée (image envoyée entre-temps) */
+  addItems(items: SheetItem[], label = 'Ajouter', toSheet?: string) {
+    const sheetId = toSheet ?? useEditor.getState().sheetId;
     useEditor.getState().apply(label, (d) => {
       findSheet(d, sheetId)?.items.push(...(items as Draft<SheetItem>[]));
     });
-    useEditor.getState().select(items.map((i) => i.id));
+    if (sheetId === useEditor.getState().sheetId) useEditor.getState().select(items.map((i) => i.id));
   },
   updateItem(id: string, patch: Partial<SheetItem>, label = 'Modifier') {
     const { sheetId } = useEditor.getState();

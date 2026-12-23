@@ -27,7 +27,7 @@ import { actions, useEditor } from '../../sheets/store';
 import { fitScale, viewportTransform } from '../../sheets/scales';
 import { newId } from '../../sheets/generate';
 import { LEGEND_AREAS_KEY, legendAreasPref, placePaintLegend } from '../../sheets/paintLegendPlace';
-import { DRAW_AREA, scaleRect, templateScale } from '../../sheets/template';
+import { DRAW_AREA, scaleRect, PAPER_MM, templateScale } from '../../sheets/template';
 import { captureOffscreen } from '../../viewer/offscreenCapture';
 import type { IsoKind, Projection } from '../../viewer/SceneViewer';
 import { SheetCanvas } from './SheetCanvas';
@@ -43,7 +43,9 @@ import { CapturePicker } from './CapturePicker';
 import { DxfDialog } from './DxfDialog';
 import type { DxfChoice } from './DxfDialog';
 import type { PickableImage } from '../../sheets/images';
-import { insertRect, otherImagesOfSet, screenImageUrl } from '../../sheets/images';
+import { ImportImageDialog } from './ImportImageDialog';
+import { imageFilesOf, isImage, prepareImage } from './importImage';
+import { containRect, importRect, insertRect, otherImagesOfSet, screenImageUrl } from '../../sheets/images';
 import { DETAILS, detailRect } from '../../sheets/details';
 import type { ProjectField, ProjectValues } from '../../sheets/titleBlock';
 import { PROJECT_FIELDS, PROJECT_FIELD_LABELS, projectChanges, projectValues } from '../../sheets/titleBlock';
@@ -213,6 +215,10 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
   const [syncMessage, setSyncMessage] = useState('');
   /** choix d'une image 3D : image à remplacer, ou null = nouvelle image */
   const [picker, setPicker] = useState<{ itemId: string | null } | null>(null);
+  /** import d'une image (fichier, collage) : image à remplacer, ou null = nouvelle image */
+  const [importer, setImporter] = useState<{ itemId: string | null } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [dxfOpen, setDxfOpen] = useState(false);
   // glisser-déposer des planches dans la colonne des vignettes
   const [dragId, setDragId] = useState<string | null>(null);
@@ -599,8 +605,12 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
       const pt = toolRef.current === 'paint' ? paintRef.current?.state : undefined;
       if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) (e.preventDefault(), pt ? pt.undo() : st.undo());
       else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) (e.preventDefault(), pt ? pt.redo() : st.redo());
-      else if (mod && e.key.toLowerCase() === 'c') actions.copy(st.selection);
-      else if (mod && e.key.toLowerCase() === 'v') (e.preventDefault(), actions.paste());
+      else if (mod && e.key.toLowerCase() === 'c') {
+        actions.copy(st.selection);
+        // le dernier « copier » gagne : sans cela, une capture d'écran faite avant resterait dans le presse-papiers et
+        // serait collée à la place de ces éléments (Ctrl+V : voir l'événement « paste »)
+        if (st.selection.length) void navigator.clipboard?.writeText('Éléments de planche VEM').catch(() => undefined);
+      }
       else if (mod && e.key.toLowerCase() === 'd') (e.preventDefault(), actions.copy(st.selection), actions.paste());
       else if (e.key === 'Delete' || e.key === 'Backspace') st.selection.length && (e.preventDefault(), actions.deleteItems(st.selection));
       else if (e.key === 'Escape') {
@@ -1080,7 +1090,7 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
       { paper: old[0]?.paper ?? sheet.paper, modelKey: scene.modelKey, style: vp0?.request.style ?? { ...DEFAULT_LINE_STYLE } },
     );
     // images 3D : celles des anciennes planches (même titre, même ordre), sinon rendues à l'ouverture sur ordinateur
-    const oldImages = new Map(old.map((s) => [s.title, s.items.filter((i): i is Image3dItem => i.type === 'image3d')]));
+    const oldImages = new Map(old.map((s) => [s.title, s.items.filter((i): i is Image3dItem => i.type === 'image3d' && !i.imported)]));
     const jobs = new Map(pr.captures.map((c) => [c.itemId, c]));
     for (const sh of pr.sheets) {
       const prev = oldImages.get(sh.title) ?? [];
@@ -1214,15 +1224,100 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
 
   const otherImages = useMemo(() => otherImagesOfSet(doc, captures), [doc, captures]);
   const pickImage = (itemId: string | null, img: PickableImage) => {
-    const { url, width, height } = img;
-    if (itemId) actions.updateItem(itemId, { url, width, height } as Partial<SheetItem>, 'Changer l’image 3D');
+    const { url, width, height, imported } = img;
+    if (itemId) actions.updateItem(itemId, { url, width, height, imported } as Partial<SheetItem>, 'Changer l’image 3D');
     else
       actions.addItems(
-        [{ id: newId('c'), type: 'image3d', rect: insertRect(img, templateScale(sheet.paper)), url, width, height, label: '3D', showLabel: false }],
+        [{ id: newId('c'), type: 'image3d', rect: insertRect(img, templateScale(sheet.paper)), url, width, height, label: imported ? 'Image' : '3D', showLabel: false, ...(imported ? { imported } : {}) }],
         'Ajouter une image 3D',
       );
     setPicker(null);
   };
+  // ─── images importées : Ctrl+V d'une capture d'écran, fichier choisi, fichier glissé sur la planche ───
+  /** point écran → planche (mm) ; sans point : milieu de la partie visible de la planche */
+  const paperPoint = (at?: { x: number; y: number }): PointMm => {
+    const paper = PAPER_MM[sheet.paper];
+    const host = rootRef.current?.querySelector('.sheet-canvas')?.getBoundingClientRect();
+    const r = rootRef.current?.querySelector('.sheet-paper')?.getBoundingClientRect();
+    if (!host || !r?.width) return { x: paper.w / 2, y: paper.h / 2 };
+    const mid = (a0: number, a1: number, b0: number, b1: number) => (Math.max(a0, b0) + Math.min(a1, b1)) / 2;
+    const p = at ?? { x: mid(host.left, host.right, r.left, r.right), y: mid(host.top, host.bottom, r.top, r.bottom) };
+    return { x: ((p.x - r.left) / r.width) * paper.w, y: ((p.y - r.top) / r.height) * paper.h };
+  };
+  const importImages = async (files: File[], opts: { itemId?: string | null; at?: { x: number; y: number } } = {}) => {
+    const images = files.filter(isImage);
+    if (!images.length) return setToast('Ce n’est pas une image (PNG, JPEG, WebP, SVG…). Un PDF : fais-en une capture d’écran puis Ctrl+V.');
+    if (importing || busy) return setToast('Un instant : une opération est en cours, recommence ensuite.');
+    const target = opts.itemId ? (sheet.items.find((i) => i.id === opts.itemId) as Image3dItem | undefined) : undefined;
+    const point = paperPoint(opts.at);
+    const { id: toSheet, paper } = sheet;
+    const k = templateScale(paper);
+    setImporting(true);
+    setBusy('Envoi de l’image…');
+    const added: SheetItem[] = [];
+    const failed: string[] = [];
+    for (const f of target ? images.slice(0, 1) : images) {
+      try {
+        const img = await prepareImage(f);
+        const { url } = await vem.uploadAsset(PROJECT_ID, img.blob, img.blob.type === 'image/jpeg' ? 'image.jpg' : 'image.png');
+        const { width, height, name: label } = img;
+        if (target)
+          useEditor.getState().apply('Remplacer l’image', (d) => {
+            const it = d.sheets.find((s) => s.id === toSheet)?.items.find((i) => i.id === target.id);
+            if (it?.type === 'image3d') Object.assign(it, { url, width, height, imported: true, rect: containRect(img, it.rect) });
+          });
+        else {
+          // une image déjà posée au même endroit reste visible : la suivante est décalée
+          const taken = [...(useEditor.getState().doc?.sheets.find((s) => s.id === toSheet)?.items ?? []), ...added];
+          const p = { ...point };
+          let rect = importRect(img, PAPER_MM[paper], k, p);
+          for (let n = 0; n < 20 && taken.some((i) => i.type === 'image3d' && Math.hypot(i.rect.x - rect.x, i.rect.y - rect.y) < 4 * k); n++) {
+            p.x += 10 * k;
+            p.y += 10 * k;
+            rect = importRect(img, PAPER_MM[paper], k, p);
+          }
+          added.push({ id: newId('c'), type: 'image3d', imported: true, rect, url, width, height, label, showLabel: false });
+        }
+      } catch (e) {
+        failed.push(`${f.name} : ${(e as Error).message}`);
+      }
+    }
+    if (added.length) {
+      actions.addItems(added, added.length > 1 ? 'Ajouter des images' : 'Ajouter une image', toSheet);
+      setTool('select');
+    }
+    setBusy('');
+    setImporting(false);
+    if (failed.length) window.alert(`Image non ajoutée\n\n${failed.join('\n')}`);
+    else {
+      setImporter(null);
+      setToast(target ? 'Image remplacée · Ctrl+Z pour annuler' : `${added.length > 1 ? `${added.length} images ajoutées` : 'Image ajoutée'} : glisse pour déplacer, un coin pour agrandir · Ctrl+Z pour annuler`);
+    }
+  };
+  const importRef = useRef(importImages);
+  importRef.current = importImages;
+  const importerRef = useRef(importer);
+  importerRef.current = importer;
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const root = rootRef.current;
+      if (!root?.getClientRects().length) return; // autre onglet affiché
+      const dialog = importerRef.current;
+      if (!dialog && document.querySelector('.modal-backdrop')) return; // une autre fenêtre est ouverte
+      const files = imageFilesOf(e.clipboardData);
+      const t = e.target as HTMLElement;
+      const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable;
+      // dans un champ, un texte copié (Excel met aussi une image) se colle dans le champ
+      if (typing && (!files.length || e.clipboardData?.types.includes('text/plain'))) return;
+      e.preventDefault();
+      if (files.length) void importRef.current(files, { itemId: dialog?.itemId });
+      else if (!dialog) actions.paste();
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+  const openImage = (it: SheetItem) => it.type === 'image3d' && (it.imported ? setImporter({ itemId: it.id }) : setPicker({ itemId: it.id }));
+
   // détail type (coupes profils, plancher et isolant) : dessin fixe à 1:10, coin haut-gauche de la zone de dessin
   const addDetail = (id: string) => {
     const dt = DETAILS[id];
@@ -1693,7 +1788,21 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
   const sel = sheet.items.filter((i) => selection.includes(i.id));
 
   return (
-    <div className="sheet-editor">
+    <div
+      className="sheet-editor"
+      ref={rootRef}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault(); // sans cela, le navigateur quitterait la page pour ouvrir le fichier
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        const onSheet = (e.target as Element).closest?.('.sheet-canvas');
+        void importImages([...e.dataTransfer.files], { itemId: importer?.itemId, at: onSheet ? { x: e.clientX, y: e.clientY } : undefined });
+      }}
+    >
       <div className={`sheet-toolbar${moreOpen ? ' more-open' : ''}`}>
         <button className="btn small" onClick={onClose}>
           ← Jeux de plans
@@ -1812,6 +1921,15 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
         </button>
         <button className="btn small" disabled={!!busy} onClick={() => setPicker({ itemId: null })} title="Ajouter une image 3D : une des captures de la vue 3D, ou tout le modèle en iso SO">
           📷 Image 3D
+        </button>
+        <button
+          className="btn small"
+          data-testid="open-import-image"
+          disabled={!!busy}
+          onClick={() => setImporter({ itemId: null })}
+          title="Ajouter une image à la planche : fichier, ou capture d’écran collée (directement sur la planche : Ctrl+V, ou glisser un fichier)"
+        >
+          🖼 Image
         </button>
         <button className="btn small" onClick={() => addDetail('profiles')} title={`Détail type (dessin fixe) : ${DETAILS.profiles.title}`}>
           ▦ Détail
@@ -2131,7 +2249,7 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
           pointAt={anchorAt}
           fitSignal={fitSignal}
           zoomSignal={zoomSignal}
-          onOpenItem={(it) => it.type === 'image3d' && setPicker({ itemId: it.id })}
+          onOpenItem={openImage}
           readOnly={readOnly}
           onItemMenu={(item, at) => setItemMenu({ item, ...at })}
           paint={paintInfo}
@@ -2219,7 +2337,7 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
           captures={captures}
           otherImages={otherImages}
           onPickImage={(item, img) => pickImage(item.id, img)}
-          onOpenPicker={(item) => setPicker({ itemId: item.id })}
+          onOpenPicker={openImage}
           onAutoDimension={(vp) => autoDimension([vp])}
           onSetInclude={(vp, include, label) => setViewportInclude(vp, include, label)}
           onSyncProject={() => void syncProject(true)}
@@ -2293,7 +2411,7 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
           editMode={!readOnly}
           onClose={() => setItemMenu(null)}
           onProps={() => setPropsOpen(true)}
-          onOpenImage={() => setPicker({ itemId: itemMenu.item.id })}
+          onOpenImage={() => openImage(itemMenu.item)}
           onEdit={() => setEditMode(true)}
         />
       )}
@@ -2420,6 +2538,9 @@ export function SheetEditor({ scene, bank, glassTest, legendColors, captures, on
         />
       )}
       {dxfOpen && <DxfDialog sheetLabel={`${sheet.number} ${sheet.title}`.trim()} sheetCount={doc.sheets.length} onExport={(c) => void exportDxf(c)} onClose={() => setDxfOpen(false)} />}
+      {importer && (
+        <ImportImageDialog replace={!!importer.itemId} busy={importing} onFiles={(f) => void importImages(f, { itemId: importer.itemId })} onClose={() => setImporter(null)} />
+      )}
       {picker && (
         <CapturePicker
           title={pickerItem ? 'Changer l’image 3D' : 'Ajouter une image 3D'}

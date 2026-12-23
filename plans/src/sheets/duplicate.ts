@@ -207,11 +207,11 @@ export function retargetSheet(sheet: Sheet, from: string, to: string, ctx: { ind
       return true;
     }
     if (it.type === 'text' && it.text.includes(from)) it.text = rename(it.text);
-    if (it.type === 'image3d') (it as Image3dItem).retake = { include: subB };
+    if (it.type === 'image3d' && !it.imported) (it as Image3dItem).retake = { include: subB };
     return true;
   });
   if (dropped) warnings.push(`${dropped} cote(s) / repère(s) retiré(s) : ${to} n’est pas du même type que ${from}`);
-  if (copy.items.some((i) => i.type === 'image3d')) warnings.push('Image 3D à refaire (« Recapturer » dans ses propriétés)');
+  if (copy.items.some((i) => i.type === 'image3d' && !i.imported)) warnings.push('Image 3D à refaire (« Recapturer » dans ses propriétés)');
   return { sheet: copy, viewportIds, autoDimViewportIds: [...autoDim], warnings };
 }
 

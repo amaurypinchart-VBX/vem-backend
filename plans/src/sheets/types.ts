@@ -233,6 +233,8 @@ export interface Image3dItem extends ItemBase {
   showLabel?: boolean;
   labelPos?: PointMm;
   labelSize?: number;
+  /** image importée (capture d'écran collée, fichier) : pas une vue du modèle, jamais « à recapturer » */
+  imported?: boolean;
   /** planche copiée pour une autre Viewbox : image à refaire avec ce sous-ensemble (« Recapturer ») */
   retake?: { include: string[] };
   /** jeu généré sur téléphone : image à rendre à la prochaine ouverture sur ordinateur (rendu 3D trop lourd) */

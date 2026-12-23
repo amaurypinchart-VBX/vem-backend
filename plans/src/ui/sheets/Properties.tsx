@@ -8,6 +8,7 @@ import { subsetAll, subsetForLevel, subsetForModule, subsetForModules } from '..
 import type { LoadedScene } from '../../scene/loadedScene';
 import type { SavedCapture } from '../../api/vem';
 import type { PickableImage } from '../../sheets/images';
+import { imageDpi } from '../../sheets/images';
 import { CaptureGrid } from './CapturePicker';
 import { DETAILS, DETAIL_SCALES, detailRect, detailScale } from '../../sheets/details';
 import type { PaintLegendItem } from '../../sheets/types';
@@ -572,6 +573,26 @@ function ImageProps({
   onRecapture: (view: string) => void;
 }) {
   const [view, setView] = useState('iso-sw|perspective');
+  if (it.imported) {
+    const dpi = imageDpi(it);
+    return (
+      <>
+        <button className="btn small" onClick={onOpenPicker} data-testid="replace-image">
+          🖼 Remplacer l’image…
+        </button>
+        <Field label="Titre">
+          <div className="row">
+            <input type="text" value={it.label ?? ''} onChange={(e) => actions.updateItem(it.id, { label: e.target.value } as Partial<SheetItem>, 'Titre')} style={{ flex: 1, width: 'auto' }} />
+            <input type="checkbox" title="Afficher le titre sur la planche" checked={!!it.showLabel} onChange={(e) => actions.updateItem(it.id, { showLabel: e.target.checked } as Partial<SheetItem>, 'Titre')} />
+          </div>
+        </Field>
+        <div className="hint">
+          Image {it.width} × {it.height} px, soit {dpi} dpi à cette taille.
+          {dpi < 100 && ' ⚠ Elle sera floue à l’impression : réduis-la ou prends une image plus grande.'} Un coin garde les proportions.
+        </div>
+      </>
+    );
+  }
   return (
     <>
       {it.retake && (
@@ -776,7 +797,9 @@ export function PropertiesPanel({
               {one.type === 'viewport'
                 ? 'Fenêtre de vue'
                 : one.type === 'image3d'
-                  ? 'Image 3D'
+                  ? one.imported
+                    ? 'Image'
+                    : 'Image 3D'
                   : one.type === 'label'
                     ? 'Repère'
                     : one.type === 'dimension'
@@ -905,7 +928,7 @@ export function PropertiesPanel({
             <div className="hint" style={{ marginTop: 8 }}>
               Format {sheet.paper} paysage. Clique un élément pour le modifier ; Maj + clic pour en sélectionner plusieurs. Molette : zoom · molette enfoncée ou
               Espace + glisser : se déplacer · Suppr : supprimer · Ctrl+Z / Ctrl+Y : annuler / rétablir · Ctrl+C / Ctrl+V : copier / coller (aussi d’une
-              planche à l’autre) · flèches : décaler de 1 mm (Maj : 5 mm).
+              planche à l’autre) ; Ctrl+V colle aussi une capture d’écran · flèches : décaler de 1 mm (Maj : 5 mm).
             </div>
           </>
         )}

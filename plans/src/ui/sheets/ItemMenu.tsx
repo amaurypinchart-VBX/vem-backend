@@ -43,7 +43,7 @@ export function ItemMenu({
       </button>
       {item.type === 'image3d' && (
         <button className="btn" onClick={run(onOpenImage)}>
-          📷 Changer l’image
+          {item.imported ? '🖼' : '📷'} Changer l’image
         </button>
       )}
       {editMode ? (

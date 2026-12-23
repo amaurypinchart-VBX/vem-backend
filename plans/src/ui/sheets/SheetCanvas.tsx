@@ -14,6 +14,7 @@ import { SheetSvg, itemBox } from '../../sheets/SheetSvg';
 import { FRAME, PAPER_MM, scaleRect, templateScale } from '../../sheets/template';
 import type { DrawingSet } from '../../sheets/types';
 import { actions, useEditor } from '../../sheets/store';
+import { keepRatio } from '../../sheets/images';
 import type { PaintSheetInfo } from '../../sheets/paintSheet';
 
 export type Tool = 'select' | 'label' | 'text' | 'dim' | 'chain' | 'symbol' | 'paint' | 'hide';
@@ -475,7 +476,8 @@ export function SheetCanvas({ doc, sheet, legend, viewData, tool, hiddenLayers, 
         if (hdl.includes('n')) r.y = d.rect.y + d.rect.h - 5;
         r.h = 5;
       }
-      setPreview(new Map([[d.id, r]]));
+      const target = sheet.items.find((i) => i.id === d.id);
+      setPreview(new Map([[d.id, target?.type === 'image3d' && target.imported ? keepRatio(r, d.rect, hdl) : r]]));
     } else if (d.kind === 'content') {
       const dxm = (p.x - d.start.x) * d.scale;
       const dym = (p.y - d.start.y) * d.scale;
